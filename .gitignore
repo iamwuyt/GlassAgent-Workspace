@@ -1,0 +1,11 @@
+node_modules/
+dist/
+dist-electron/
+desktop/resources/backend/
+package-lock.json
+__pycache__/
+*.pyc
+.venv/
+build/
+*.spec
+.env
