@@ -1,0 +1,239 @@
+const API_BASE = 'http://127.0.0.1:8765';
+const WS_URL = 'ws://127.0.0.1:8765/ws/agent';
+
+function getAuthToken() {
+  try {
+    return window.glassElectron?.getAuthToken?.() || '';
+  } catch (_) {
+    return '';
+  }
+}
+
+export function buildMediaUrl(path) {
+  if (!path) return '';
+  if (/^https?:\/\//i.test(path) || path.startsWith('data:')) return path;
+  const token = getAuthToken();
+  const sep = path.includes('?') ? '&' : '?';
+  return token
+    ? `${API_BASE}${path}${sep}token=${encodeURIComponent(token)}`
+    : `${API_BASE}${path}`;
+}
+
+async function request(path, options = {}) {
+  const token = getAuthToken();
+  const authHeader = token ? { 'X-Glass-Token': token } : {};
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: { 'Content-Type': 'application/json', ...authHeader, ...(options.headers || {}) },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const raw = data?.detail ?? data?.error;
+    let msg = `HTTP ${res.status}`;
+    if (typeof raw === 'string' && raw.trim()) {
+      msg = raw;
+    } else if (Array.isArray(raw)) {
+      msg = raw
+        .map((item) => {
+          if (typeof item === 'string') return item;
+          if (item && typeof item === 'object') {
+            const loc = Array.isArray(item.loc) ? item.loc.join('.') : '';
+            return loc ? `${loc}: ${item.msg || JSON.stringify(item)}` : (item.msg || JSON.stringify(item));
+          }
+          return String(item);
+        })
+        .join(' | ');
+    } else if (raw && typeof raw === 'object') {
+      msg = raw.message || raw.msg || JSON.stringify(raw);
+    }
+    throw new Error(msg);
+  }
+  return data;
+}
+
+export const api = {
+  health: () => request('/api/health'),
+  getThemeMedia: () => request('/api/media/themes'),
+  listGalleryImages: () => request('/api/gallery/images'),
+  deleteGalleryImage: (filename) =>
+    request(`/api/gallery/file/${encodeURIComponent(filename)}`, { method: 'DELETE' }),
+  captureScreen: () => request('/api/screen/capture', { method: 'POST' }),
+  getConfig: () => request('/api/config'),
+  getUsage: () => request('/api/usage'),
+  resetUsage: () => request('/api/usage/reset', { method: 'POST' }),
+  addKey: (provider, label, api_key) =>
+    request('/api/keys', {
+      method: 'POST',
+      body: JSON.stringify({ provider, label, api_key }),
+    }),
+  patchKey: (provider, keyId, body) =>
+    request(`/api/keys/${provider}/${keyId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteKey: (provider, keyId) =>
+    request(`/api/keys/${provider}/${keyId}`, { method: 'DELETE' }),
+  fetchModels: (provider, key_id = null, api_key = null) =>
+    request('/api/models/fetch', {
+      method: 'POST',
+      body: JSON.stringify({ provider, key_id, api_key }),
+    }),
+  testConnection: (provider, key_id = null, api_key = null, model = null) =>
+    request('/api/test-connection', {
+      method: 'POST',
+      body: JSON.stringify({ provider, key_id, api_key, model }),
+    }),
+  updateRoles: (roles) =>
+    request('/api/roles', {
+      method: 'PUT',
+      body: JSON.stringify(roles),
+    }),
+  updateSettings: (settings) =>
+    request('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    }),
+  revokeAlwaysAllowed: (actionType) =>
+    request(`/api/always-allowed/${encodeURIComponent(actionType)}`, {
+      method: 'DELETE',
+    }),
+  saveMcpServers: (servers) =>
+    request('/api/mcp/servers', {
+      method: 'PUT',
+      body: JSON.stringify({ servers }),
+    }),
+  testMcpServer: (server) =>
+    request('/api/mcp/test', {
+      method: 'POST',
+      body: JSON.stringify({ server }),
+    }),
+  listPlaybooks: () => request('/api/playbooks'),
+  savePlaybook: (payload) =>
+    request('/api/playbooks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deletePlaybook: (playbookId) =>
+    request(`/api/playbooks/${playbookId}`, { method: 'DELETE' }),
+  listMemories: () => request('/api/memories'),
+  addMemory: (category, content) =>
+    request('/api/memories', {
+      method: 'POST',
+      body: JSON.stringify({ category, content }),
+    }),
+  deleteMemory: (memoryId) =>
+    request(`/api/memories/${memoryId}`, { method: 'DELETE' }),
+  listSchedules: () => request('/api/schedules'),
+  createSchedule: (payload) =>
+    request('/api/schedules', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateSchedule: (scheduleId, patch) =>
+    request(`/api/schedules/${scheduleId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteSchedule: (scheduleId) =>
+    request(`/api/schedules/${scheduleId}`, { method: 'DELETE' }),
+  runScheduleNow: (scheduleId) =>
+    request(`/api/schedules/${scheduleId}/run`, { method: 'POST' }),
+  runCode: (language, code, stdin = '') =>
+    request('/api/code/run', {
+      method: 'POST',
+      body: JSON.stringify({ language, code, stdin }),
+    }),
+  scanFolder: (folder_path) =>
+    request('/api/folder/scan', {
+      method: 'POST',
+      body: JSON.stringify({ folder_path }),
+    }),
+  exportFolderResult: (payload) =>
+    request('/api/folder/export', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  listSessions: () => request('/api/sessions'),
+  createSession: (title = 'Phiên làm việc mới') =>
+    request('/api/sessions', {
+      method: 'POST',
+      body: JSON.stringify({ title }),
+    }),
+  updateSession: (sessionId, patch) =>
+    request(`/api/sessions/${sessionId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  compactSession: (sessionId) =>
+    request(`/api/sessions/${sessionId}/compact`, { method: 'POST' }),
+  deleteSession: (sessionId) =>
+    request(`/api/sessions/${sessionId}`, { method: 'DELETE' }),
+  quickPickFiles: (q = '', baseDir = '') => {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (baseDir) params.set('base_dir', baseDir);
+    return request(`/api/fs/quick-pick?${params.toString()}`);
+  },
+  exportBackup: (includeKeys = false, includeSessions = true) =>
+    request(`/api/backup/export?include_keys=${includeKeys ? 'true' : 'false'}&include_sessions=${includeSessions ? 'true' : 'false'}`),
+  importBackup: (data, merge = true, includeDangerous = false) =>
+    request('/api/backup/import', {
+      method: 'POST',
+      body: JSON.stringify({ data, merge, include_dangerous: includeDangerous }),
+    }),
+  pauseAgent: () => request('/api/agent/pause', { method: 'POST' }),
+  stopAgent: () => request('/api/agent/stop', { method: 'POST' }),
+  sendApproval: (decision) =>
+    request('/api/agent/approval', {
+      method: 'POST',
+      body: JSON.stringify({ decision }),
+    }),
+  resumeQuota: () => request('/api/agent/resume', { method: 'POST' }),
+};
+
+export function createAgentSocket(onMessage, onStatusChange) {
+  let ws = null;
+  let closedByUser = false;
+  let reconnectTimer = null;
+
+  function connect() {
+    const token = getAuthToken();
+    const url = token ? `${WS_URL}?token=${encodeURIComponent(token)}` : WS_URL;
+    ws = new WebSocket(url);
+    ws.onopen = () => onStatusChange?.(true);
+    ws.onmessage = (evt) => {
+      try {
+        const data = JSON.parse(evt.data);
+        onMessage?.(data);
+      } catch (_) {}
+    };
+    ws.onclose = () => {
+      onStatusChange?.(false);
+      if (!closedByUser) {
+        reconnectTimer = setTimeout(connect, 2000);
+      }
+    };
+    ws.onerror = () => {
+      try {
+        ws.close();
+      } catch (_) {}
+    };
+  }
+
+  connect();
+
+  return {
+    send(payload) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(payload));
+        return true;
+      }
+      return false;
+    },
+    close() {
+      closedByUser = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (ws) ws.close();
+    },
+  };
+}
