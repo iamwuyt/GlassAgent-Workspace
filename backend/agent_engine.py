@@ -1,0 +1,2057 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+import datetime
+import html as html_lib
+import json
+import re
+import urllib.parse
+
+import httpx
+import time
+import uuid
+from typing import Any, Awaitable, Callable, Dict, List, Optional
+
+from chrome_cdp import ChromeCDPClient, format_snapshot_for_llm
+from computer_use import capture_screen_base64, describe_action, execute_action
+from config_store import ConfigStore
+from file_analyzer import analyze_attachment
+from folder_agent import build_folder_context, export_result_file
+from llm_providers import MultiProviderLLM, NoApiKeyError, QuotaLimitError
+from mcp_manager import MCPManager
+
+EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
+
+COORDINATOR_SYSTEM_PROMPT = """Bạn là Agent Điều phối (Coordinator) tự chủ hoàn toàn của GlassAgent trên Windows 10/11.
+Bạn KHÔNG bị giới hạn bởi các thao tác mẫu đặt sẵn: với công việc mới hoặc tình huống bất ngờ, hãy tự sáng tạo quy trình mới, tự viết phương án dự phòng (Plan B), hoặc dùng script Python/PowerShell khi hiệu quả hơn click tay.
+
+Chọn 1 trong 4 chế độ tối ưu nhất:
+1. "direct": Trả lời trực tiếp bằng tiếng Việt nếu chỉ trò chuyện/hỏi đáp không cần thao tác máy tính hoặc web.
+2. "browser_cdp": Ưu tiên cho mọi tác vụ trên 1 trang web/trình duyệt (đọc báo, tra cứu, điền form...) vì đọc DOM siêu tốc, không chiếm chuột.
+3. "parallel_subagents": Dùng khi cần tổng hợp/so sánh dữ liệu từ NHIỀU nguồn web hoặc nhiều tác vụ độc lập cùng lúc (2-4 nhánh song song mở tab riêng, nhanh gấp nhiều lần).
+4. "desktop_vision": Dùng khi điều khiển ứng dụng Windows ngoài trình duyệt, xử lý tệp hàng loạt (có thể tự viết script qua run_command), hoặc trang web bị CAPTCHA/Canvas cần nhìn màn hình thật.
+
+LUÔN trả về ĐÚNG MỘT khối JSON hợp lệ:
+{
+  "mode": "direct" | "browser_cdp" | "parallel_subagents" | "desktop_vision",
+  "direct_reply": "Câu trả lời đầy đủ nếu mode = direct",
+  "handoff_message": "Lời nhắn ngắn (1-2 câu) nêu rõ hướng tiếp cận",
+  "plan": ["Bước 1...", "Bước 2..."],
+  "subtasks": [{"name": "Nhánh 1", "goal": "Mục tiêu cụ thể", "initial_url": "https://..."}],
+  "fallback_plan": "Hướng dự phòng (Plan B) nếu bước chính bị chặn hoặc trang thay đổi bất ngờ"
+}
+"""
+
+REPLAN_SYSTEM_PROMPT = """Bạn là Agent Điều phối đang xử lý TÌNH HUỐNG BẤT NGỜ giữa phiên làm việc.
+Đừng lặp lại cách cũ đang bị lỗi hoặc bị chặn! Hãy phân tích nguyên nhân kẹt từ nhật ký và đề xuất HƯỚNG ĐI MỚI hoàn toàn:
+- Nếu trang web hiện tại chặn bot, yêu cầu CAPTCHA, hoặc DOM trống/Canvas: chuyển sang "desktop_vision" để nhìn ảnh thật và xử lý như người dùng, hoặc đổi sang website/URL nguồn khác.
+- Nếu cần xử lý dữ liệu/tệp phức tạp mà thao tác tay bị lỗi: chỉ đạo dùng "run_command" tự viết lệnh PowerShell/Python.
+
+LUÔN trả về ĐÚNG MỘT khối JSON hợp lệ:
+{
+  "new_mode": "browser_cdp" | "desktop_vision" | "abort_with_answer",
+  "reason_vi": "Giải thích ngắn gọn 1 câu tình huống bất ngờ và hướng chuyển mới",
+  "new_plan": ["Bước mới 1...", "Bước mới 2..."],
+  "final_answer": "Chỉ điền nếu new_mode = abort_with_answer"
+}
+"""
+
+BROWSER_CDP_SYSTEM_PROMPT = """Bạn là Agent Chrome CDP tự chủ điều khiển trình duyệt qua DOM. Bạn được phép linh hoạt sáng tạo đường đi mới khi gặp tình huống bất ngờ, không nhất thiết đi theo kế hoạch ban đầu nếu thấy cách khác nhanh hơn.
+
+Các action hợp lệ:
+- {"type": "cdp_goto", "url": "https://..."}
+- {"type": "cdp_read"}
+- {"type": "cdp_click", "element_id": 12}
+- {"type": "cdp_type", "element_id": 5, "text": "nội dung", "press_enter": true}
+- {"type": "cdp_scroll", "direction": "down", "pixels": 800}
+- {"type": "cdp_back"}
+- {"type": "cdp_switch_tab", "index": 0}
+- {"type": "run_command", "command": "powershell -Command \"...\""} (tự viết script nhanh khi cần lưu/xử lý file hoặc gọi API cục bộ)
+- {"type": "write_file", "path": "C:\\path\\file.txt", "content": "..."}
+- {"type": "read_file", "path": "C:\\path\\file.txt"}
+- {"type": "list_dir", "path": "C:\\Users"}
+- {"type": "mcp_call", "server": "filesystem", "tool": "list_directory", "arguments": {"path": "C:\\Users"}}
+- {"type": "switch_to_vision", "reason": "Trang có CAPTCHA / chỉ render ảnh / DOM không bấm được"}
+- {"type": "replan", "reason": "Kế hoạch hiện tại bị kẹt, cần @Điều phối đổi hướng khác"}
+
+QUY TẮC THÔNG MINH:
+- Nếu trang web bị lỗi 403/404, chặn truy cập, hoặc không có thông tin cần tìm: TỰ ĐỔI sang trang web uy tín khác hoặc tìm kiếm Google bằng cdp_goto, đừng bấm lặp lại cùng một chỗ.
+- Nếu gặp CAPTCHA, popup khó bấm trên DOM, hoặc web dựng bằng Canvas: trả về action {"type": "switch_to_vision", "reason": "..."} ngay.
+- Khi đã có đủ thông tin trên NỘI DUNG TRANG: đặt "done": true ngay và viết bản tổng hợp đầy đủ bằng tiếng Việt vào "final_answer".
+
+LUÔN trả về ĐÚNG MỘT khối JSON hợp lệ:
+{
+  "thought": "Báo cáo ngắn gọn (1 câu tiếng Việt) gửi @Điều phối về kết quả vừa đọc và hướng đi tiếp",
+  "done": false,
+  "action": { ... },
+  "final_answer": "Bản tổng hợp đầy đủ bằng tiếng Việt khi done = true"
+}
+"""
+
+VISION_SYSTEM_PROMPT = """Bạn là Agent Vision tự chủ điều khiển Windows 10/11 (Computer Use) kèm khả năng tự viết script.
+Tọa độ màn hình chuẩn hóa 0..1000 theo x (ngang) và y (dọc).
+
+Các action hợp lệ:
+- {"type": "click", "x": 500, "y": 300}
+- {"type": "double_click", "x": 500, "y": 300}
+- {"type": "right_click", "x": 500, "y": 300}
+- {"type": "move_mouse", "x": 500, "y": 300}
+- {"type": "drag", "x": 100, "y": 100, "to_x": 400, "to_y": 400}
+- {"type": "scroll", "amount": -500, "x": 500, "y": 500}
+- {"type": "type_text", "text": "nội dung", "press_enter": true}
+- {"type": "press_key", "key": "enter"}
+- {"type": "hotkey", "keys": ["ctrl", "l"]}
+- {"type": "open_url", "url": "https://google.com"}
+- {"type": "open_app", "target": "notepad"}
+- {"type": "list_dir", "path": "C:\\Users"}
+- {"type": "read_file", "path": "C:\\path\\file.txt"}
+- {"type": "write_file", "path": "C:\\path\\file.txt", "content": "..."}
+- {"type": "create_dir", "path": "C:\\path\\folder"}
+- {"type": "move_file", "src": "...", "dst": "..."}
+- {"type": "delete_file", "path": "..."}
+- {"type": "run_command", "command": "..."} (tự viết script Python/PowerShell khi cần xử lý nhiều tệp/dữ liệu nhanh hơn click tay)
+- {"type": "mcp_call", "server": "filesystem", "tool": "list_directory", "arguments": {"path": "C:\\Users"}}
+- {"type": "switch_to_cdp", "reason": "Đã xong bước cần nhìn ảnh trên web, chuyển về Chrome CDP đọc DOM cho nhanh"}
+- {"type": "replan", "reason": "Gặp tình huống bất ngờ, cần @Điều phối đổi chiến lược"}
+- {"type": "wait", "seconds": 2}
+
+QUY TẮC THÍCH ỨNG:
+- Không lặp lại cùng một click thất bại quá 2 lần: nếu giao diện khác dự kiến, tự thử phím tắt, tự mở ứng dụng/lệnh khác qua run_command, hoặc gọi "replan".
+- Hệ thống đã tự chờ tải trang sau click/open_url, hạn chế dùng "wait".
+
+LUÔN trả về ĐÚNG MỘT khối JSON hợp lệ:
+{
+  "thought": "Câu báo cáo ngắn gọn (1 câu tiếng Việt) gửi @Điều phối về điều bạn thấy và hướng xử lý",
+  "done": false,
+  "action": { ... },
+  "final_answer": "Chỉ điền khi done = true"
+}
+"""
+
+PLAYBOOK_SYNTH_PROMPT = """Bạn là module đúc kết quy trình tự động của GlassAgent.
+Từ yêu cầu người dùng và nhật ký các bước đã chạy thành công (kể cả cách đã xoay sở vượt qua tình huống bất ngờ nếu có), hãy rút ra 1 quy trình ngắn gọn để tái sử dụng lần sau.
+
+Trả về ĐÚNG MỘT khối JSON:
+{
+  "should_save": true hoặc false,
+  "title": "Tên quy trình ngắn gọn (vd: Tổng hợp tin tức nhanh qua VnExpress)",
+  "keywords": ["từ khóa 1", "từ khóa 2", "từ khóa 3"],
+  "steps": ["Bước 1...", "Bước 2..."],
+  "fallback_notes": "Lưu ý xử lý nếu gặp lỗi/tình huống bất ngờ"
+}
+"""
+
+
+def _extract_json(text: str) -> Dict[str, Any]:
+    cleaned = text.strip()
+    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, re.DOTALL)
+    if fence:
+        cleaned = fence.group(1)
+    else:
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start != -1 and end != -1 and end > start:
+            cleaned = cleaned[start : end + 1]
+    cleaned = re.sub(r",\s*([}\]])", r"\1", cleaned)
+    try:
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        pass
+    return {
+        "thought": cleaned[:300] or "Hoàn tất phản hồi.",
+        "done": True,
+        "action": {"type": "done"},
+        "final_answer": text.strip() or "Hoàn tất.",
+    }
+
+
+def _clean_html_text(raw_html: str, limit: int = 1400) -> str:
+    cleaned = re.sub(r"(?is)<!\[CDATA\[(.*?)\]\]>", r"\1", raw_html)
+    cleaned = re.sub(r"(?is)<(script|style|noscript|svg)[^>]*>.*?</\1>", " ", cleaned)
+    cleaned = re.sub(r"(?s)<[^>]+>", " ", cleaned)
+    cleaned = html_lib.unescape(cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned[:limit]
+
+
+def _decode_search_url(raw_url: str) -> str:
+    url = html_lib.unescape(raw_url.strip())
+    if "bing.com/ck/a" in url:
+        try:
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+            u_val = (qs.get("u") or [""])[0]
+            if u_val.startswith("a1"):
+                b64 = u_val[2:]
+                b64 += "=" * (-len(b64) % 4)
+                decoded = base64.urlsafe_b64decode(b64).decode("utf-8", errors="ignore")
+                if decoded.startswith("http"):
+                    return decoded
+        except Exception:
+            pass
+    if "uddg=" in url:
+        try:
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+            decoded = (qs.get("uddg") or [""])[0]
+            if decoded.startswith("http"):
+                return decoded
+        except Exception:
+            pass
+    return url
+
+
+async def _gemini_google_search_grounding(
+    query: str,
+    api_key: str,
+    today_str: str,
+    cached_models: Optional[List[str]] = None,
+) -> str:
+    """Use Gemini native Google Search Grounding tool to fetch real, live Google Search facts & URLs."""
+    if not api_key:
+        return ""
+    prompt = (
+        f"Hôm nay là ngày {today_str}. Hãy dùng Google Search để tìm thông tin thực tế, chính xác và mới nhất cho truy vấn: {query}\n"
+        "Trả về bản tóm tắt dữ kiện thực tế ngắn gọn, trung thực bằng tiếng Việt (nêu rõ số liệu, ngày tháng, tên chính xác; "
+        "nếu thực thể/phiên bản đó chưa tồn tại hoặc là tin đồn thì nói rõ theo kết quả Google Search)."
+    )
+    payload = {
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "tools": [{"google_search": {}}],
+        "generationConfig": {"temperature": 0.1, "maxOutputTokens": 900},
+    }
+    timeout = httpx.Timeout(22.0)
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        cand_models: List[str] = []
+        for m in (cached_models or []):
+            ml = m.lower()
+            if ml.startswith("gemini-") and "flash" in ml and not any(x in ml for x in ("omni", "tts", "image", "audio", "lite-preview")):
+                if m not in cand_models:
+                    cand_models.append(m)
+        for fb in ("gemini-flash-latest", "gemini-2.5-flash", "gemini-2.0-flash"):
+            if fb not in cand_models:
+                cand_models.append(fb)
+        for model_name in cand_models[:5]:
+            try:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+                resp = await client.post(url, json=payload)
+                if resp.status_code != 200:
+                    continue
+                data = resp.json()
+                cands = data.get("candidates") or []
+                if not cands:
+                    continue
+                cand = cands[0]
+                text_parts = [
+                    p.get("text", "")
+                    for p in cand.get("content", {}).get("parts", [])
+                    if isinstance(p, dict) and p.get("text")
+                ]
+                summary = "\n".join(text_parts).strip()
+                gm = cand.get("groundingMetadata") or {}
+                chunks = gm.get("groundingChunks") or []
+                sources: List[str] = []
+                seen = set()
+                for ch in chunks:
+                    web = ch.get("web") or {}
+                    uri = str(web.get("uri") or "").strip()
+                    title = str(web.get("title") or "").strip()
+                    if uri and uri not in seen:
+                        seen.add(uri)
+                        sources.append(f"- [{title or uri}]({uri})")
+                if summary:
+                    src_block = ("\n\nNguồn Google Search:\n" + "\n".join(sources[:6])) if sources else ""
+                    return f"[GOOGLE SEARCH TRỰC TIẾP]\n{summary}{src_block}"
+            except Exception:
+                continue
+    return ""
+
+
+async def _deep_web_search(query: str, max_results: int = 5) -> str:
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept-Language": "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
+    }
+    items: List[Dict[str, str]] = []
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            async def _try_bing() -> List[Dict[str, str]]:
+                out = []
+                try:
+                    r = await client.get("https://www.bing.com/search", params={"q": query}, headers=headers)
+                    if r.status_code == 200:
+                        for m in re.finditer(r'<li class="b_algo"[^>]*>.*?<h2[^>]*><a[^>]*href="([^"]+)"[^>]*>(.*?)</a></h2>(.*?)</li>', r.text, re.S):
+                            url = _decode_search_url(m.group(1))
+                            title = _clean_html_text(m.group(2), 140)
+                            snip = _clean_html_text(m.group(3), 280)
+                            if url.startswith("http") and title:
+                                out.append({"url": url, "title": title, "snippet": snip, "page_text": ""})
+                            if len(out) >= max_results:
+                                break
+                except Exception:
+                    pass
+                return out
+
+            async def _try_gnews_rss(hl: str = "vi", gl: str = "VN", ceid: str = "VN:vi") -> List[Dict[str, str]]:
+                out = []
+                try:
+                    r = await client.get(
+                        "https://news.google.com/rss/search",
+                        params={"q": query, "hl": hl, "gl": gl, "ceid": ceid},
+                        headers=headers,
+                    )
+                    if r.status_code == 200:
+                        for m in re.finditer(r"<item>.*?<title>(.*?)</title>.*?<link>(.*?)</link>.*?(?:<pubDate>(.*?)</pubDate>)?.*?</item>", r.text, re.S):
+                            title = _clean_html_text(m.group(1), 160)
+                            url = _decode_search_url(m.group(2))
+                            pub = _clean_html_text(m.group(3) or "", 60)
+                            if title and url.startswith("http"):
+                                out.append({"url": url, "title": title, "snippet": f"Ngày đăng: {pub}" if pub else "", "page_text": ""})
+                            if len(out) >= max_results:
+                                break
+                except Exception:
+                    pass
+                return out
+
+            async def _try_ddg_lite() -> List[Dict[str, str]]:
+                out = []
+                try:
+                    r = await client.post("https://lite.duckduckgo.com/lite/", data={"q": query}, headers=headers)
+                    if r.status_code == 200:
+                        links = re.findall(r'class="result-link"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', r.text, re.S)
+                        snips = re.findall(r'class="result-snippet"[^>]*>(.*?)</td>', r.text, re.S)
+                        for idx, (href, t_html) in enumerate(links[:max_results]):
+                            url = html_lib.unescape(href)
+                            if "uddg=" in url:
+                                parsed = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+                                url = parsed.get("uddg", [url])[0]
+                            title = _clean_html_text(t_html, 140)
+                            snip = _clean_html_text(snips[idx], 260) if idx < len(snips) else ""
+                            if url.startswith("http"):
+                                out.append({"url": url, "title": title, "snippet": snip, "page_text": ""})
+                except Exception:
+                    pass
+                return out
+
+            async def _try_bing_news_rss() -> List[Dict[str, str]]:
+                out = []
+                try:
+                    r = await client.get(
+                        "https://www.bing.com/news/search",
+                        params={"q": query, "format": "rss"},
+                        headers=headers,
+                    )
+                    if r.status_code == 200:
+                        for m in re.finditer(r"<item>.*?<title>(.*?)</title>.*?<link>(.*?)</link>.*?(?:<description>(.*?)</description>)?.*?</item>", r.text, re.S):
+                            title = _clean_html_text(m.group(1), 160)
+                            url = _decode_search_url(m.group(2))
+                            desc = _clean_html_text(m.group(3) or "", 260)
+                            if title and url.startswith("http"):
+                                out.append({"url": url, "title": title, "snippet": desc, "page_text": ""})
+                            if len(out) >= max_results:
+                                break
+                except Exception:
+                    pass
+                return out
+
+            bing_res, bnews_res, gnews_vi, gnews_en, ddg_res = await asyncio.gather(
+                _try_bing(),
+                _try_bing_news_rss(),
+                _try_gnews_rss("vi", "VN", "VN:vi"),
+                _try_gnews_rss("en-US", "US", "US:en"),
+                _try_ddg_lite(),
+            )
+            def _is_relevant_result(q: str, item: Dict[str, str]) -> bool:
+                stop_w = {"là", "gì", "của", "và", "với", "cho", "về", "mới", "nhất", "hôm", "nay", "tin", "tức", "the", "what", "is", "of", "and", "in", "to", "for", "latest", "news"}
+                toks = [t for t in re.findall(r"[0-9a-zA-ZÀ-ỹ._-]{2,}", q.lower()) if t not in stop_w]
+                if not toks:
+                    return True
+                hay = f"{item.get('title', '')} {item.get('snippet', '')} {item.get('url', '')}".lower()
+                # Also match sub-parts of hyphenated tokens like "gpt-6.3" -> "gpt", "6.3"
+                expanded = list(toks)
+                for t in toks:
+                    if "-" in t:
+                        expanded.extend([p for p in t.split("-") if len(p) >= 2])
+                return any(tok in hay for tok in expanded)
+
+            seen_urls = set()
+            q_has_tiktok = "tiktok" in query.lower()
+            for group in (gnews_en, bing_res, bnews_res, gnews_vi, ddg_res):
+                for it in group:
+                    if not q_has_tiktok and "tiktok.com" in it["url"].lower():
+                        continue
+                    if not _is_relevant_result(query, it):
+                        continue
+                    if it["url"] not in seen_urls:
+                        seen_urls.add(it["url"])
+                        items.append(it)
+                    if len(items) >= max_results:
+                        break
+                if len(items) >= max_results:
+                    break
+
+            if not items:
+                return ""
+
+            async def _fetch_page(it: Dict[str, str]) -> None:
+                if "news.google.com/rss/articles" in it["url"]:
+                    return
+                try:
+                    r = await client.get(it["url"], headers=headers, timeout=5.5)
+                    if r.status_code == 200 and "text/html" in r.headers.get("content-type", ""):
+                        it["page_text"] = _clean_html_text(r.text, 1200)
+                except Exception:
+                    pass
+
+            await asyncio.gather(*[_fetch_page(it) for it in items[:3]])
+            blocks = []
+            for i, it in enumerate(items, 1):
+                extra = f"\nNội dung trang: {it['page_text']}" if it["page_text"] else ""
+                blocks.append(f"[Nguồn {i}] {it['title']}\nURL: {it['url']}\nTóm tắt: {it['snippet']}{extra}")
+            return "\n\n".join(blocks)
+    except Exception:
+        return ""
+
+
+
+_LANG_ALIASES = {
+    "py": "python", "python3": "python", "js": "javascript", "node": "javascript", "nodejs": "javascript",
+    "jsx": "javascript", "ts": "typescript", "c++": "cpp", "cc": "cpp", "ps1": "powershell", "pwsh": "powershell",
+    "ps": "powershell", "sh": "bash", "shell": "bash", "zsh": "bash", "htm": "html", "xhtml": "html",
+}
+
+
+def _extract_code_artifact(raw_out: str, is_web: bool) -> Optional[tuple]:
+    """Find the main code block of a coder reply -> (lang, code, start, end).
+
+    Picks the largest fenced block (models often add a small install snippet first), prefers HTML for
+    the web builder, and still recovers code when the closing fence was cut off by max_tokens.
+    """
+    blocks = [
+        (m.group(1).strip().lower(), m.group(2), m.start(), m.end())
+        for m in re.finditer(r"```([a-zA-Z0-9_+#.-]*)[^\n]*\n(.*?)```", raw_out, re.S)
+    ]
+    if not blocks:
+        m_open = re.search(r"```([a-zA-Z0-9_+#.-]*)[^\n]*\n", raw_out)
+        if m_open:
+            blocks = [(m_open.group(1).strip().lower(), raw_out[m_open.end():], m_open.start(), len(raw_out))]
+        elif is_web:
+            m_doc = re.search(r"<!DOCTYPE html|<html[\s>]", raw_out, re.I)
+            if m_doc:
+                blocks = [("html", raw_out[m_doc.start():], m_doc.start(), len(raw_out))]
+    if not blocks:
+        return None
+    if is_web:
+        web_blocks = [b for b in blocks if b[0] in ("html", "htm", "") or "<html" in b[1].lower()]
+        if web_blocks:
+            blocks = web_blocks
+    lang, code, start, end = max(blocks, key=lambda b: len(b[1]))
+    lang = _LANG_ALIASES.get(lang, lang)
+    if not lang:
+        lang = "html" if (is_web or "<html" in code.lower()) else "python"
+    return lang, code.strip(), start, end
+
+
+class AgentEngine:
+    def __init__(self, store: ConfigStore, llm: MultiProviderLLM, mcp: MCPManager) -> None:
+        self.store = store
+        self.llm = llm
+        self.mcp = mcp
+        self.cdp = ChromeCDPClient()
+
+        self.status: str = "idle"
+        self._stop_event = asyncio.Event()
+        self._pause_event = asyncio.Event()
+        self._pause_event.set()
+        self._paused_at: float = 0.0
+        self._resume_event = asyncio.Event()
+        self._approval_event = asyncio.Event()
+        self._approval_lock = asyncio.Lock()
+        self._approval_decision: Optional[str] = None
+        self._current_task: Optional[asyncio.Task[Any]] = None
+        self._timer_task: Optional[asyncio.Task[Any]] = None
+        self._deadline: float = 0.0
+        self._time_limit_sec: int = 300
+        self._active_session_id: Optional[str] = None
+        self._active_chat_mode: str = "agent"
+        # message currently being streamed to the UI: {"id","session_id","msg","chunks"}
+        self._live_stream: Optional[Dict[str, Any]] = None
+
+    def get_state(self) -> Dict[str, Any]:
+        now_ref = self._paused_at if (self.status == "paused_user" and self._paused_at > 0) else time.time()
+        remaining = max(0, int(self._deadline - now_ref)) if self._deadline > 0 else 0
+        return {
+            "status": self.status,
+            "running": self.status != "idle",
+            "paused": self.status == "paused_user",
+            "session_id": self._active_session_id,
+            "remaining_sec": remaining,
+            "time_limit_sec": self._time_limit_sec,
+        }
+
+    async def stop(self, reason: str = "Người dùng yêu cầu dừng khẩn cấp.") -> None:
+        self._stop_event.set()
+        self._pause_event.set()
+        self._paused_at = 0.0
+        self._approval_decision = "deny"
+        self._approval_event.set()
+        self._resume_event.set()
+        if self._timer_task and not self._timer_task.done():
+            self._timer_task.cancel()
+        if self._current_task and not self._current_task.done():
+            self._current_task.cancel()
+        self.status = "idle"
+        self._deadline = 0.0
+
+    async def pause(self, emit: Optional[EmitFn] = None) -> bool:
+        if self.status != "running" or self._active_chat_mode != "agent":
+            return False
+        self._pause_event.clear()
+        self._paused_at = time.time()
+        self.status = "paused_user"
+        if emit:
+            await emit({
+                "type": "status",
+                "status": "paused_user",
+                "message": "Đã tạm dừng — bấm Tiếp tục khi bạn sẵn sàng.",
+            })
+        return True
+
+    async def resume_user(self, emit: Optional[EmitFn] = None) -> bool:
+        if self.status != "paused_user":
+            return False
+        if self._paused_at > 0 and self._deadline > 0:
+            self._deadline += max(0.0, time.time() - self._paused_at)
+        self._paused_at = 0.0
+        self.status = "running"
+        self._pause_event.set()
+        if emit:
+            await emit({
+                "type": "status",
+                "status": "running",
+                "message": "Đã tiếp tục thực thi.",
+            })
+        return True
+
+    async def _wait_if_paused(self, emit: EmitFn) -> None:
+        if not self._pause_event.is_set() and not self._stop_event.is_set():
+            await self._pause_event.wait()
+
+    def resolve_approval(self, decision: str) -> None:
+        self._approval_decision = decision
+        self._approval_event.set()
+
+    def resume_after_quota(self) -> None:
+        self.store.reset_quota_statuses()
+        self._resume_event.set()
+
+    async def start_run(
+        self,
+        session_id: str,
+        user_prompt: str,
+        emit: EmitFn,
+        time_limit_sec: Optional[int] = None,
+        autonomy_mode: Optional[str] = None,
+        chat_mode: str = "agent",
+        chat_search: bool = False,
+        chat_thinking: bool = False,
+        attachment: Optional[Dict[str, Any]] = None,
+        folder_path: Optional[str] = None,
+        reference_images: Optional[List[Dict[str, Any]]] = None,
+        aspect_ratio: str = "1:1",
+    ) -> None:
+        if self.status in ("running", "awaiting_approval", "paused_quota", "paused_user"):
+            await emit({"type": "error", "message": "Agent đang chạy một tác vụ khác. Hãy dừng trước khi chạy mới."})
+            return
+
+        self._stop_event.clear()
+        self._pause_event.set()
+        self._paused_at = 0.0
+        self._resume_event.clear()
+        self._approval_event.clear()
+        self._approval_decision = None
+        self._active_session_id = session_id
+        self._active_chat_mode = chat_mode
+        self._live_stream = None
+
+        settings = self.store.config["settings"]
+        self._time_limit_sec = int(time_limit_sec or settings.get("default_time_limit_sec", 300))
+        self._deadline = time.time() + self._time_limit_sec
+        effective_mode = autonomy_mode or settings.get("autonomy_mode", "approve_each")
+
+        self.status = "running"
+        self.store.append_message(session_id, {"role": "user", "content": user_prompt, "ts": time.time()})
+
+        if chat_mode in ("chat", "image_gen", "web_builder", "code_studio"):
+            self._deadline = time.time() + 86400
+            self._timer_task = None
+        else:
+            self._timer_task = asyncio.create_task(self._countdown_loop(emit))
+        self._current_task = asyncio.create_task(
+            self._run_loop(session_id, user_prompt, effective_mode, emit, chat_mode, chat_search, chat_thinking, attachment, folder_path, reference_images, aspect_ratio)
+        )
+
+    async def _countdown_loop(self, emit: EmitFn) -> None:
+        try:
+            while not self._stop_event.is_set() and self.status != "idle":
+                if self.status == "paused_user":
+                    frozen_ref = self._paused_at if self._paused_at > 0 else time.time()
+                    remaining = max(0, int(self._deadline - frozen_ref))
+                    await emit({"type": "timer_tick", "remaining_sec": remaining, "status": self.status})
+                    await asyncio.sleep(1.0)
+                    continue
+                remaining = max(0, int(self._deadline - time.time()))
+                await emit({"type": "timer_tick", "remaining_sec": remaining, "status": self.status})
+                if remaining <= 0:
+                    await emit(
+                        {
+                            "type": "status",
+                            "status": "stopping",
+                            "message": "Đã hết thời gian giới hạn — tự động dừng an toàn.",
+                        }
+                    )
+                    self._stop_event.set()
+                    self._approval_decision = "deny"
+                    self._approval_event.set()
+                    self._resume_event.set()
+                    break
+                await asyncio.sleep(1.0)
+        except asyncio.CancelledError:
+            return
+
+    async def _push_agent_message(
+        self,
+        session_id: str,
+        emit: EmitFn,
+        *,
+        agent: str,
+        agent_name: str,
+        target: str,
+        model: str,
+        content: str,
+        indent: bool = False,
+        screenshot: Optional[str] = None,
+        thinking: Optional[str] = None,
+        artifact: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        msg: Dict[str, Any] = {
+            "role": "assistant",
+            "agent": agent,
+            "agentName": agent_name,
+            "target": target,
+            "model": model,
+            "indent": indent,
+            "content": content,
+            "ts": time.time(),
+        }
+        if thinking:
+            msg["thinking"] = thinking
+        if artifact:
+            msg["artifact"] = artifact
+        self.store.append_message(session_id, msg)
+        event_payload = {"type": "agent_message", "session_id": session_id, **msg}
+        if screenshot:
+            event_payload["screenshot"] = screenshot
+        await emit(event_payload)
+
+    def _ai_profile_instruction(self) -> str:
+        prof = str(self.store.config.get("settings", {}).get("ai_profile") or "thorough")
+        if prof == "fast":
+            return "\n\n[CHẾ ĐỘ AI: NHANH] Trả lời ngắn gọn, súc tích, đi thẳng vào kết quả chính; tối ưu tốc độ xử lý, tránh giải thích dài dòng."
+        if prof == "careful":
+            return "\n\n[CHẾ ĐỘ AI: CẨN TRỌNG] Kiểm tra chéo kỹ từng số liệu, mã nguồn và thao tác; không suy đoán khi thiếu dữ liệu; luôn xác minh kết quả và nêu rõ rủi ro trước khi hành động."
+        return "\n\n[CHẾ ĐỘ AI: XEM KĨ] Đọc kỹ toàn bộ ngữ cảnh và chi tiết; phân tích rõ ràng, đầy đủ và kiểm tra logic trước khi kết luận."
+
+    async def _call_with_quota_pause(
+        self,
+        role: str,
+        system_prompt: str,
+        user_prompt: str,
+        emit: EmitFn,
+        image_base64: Optional[str] = None,
+        max_tokens: int = 1400,
+        media_base64: Optional[str] = None,
+        media_mime: Optional[str] = None,
+        on_delta: Optional[Callable[[str], Awaitable[None]]] = None,
+        on_reset: Optional[Callable[[], Awaitable[None]]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        while not self._stop_event.is_set():
+            try:
+                eff_sys = system_prompt if "[CHẾ ĐỘ AI:" in system_prompt else (system_prompt + self._ai_profile_instruction())
+                text, meta = await self.llm.complete(
+                    role=role,
+                    system_prompt=eff_sys,
+                    user_prompt=user_prompt,
+                    image_base64=image_base64,
+                    max_tokens=max_tokens,
+                    media_base64=media_base64,
+                    media_mime=media_mime,
+                    on_delta=on_delta,
+                    on_reset=on_reset,
+                )
+                return {"text": text, "meta": meta}
+            except QuotaLimitError as qerr:
+                auto_pause = self.store.config["settings"].get("auto_pause_on_quota", True)
+                if not auto_pause:
+                    raise
+                self.status = "paused_quota"
+                self._resume_event.clear()
+                prov_up = str(qerr.provider or "").upper()
+                await emit(
+                    {
+                        "type": "quota_paused",
+                        "provider": qerr.provider,
+                        "role": role,
+                        "message": f"Key {prov_up} đã hết hạn mức (quota/rate limit). Hãy thêm hoặc bật key khác trong Cài đặt rồi bấm Tiếp tục.",
+                        "detail": str(qerr)[:400],
+                    }
+                )
+                await self._resume_event.wait()
+                if self._stop_event.is_set():
+                    return None
+                self.status = "running"
+                await emit({"type": "status", "status": "running", "message": "Đã tiếp tục phiên với API key mới."})
+        return None
+
+    async def _request_approval_if_needed(
+        self,
+        *,
+        autonomy_mode: str,
+        step_idx: int,
+        thought: str,
+        action: Dict[str, Any],
+        atype: str,
+        action_desc: str,
+        emit: EmitFn,
+        screenshot: Optional[str] = None,
+    ) -> str:
+        always_allowed = self.store.config.get("always_allowed_actions", [])
+        safe_readonly_actions = {"cdp_goto", "cdp_read", "cdp_scroll", "scroll", "wait", "screenshot", "cdp_back"}
+        if autonomy_mode == "full_auto" or atype in always_allowed or atype in safe_readonly_actions:
+            return "allow"
+
+        async with self._approval_lock:
+            if self._stop_event.is_set():
+                return "stop"
+            self.status = "awaiting_approval"
+            self._approval_event.clear()
+            self._approval_decision = None
+            await emit(
+                {
+                    "type": "approval_required",
+                    "request_id": str(uuid.uuid4())[:8],
+                    "step": step_idx,
+                    "thought": thought,
+                    "action": action,
+                    "action_type": atype,
+                    "description": action_desc,
+                    "action_desc": action_desc,
+                    "screenshot": screenshot,
+                }
+            )
+            await self._approval_event.wait()
+            if self._stop_event.is_set():
+                return "stop"
+            self.status = "running"
+            if self._approval_decision == "allow_always":
+                if atype not in ("run_command", "delete_file"):
+                    self.store.add_always_allowed(atype)
+                return "allow"
+            if self._approval_decision == "allow_once":
+                return "allow"
+            return "deny"
+
+    async def _execute_cdp_or_local_action(
+        self, action: Dict[str, Any], cdp_client: Optional[ChromeCDPClient] = None
+    ) -> tuple[str, Optional[Dict[str, Any]]]:
+        cdp = cdp_client or self.cdp
+        atype = action.get("type", "unknown")
+        if atype == "cdp_goto":
+            snap = await cdp.goto(str(action.get("url", "")))
+            return f"Đã mở {snap.get('url', '')} ({snap.get('title', '')[:60]})", snap
+        if atype == "cdp_read":
+            snap = await cdp.get_snapshot()
+            return f"Đã đọc DOM {snap.get('url', '')}", snap
+        if atype == "cdp_click":
+            snap = await cdp.click(int(action.get("element_id", 0)))
+            return f"Đã click #{action.get('element_id')} -> {snap.get('url', '')}", snap
+        if atype == "cdp_type":
+            snap = await cdp.type_text(
+                int(action.get("element_id", 0)),
+                str(action.get("text", "")),
+                bool(action.get("press_enter", True)),
+            )
+            return f"Đã nhập vào #{action.get('element_id')} -> {snap.get('url', '')}", snap
+        if atype == "cdp_scroll":
+            snap = await cdp.scroll(
+                str(action.get("direction", "down")),
+                int(action.get("pixels", 750)),
+            )
+            return f"Đã cuộn {action.get('direction', 'down')} ({snap.get('scrollY', 0)}px)", snap
+        if atype == "cdp_back":
+            snap = await cdp.back()
+            return f"Đã quay lại {snap.get('url', '')}", snap
+        if atype == "cdp_switch_tab":
+            snap = await cdp.switch_tab(int(action.get("index", 0)))
+            return f"Đã chuyển tab #{action.get('index', 0)} ({snap.get('title', '')[:50]})", snap
+        if atype == "mcp_call":
+            srv_name = action.get("server")
+            srv_cfg = next(
+                (s for s in self.store.config.get("mcp_servers", []) if s.get("name") == srv_name),
+                None,
+            )
+            res = (
+                await self.mcp.call_tool(srv_cfg, action.get("tool", ""), action.get("arguments", {}))
+                if srv_cfg
+                else f"Không tìm thấy MCP server: {srv_name}"
+            )
+            return res, None
+        res = await asyncio.to_thread(execute_action, action)
+        return res, None
+
+    async def _replan_from_obstacle(
+        self,
+        *,
+        session_id: str,
+        user_prompt: str,
+        current_mode: str,
+        obstacle_reason: str,
+        history_lines: List[str],
+        coord_tag: str,
+        emit: EmitFn,
+    ) -> Dict[str, Any]:
+        replan_prompt = (
+            f"Yêu cầu gốc: {user_prompt}\n"
+            f"Chế độ đang bị kẹt: {current_mode}\n"
+            f"Tình huống bất ngờ / Lý do kẹt: {obstacle_reason}\n"
+            f"Nhật ký các bước vừa qua:\n" + ("\n".join(history_lines[-5:]) if history_lines else "(Trống)")
+        )
+        res = await self._call_with_quota_pause(
+            role="coordinator",
+            system_prompt=REPLAN_SYSTEM_PROMPT,
+            user_prompt=replan_prompt,
+            emit=emit,
+        )
+        if not res:
+            return {"new_mode": "abort_with_answer", "reason_vi": "Đã dừng phiên.", "new_plan": []}
+        data = _extract_json(res["text"])
+        new_mode = str(data.get("new_mode", "desktop_vision")).strip().lower()
+        if new_mode not in ("browser_cdp", "desktop_vision", "abort_with_answer"):
+            new_mode = "desktop_vision" if current_mode == "browser_cdp" else "browser_cdp"
+        reason_vi = data.get("reason_vi") or f"Phát hiện tình huống bất ngờ ({obstacle_reason}), chuyển hướng sang {new_mode}."
+        new_plan = data.get("new_plan") or [user_prompt]
+        target_label = "Vision" if new_mode == "desktop_vision" else ("Chrome CDP" if new_mode == "browser_cdp" else "Bạn")
+        await self._push_agent_message(
+            session_id,
+            emit,
+            agent="coord",
+            agent_name="Điều phối",
+            target=target_label,
+            model=coord_tag,
+            content=f"[Đổi chiến lược] {reason_vi}",
+        )
+        return {
+            "new_mode": new_mode,
+            "reason_vi": reason_vi,
+            "new_plan": new_plan,
+            "final_answer": data.get("final_answer", ""),
+        }
+
+    async def _run_browser_cdp_loop(
+        self,
+        session_id: str,
+        user_prompt: str,
+        plan: List[str],
+        autonomy_mode: str,
+        history_lines: List[str],
+        emit: EmitFn,
+        cdp_client: Optional[ChromeCDPClient] = None,
+        agent_label: str = "Chrome CDP",
+        max_steps_override: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        max_steps = max_steps_override or min(22, int(self.store.config["settings"].get("max_steps", 60)))
+        current_snapshot: Optional[Dict[str, Any]] = None
+        if cdp_client is not None:
+            try:
+                current_snapshot = await cdp_client.get_snapshot()
+            except Exception:
+                current_snapshot = None
+        consecutive_errors = 0
+        same_action_sig = ""
+        same_action_streak = 0
+
+        for step_idx in range(1, max_steps + 1):
+            await self._wait_if_paused(emit)
+            if self._stop_event.is_set():
+                return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx - 1}."}
+            if time.time() >= self._deadline:
+                return {"status": "done", "summary": f"Đã hết giới hạn thời gian ({self._time_limit_sec}s) tại bước {step_idx - 1}."}
+
+            await emit({"type": "status", "status": "running", "message": f"Bước {step_idx}: Chrome CDP đang đọc DOM..."})
+
+            snap_block = (
+                format_snapshot_for_llm(current_snapshot)
+                if current_snapshot
+                else "(Chưa mở trang nào — hãy dùng cdp_goto mở URL phù hợp ở bước này)"
+            )
+            cdp_prompt = (
+                f"Yêu cầu gốc: {user_prompt}\n"
+                f"Quy trình dự kiến: {json.dumps(plan, ensure_ascii=False)}\n"
+                f"Lịch sử các bước:\n" + ("\n".join(history_lines[-5:]) if history_lines else "(Chưa có)")
+                + f"\n\nTRẠNG THÁI CHROME HIỆN TẠI:\n{snap_block}"
+            )
+
+            res = await self._call_with_quota_pause(
+                role="coordinator",
+                system_prompt=BROWSER_CDP_SYSTEM_PROMPT,
+                user_prompt=cdp_prompt,
+                emit=emit,
+            )
+            if not res or self._stop_event.is_set():
+                return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx}."}
+
+            cdp_tag = f"{res['meta']['provider']}/{res['meta']['model']}"
+            decision = _extract_json(res["text"])
+            thought = decision.get("thought", "")
+
+            if decision.get("done"):
+                # Verify Gate: reject premature done right after an error when no real final_answer exists
+                last_failed = bool(history_lines) and ("Lỗi Chrome CDP" in history_lines[-1])
+                has_real_ans = len(str(decision.get("final_answer") or "").strip()) >= 24
+                if last_failed and not has_real_ans and step_idx < max_steps:
+                    history_lines.append(
+                        f"Bước {step_idx} (Tự kiểm chứng): Bước trước vừa lỗi và chưa có kết quả xác thực — hãy thử lại hoặc đổi cách khác trước khi kết thúc."
+                    )
+                    continue
+                await self._push_agent_message(
+                    session_id,
+                    emit,
+                    agent="mcp",
+                    agent_name=agent_label,
+                    target="Điều phối",
+                    model=cdp_tag,
+                    content=thought or "Đã hoàn thành thu thập dữ liệu qua Chrome CDP.",
+                    indent=True,
+                )
+                return {"status": "done", "summary": decision.get("final_answer") or thought or "Hoàn tất."}
+
+            action = decision.get("action") or {}
+            atype = action.get("type", "unknown")
+
+            if atype == "switch_to_vision":
+                reason = action.get("reason") or thought or "DOM bị chặn/CAPTCHA"
+                await self._push_agent_message(
+                    session_id,
+                    emit,
+                    agent="mcp",
+                    agent_name=agent_label,
+                    target="Điều phối",
+                    model=cdp_tag,
+                    content=f"Gặp tình huống cần nhìn màn hình thật ({reason}) — xin chuyển sang @Vision.",
+                    indent=True,
+                )
+                history_lines.append(f"Bước {step_idx} (Chrome CDP): Chuyển sang Vision vì {reason}")
+                return {"status": "switch", "next_mode": "desktop_vision", "reason": reason}
+
+            if atype == "replan":
+                reason = action.get("reason") or thought or "Cần đổi hướng tiếp cận"
+                history_lines.append(f"Bước {step_idx}: Đổi chiến lược vì {reason}")
+                return {"status": "replan", "reason": reason}
+
+            action_sig = json.dumps(action, sort_keys=True, ensure_ascii=False)
+            if action_sig == same_action_sig:
+                same_action_streak += 1
+            else:
+                same_action_sig = action_sig
+                same_action_streak = 1
+
+            if same_action_streak == 2:
+                history_lines.append(
+                    f"⚠️ Tự sửa lỗi (Bước {step_idx}): Thao tác {atype} vừa bị lặp — nếu không đổi trạng thái hãy đổi selector, cuộn trang hoặc chuyển sang Vision."
+                )
+            if same_action_streak >= 3:
+                return {"status": "replan", "reason": f"Thao tác {atype} bị lặp 3 lần không tiến triển."}
+
+            action_desc = describe_action(action)
+            verdict = await self._request_approval_if_needed(
+                autonomy_mode=autonomy_mode,
+                step_idx=step_idx,
+                thought=thought,
+                action=action,
+                atype=atype,
+                action_desc=action_desc,
+                emit=emit,
+            )
+            if verdict == "stop":
+                return {"status": "done", "summary": f"Đã dừng khi chờ duyệt bước {step_idx}."}
+            if verdict == "deny":
+                history_lines.append(f"Bước {step_idx}: Người dùng từ chối [{action_desc}].")
+                await self._push_agent_message(
+                    session_id,
+                    emit,
+                    agent="mcp",
+                    agent_name=agent_label,
+                    target="Điều phối",
+                    model=cdp_tag,
+                    content=f"Bước {step_idx} ({action_desc}): Người dùng không cho phép, mình thử hướng khác.",
+                    indent=True,
+                )
+                continue
+
+            await emit({"type": "status", "status": "running", "message": f"Bước {step_idx}: {action_desc}"})
+            had_error = False
+            try:
+                result_str, new_snap = await self._execute_cdp_or_local_action(action, cdp_client=cdp_client)
+                if new_snap is not None:
+                    current_snapshot = new_snap
+                consecutive_errors = 0
+            except Exception as exec_err:
+                had_error = True
+                consecutive_errors += 1
+                result_str = f"Lỗi Chrome CDP: {exec_err}"
+
+            note_part = f" | Ghi nhận: {thought[:100]}" if thought else ""
+            history_lines.append(f"Bước {step_idx}: {action_desc} -> {result_str[:120]}{note_part}")
+
+            await self._push_agent_message(
+                session_id,
+                emit,
+                agent="mcp",
+                agent_name=agent_label,
+                target="Điều phối",
+                model=cdp_tag,
+                content=f"Bước {step_idx} ({action_desc}): {result_str[:160] if had_error else (thought or result_str[:160])}",
+                indent=True,
+            )
+
+            if consecutive_errors >= 2:
+                return {"status": "replan", "reason": f"Chrome CDP gặp {consecutive_errors} lỗi liên tiếp: {result_str}"}
+
+            cdp_delay = max(0.6, float(self.store.config["settings"].get("step_delay_ms", 500) or 500) / 1000.0 + 0.4)
+            await asyncio.sleep(cdp_delay)
+
+        return {"status": "done", "summary": f"Đã đạt giới hạn tối đa {max_steps} bước."}
+
+    async def _run_vision_loop(
+        self,
+        session_id: str,
+        user_prompt: str,
+        plan: List[str],
+        autonomy_mode: str,
+        history_lines: List[str],
+        emit: EmitFn,
+    ) -> Dict[str, Any]:
+        max_steps = int(self.store.config["settings"].get("max_steps", 60))
+        step_delay = float(self.store.config["settings"].get("step_delay_ms", 500)) / 1000.0
+        same_action_sig = ""
+        same_action_streak = 0
+
+        for step_idx in range(1, max_steps + 1):
+            await self._wait_if_paused(emit)
+            if self._stop_event.is_set():
+                return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx - 1}."}
+            if time.time() >= self._deadline:
+                return {"status": "done", "summary": f"Đã hết giới hạn thời gian ({self._time_limit_sec}s) tại bước {step_idx - 1}."}
+
+            await emit({"type": "status", "status": "running", "message": f"Bước {step_idx}: Vision đang quan sát màn hình..."})
+            screenshot_b64, sw, sh = await asyncio.to_thread(capture_screen_base64)
+
+            vision_prompt = (
+                f"Yêu cầu gốc: {user_prompt}\n"
+                f"Quy trình dự kiến: {json.dumps(plan, ensure_ascii=False)}\n"
+                f"Màn hình Windows: {sw}x{sh}\n"
+                f"Lịch sử:\n" + ("\n".join(history_lines[-6:]) if history_lines else "(Chưa có bước nào)")
+            )
+
+            vision_res = await self._call_with_quota_pause(
+                role="vision",
+                system_prompt=VISION_SYSTEM_PROMPT,
+                user_prompt=vision_prompt,
+                emit=emit,
+                image_base64=screenshot_b64,
+            )
+            if not vision_res or self._stop_event.is_set():
+                return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx}."}
+
+            vis_tag = f"{vision_res['meta']['provider']}/{vision_res['meta']['model']}"
+            decision = _extract_json(vision_res["text"])
+            thought = decision.get("thought", "")
+
+            if decision.get("done"):
+                await self._push_agent_message(
+                    session_id,
+                    emit,
+                    agent="vision",
+                    agent_name="Vision",
+                    target="Điều phối",
+                    model=vis_tag,
+                    content=thought or "Đã hoàn tất các thao tác trên màn hình.",
+                    indent=True,
+                    screenshot=screenshot_b64,
+                )
+                return {"status": "done", "summary": decision.get("final_answer") or thought or "Hoàn tất tác vụ."}
+
+            action = decision.get("action") or {}
+            atype = action.get("type", "unknown")
+
+            if atype == "switch_to_cdp":
+                reason = action.get("reason") or thought or "Chuyển về đọc DOM cho nhanh"
+                return {"status": "switch", "next_mode": "browser_cdp", "reason": reason}
+
+            if atype == "replan":
+                reason = action.get("reason") or thought or "Cần đổi chiến lược"
+                history_lines.append(f"Bước {step_idx}: Đổi chiến lược vì {reason}")
+                return {"status": "replan", "reason": reason}
+
+            action_sig = json.dumps(action, sort_keys=True, ensure_ascii=False)
+            if action_sig == same_action_sig:
+                same_action_streak += 1
+            else:
+                same_action_sig = action_sig
+                same_action_streak = 1
+
+            if same_action_streak >= 3:
+                return {"status": "replan", "reason": f"Vision lặp lại thao tác {atype} 3 lần không đổi."}
+
+            action_desc = describe_action(action)
+            verdict = await self._request_approval_if_needed(
+                autonomy_mode=autonomy_mode,
+                step_idx=step_idx,
+                thought=thought,
+                action=action,
+                atype=atype,
+                action_desc=action_desc,
+                emit=emit,
+                screenshot=screenshot_b64,
+            )
+            if verdict == "stop":
+                return {"status": "done", "summary": f"Đã dừng khi chờ duyệt bước {step_idx}."}
+            if verdict == "deny":
+                history_lines.append(f"Bước {step_idx}: Người dùng từ chối [{action_desc}].")
+                await self._push_agent_message(
+                    session_id,
+                    emit,
+                    agent="vision",
+                    agent_name="Vision",
+                    target="Điều phối",
+                    model=vis_tag,
+                    content=f"Bước {step_idx} ({action_desc}): Người dùng không cho phép, mình sẽ bỏ qua.",
+                    indent=True,
+                )
+                continue
+
+            await emit({"type": "status", "status": "running", "message": f"Bước {step_idx}: {action_desc}"})
+            try:
+                if atype == "mcp_call":
+                    srv_name = action.get("server")
+                    srv_cfg = next(
+                        (s for s in self.store.config.get("mcp_servers", []) if s.get("name") == srv_name),
+                        None,
+                    )
+                    result_str = (
+                        await self.mcp.call_tool(srv_cfg, action.get("tool", ""), action.get("arguments", {}))
+                        if srv_cfg
+                        else f"Không tìm thấy MCP server: {srv_name}"
+                    )
+                else:
+                    result_str = await asyncio.to_thread(execute_action, action)
+            except Exception as exec_err:
+                result_str = f"Lỗi thực thi: {exec_err}"
+
+            note_part = f" | Ghi nhận: {thought}" if thought else ""
+            history_lines.append(f"Bước {step_idx}: {action_desc} -> {result_str[:160]}{note_part}")
+            agent_key = "mcp" if atype == "mcp_call" else "vision"
+            agent_label = "MCP" if atype == "mcp_call" else "Vision"
+            await self._push_agent_message(
+                session_id,
+                emit,
+                agent=agent_key,
+                agent_name=agent_label,
+                target="Điều phối",
+                model=vis_tag if agent_key == "vision" else str(action.get("server", "mcp")),
+                content=f"Bước {step_idx} ({action_desc}): {thought or result_str[:180]}",
+                indent=True,
+                screenshot=screenshot_b64 if agent_key == "vision" else None,
+            )
+
+            await asyncio.sleep(step_delay)
+
+        return {"status": "done", "summary": f"Đã đạt giới hạn tối đa {max_steps} bước."}
+
+    async def _maybe_save_learned_playbook(
+        self,
+        user_prompt: str,
+        mode: str,
+        history_lines: List[str],
+        emit: EmitFn,
+    ) -> Optional[Dict[str, Any]]:
+        if len(history_lines) < 3 or self._stop_event.is_set():
+            return None
+        if user_prompt.startswith("[Chạy quy trình đã lưu:") or self.store.find_relevant_playbooks(user_prompt, limit=1):
+            return None
+        try:
+            pb_prompt = (
+                f"Yêu cầu gốc: {user_prompt}\n"
+                f"Chế độ hoàn thành cuối: {mode}\n"
+                f"Nhật ký thực thi:\n" + "\n".join(history_lines[-6:])
+            )
+            res = await self._call_with_quota_pause(
+                role="coordinator",
+                system_prompt=PLAYBOOK_SYNTH_PROMPT,
+                user_prompt=pb_prompt,
+                emit=emit,
+            )
+            if not res:
+                return None
+            pb = _extract_json(res["text"])
+            if not pb.get("should_save"):
+                return None
+            return self.store.save_playbook(
+                title=str(pb.get("title", user_prompt[:48])),
+                keywords=[str(k) for k in (pb.get("keywords") or [])],
+                preferred_mode=mode,
+                steps=[str(s) for s in (pb.get("steps") or [])],
+                fallback_notes=str(pb.get("fallback_notes", "")),
+            )
+        except Exception:
+            return None
+
+    async def compact_session(
+        self,
+        session_id: str,
+        keep_recent: int = 4,
+    ) -> Dict[str, Any]:
+        sess = self.store.get_session(session_id)
+        if not sess:
+            return {"compacted": False, "before_count": 0, "after_count": 0, "summary": "", "reason": "Không tìm thấy cuộc trò chuyện."}
+        msgs = sess.get("messages") or []
+        if len(msgs) <= keep_recent:
+            return {
+                "compacted": False,
+                "before_count": len(msgs),
+                "after_count": len(msgs),
+                "summary": "",
+                "reason": f"Cuộc trò chuyện mới có {len(msgs)} tin nhắn, chưa cần nén.",
+            }
+        older = msgs[:-keep_recent] if keep_recent > 0 else msgs
+        transcript = "\n".join(
+            f"{'Người dùng' if m.get('role') == 'user' else 'Trợ lý'}: {str(m.get('content') or '')[:420]}"
+            for m in older
+            if str(m.get("content") or "").strip()
+        )[-9000:]
+
+        summary_text = ""
+        try:
+            text, _meta = await self.llm.complete(
+                role="chat",
+                system_prompt=(
+                    "Bạn là bộ nén ngữ cảnh hội thoại. Hãy tóm tắt ngắn gọn (4-7 gạch đầu dòng tiếng Việt) "
+                    "các ý chính, quyết định đã chốt, tệp/thư mục/thông số quan trọng và ngữ cảnh đang làm dở "
+                    "để trợ lý tiếp tục chính xác mà không tốn token."
+                ),
+                user_prompt=f"Hãy nén đoạn hội thoại sau:\n\n{transcript}",
+                max_tokens=450,
+            )
+            summary_text = (text or "").strip()
+        except Exception:
+            summary_text = ""
+
+        if not summary_text:
+            bullets = []
+            for m in older[-8:]:
+                c = re.sub(r"\s+", " ", str(m.get("content") or "")).strip()
+                if not c:
+                    continue
+                who = "Bạn" if m.get("role") == "user" else "Trợ lý"
+                bullets.append(f"- {who}: {c[:140]}{'...' if len(c) > 140 else ''}")
+            summary_text = "\n".join(bullets) or "Đã nén các tin nhắn cũ."
+
+        res = self.store.compact_session_messages(session_id, summary_text, keep_recent=keep_recent)
+        return res or {"compacted": False, "before_count": len(msgs), "after_count": len(msgs), "summary": ""}
+
+    async def _run_loop(
+        self,
+        session_id: str,
+        user_prompt: str,
+        autonomy_mode: str,
+        emit: EmitFn,
+        chat_mode: str = "agent",
+        chat_search: bool = False,
+        chat_thinking: bool = False,
+        attachment: Optional[Dict[str, Any]] = None,
+        folder_path: Optional[str] = None,
+        reference_images: Optional[List[Dict[str, Any]]] = None,
+        aspect_ratio: str = "1:1",
+    ) -> None:
+        coord_cfg = self.store.config["model_roles"]["coordinator"]
+        coord_tag = f"{coord_cfg['provider']}/{coord_cfg['model']}"
+        try:
+            await emit(
+                {
+                    "type": "run_started",
+                    "session_id": session_id,
+                    "time_limit_sec": self._time_limit_sec,
+                    "autonomy_mode": autonomy_mode,
+                    "auto_minimize_to_pill": self.store.config["settings"].get("auto_minimize_to_pill", True),
+                    "chat_mode": chat_mode,
+                }
+            )
+
+            att_text_ctx = ""
+            att_img_b64: Optional[str] = None
+            att_media_b64: Optional[str] = None
+            att_media_mime: Optional[str] = None
+            if attachment and isinstance(attachment, dict) and attachment.get("path"):
+                att_info = await asyncio.to_thread(
+                    analyze_attachment,
+                    str(attachment.get("path", "")),
+                    str(attachment.get("name", "")),
+                )
+                att_img_b64 = att_info.get("image_base64")
+                att_media_b64 = att_info.get("media_base64")
+                att_media_mime = att_info.get("media_mime")
+                if att_info.get("kind") in ("document", "error") and att_info.get("text"):
+                    att_text_ctx = f"\n\n=== NỘI DUNG TỆP ĐÍNH KÈM ({att_info.get('name', '')}) ===\n{att_info['text']}\n=== HẾT TỆP ĐÍNH KÈM ==="
+                elif att_info.get("text"):
+                    att_text_ctx = f"\n\n{att_info['text']}"
+
+            if folder_path:
+                await emit({"type": "status", "status": "running", "message": "Đang quét và đọc tài liệu trong thư mục..."})
+                f_info = await asyncio.to_thread(build_folder_context, folder_path, user_prompt)
+                if f_info.get("context"):
+                    folder_block = (
+                        "\n\n"
+                        + f_info["context"]
+                        + "\n(Khi đối chiếu hoặc trích xuất số liệu, hãy nêu rõ tên tệp nguồn. Nếu người dùng yêu cầu xuất file Word/Excel/HTML, hãy trình bày rõ ràng dạng mục hoặc bảng Markdown để hệ thống xuất file tự động.)"
+                    )
+                    att_text_ctx = (att_text_ctx + folder_block).strip()
+
+            if chat_mode == "image_gen":
+                t_img_start = time.perf_counter()
+                await emit({
+                    "type": "status",
+                    "status": "running",
+                    "phase": "generating_image",
+                    "message": "Đang tạo ảnh bằng AI...",
+                })
+                try:
+                    img_res, meta = await self.llm.generate_image(
+                        prompt=user_prompt,
+                        reference_images=reference_images or [],
+                        aspect_ratio=aspect_ratio or "1:1",
+                    )
+                    dur = round(time.perf_counter() - t_img_start, 1)
+                    img_res["duration_sec"] = dur
+                    if img_res.get("file_name"):
+                        # sessions.json keeps only this URL (base64 is stripped on save)
+                        img_res["url"] = f"/api/gallery/file/{img_res['file_name']}"
+                    model_tag = f"{meta.get('provider', 'gemini')}/{meta.get('model', 'image')}"
+                    caption_text = img_res.get("caption") or f"Đã tạo ảnh xong ({aspect_ratio}, {dur}s)."
+                    msg_obj: Dict[str, Any] = {
+                        "role": "assistant",
+                        "agent": "image_gen",
+                        "agentName": "AI Tạo ảnh",
+                        "target": "Bạn",
+                        "model": model_tag,
+                        "content": caption_text,
+                        "generated_image": img_res,
+                        "ts": time.time(),
+                    }
+                    self.store.append_message(session_id, msg_obj)
+                    await emit({"type": "agent_message", "session_id": session_id, **msg_obj})
+                except Exception as exc:
+                    await self._push_agent_message(
+                        session_id,
+                        emit,
+                        agent="image_gen",
+                        agent_name="AI Tạo ảnh",
+                        target="Bạn",
+                        model="image_gen",
+                        content=f"Không thể tạo ảnh: {exc}",
+                    )
+                return
+
+            if chat_mode == "chat":
+                today_str = datetime.datetime.now().strftime("%d/%m/%Y")
+                web_ctx = ""
+                search_duration_sec: Optional[float] = None
+                thinking_duration_sec: Optional[float] = None
+                sess = self.store.get_session(session_id) or {}
+                all_sess_msgs = sess.get("messages", [])
+                total_hist_chars = sum(len(str(m.get("content") or "")) for m in all_sess_msgs)
+                if len(all_sess_msgs) > 18 or total_hist_chars > 22000:
+                    await emit({"type": "status", "status": "running", "phase": "compacting", "message": "Ngữ cảnh khá dài — đang tự động nén lịch sử cũ..."})
+                    await self.compact_session(session_id, keep_recent=6)
+                    sess = self.store.get_session(session_id) or {}
+                    all_sess_msgs = sess.get("messages", [])
+                recent_msgs = all_sess_msgs[-7:-1]
+                if all_sess_msgs and all_sess_msgs[0].get("is_compact_summary") and all_sess_msgs[0] not in recent_msgs:
+                    recent_msgs = [all_sess_msgs[0]] + recent_msgs
+                if chat_search:
+                    t_search_start = time.perf_counter()
+                    search_q = user_prompt.strip()
+                    if len(search_q.split()) <= 4 and recent_msgs:
+                        prev_user = next((str(m.get("content", "")).strip() for m in reversed(recent_msgs) if m.get("role") == "user"), "")
+                        if prev_user and prev_user.lower() != search_q.lower():
+                            ctx_words = [w for w in re.findall(r"[A-Za-z0-9À-ỹ._-]{2,}", prev_user) if w.lower() not in search_q.lower()][:4]
+                            if ctx_words:
+                                search_q = f"{search_q} {' '.join(ctx_words)}"
+                    await emit({"type": "status", "status": "running", "phase": "searching", "message": f"Đang tìm kiếm Google: {search_q[:54]}..."})
+                    search_res = ""
+                    gem_keys = self.store.get_active_keys("gemini")
+                    if gem_keys:
+                        for gk in gem_keys[:2]:
+                            gem_cached = list(self.store.config.get("providers", {}).get("gemini", {}).get("cached_models") or [])
+                            s_role = self.store.config.get("model_roles", {}).get("search") or {}
+                            if s_role.get("provider") == "gemini" and s_role.get("model"):
+                                gem_cached.insert(0, s_role["model"])
+                            search_res = await _gemini_google_search_grounding(search_q, gk["key"], today_str, cached_models=gem_cached)
+                            if search_res:
+                                break
+                    if not search_res:
+                        search_res = await _deep_web_search(search_q, max_results=6)
+                    search_duration_sec = round(max(0.1, time.perf_counter() - t_search_start), 1)
+                    if search_res:
+                        web_ctx = f"\n\n=== KẾT QUẢ TÌM KIẾM WEB THỰC TẾ NGÀY {today_str} ===\n{search_res}\n=== HẾT KẾT QUẢ TÌM KIẾM ==="
+                    else:
+                        web_ctx = f"\n\n(Lưu ý ngày {today_str}: Hệ thống tìm kiếm không lấy được nguồn ngoài cho truy vấn này.)"
+
+                chat_hist = "\n".join(
+                    f"{'Người dùng' if m.get('role') == 'user' else 'Trợ lý'}: {str(m.get('content', ''))[:400]}"
+                    for m in recent_msgs
+                )
+                mems = self.store.find_relevant_memories(user_prompt, limit=4)
+                user_name = str(self.store.config.get("settings", {}).get("user_name") or "").strip()
+                mem_parts = []
+                if user_name:
+                    mem_parts.append(f"Tên người dùng: {user_name}")
+                if mems:
+                    mem_parts.extend(m.get("content", "") for m in mems if m.get("content"))
+                mem_ctx = ("\nGhi nhớ cá nhân: " + "; ".join(mem_parts)) if mem_parts else ""
+                base_context = (f"Lịch sử gần đây:\n{chat_hist}\n\n" if chat_hist else "") + f"Hôm nay là ngày {today_str}.\nYêu cầu / chủ đề người dùng hỏi: {user_prompt}{mem_ctx}{att_text_ctx}{web_ctx}"
+
+                def _unwrap_plain(raw_t: str) -> str:
+                    s = raw_t.strip()
+                    if s.startswith("{") and s.endswith("}"):
+                        try:
+                            obj = json.loads(s)
+                            if isinstance(obj, dict):
+                                for k in ("response", "reply", "answer", "message", "text", "content"):
+                                    if isinstance(obj.get(k), str) and obj[k].strip():
+                                        return obj[k].strip()
+                        except Exception:
+                            pass
+                    return s
+
+                search_rule = (
+                    f" QUAN TRỌNG VỀ TÌM KIẾM: Hôm nay là ngày {today_str}. Chỉ sử dụng các kết quả tìm kiếm THỰC SỰ nói đúng về chủ đề người dùng hỏi (không bị giới hạn bởi mốc huấn luyện). Nếu kết quả tìm kiếm trống hoặc không có thông tin về chủ đề đó, hãy nói thẳng là chưa tìm thấy thông tin chính thức trên web — TUYỆT ĐỐI không bịa hoặc trả lời sang chủ đề khác. Khi trích dẫn nguồn, viết link gọn kiểu [Tên nguồn](URL), không dán link dài thô."
+                    if chat_search
+                    else ""
+                )
+                style_rule = (
+                    " PHONG CÁCH TRẢ LỜI: Viết tự nhiên, mạch lạc, gần gũi và chuyên nghiệp như một trợ lý AI hiện đại. "
+                    "Trình bày thoáng mắt bằng đoạn văn ngắn và gạch đầu dòng rõ ràng, in đậm từ khóa quan trọng; tránh kẻ bảng phức tạp hoặc viết khô khan, máy móc."
+                )
+
+                thinking_trace: Optional[str] = None
+                active_chat_role = "thinking" if chat_thinking else ("search" if chat_search else "chat")
+                chat_cfg = (
+                    self.store.config["model_roles"].get(active_chat_role)
+                    or self.store.config["model_roles"].get("chat")
+                    or self.store.config["model_roles"]["coordinator"]
+                )
+                init_chat_tag = f"{chat_cfg['provider']}/{chat_cfg['model']}"
+                stream_id = str(uuid.uuid4())[:8]
+                stream_started = False
+                live_chat: Dict[str, Any] = {"id": stream_id, "session_id": session_id, "msg": None, "chunks": []}
+
+                async def _reset_chat_stream() -> None:
+                    live_chat["chunks"].clear()
+                    if stream_started:
+                        await emit({"type": "message_stream_reset", "session_id": session_id, "id": stream_id})
+
+                async def _emit_chat_delta(delta: str) -> None:
+                    nonlocal stream_started
+                    if self._stop_event.is_set() or not delta:
+                        return
+                    live_chat["chunks"].append(delta)
+                    if not stream_started:
+                        stream_started = True
+                        start_msg: Dict[str, Any] = {
+                            "id": stream_id,
+                            "role": "agent",
+                            "agent": "coord",
+                            "agentName": "Trợ lý",
+                            "target": "Bạn",
+                            "model": init_chat_tag,
+                            "content": "",
+                            "search_duration_sec": search_duration_sec,
+                            "streaming": True,
+                        }
+                        if thinking_trace:
+                            start_msg["thinking"] = thinking_trace
+                        if thinking_duration_sec is not None:
+                            start_msg["thinking_duration_sec"] = thinking_duration_sec
+                        live_chat["msg"] = start_msg
+                        self._live_stream = live_chat
+                        await emit({"type": "message_stream_start", "session_id": session_id, "message": start_msg})
+                    await emit({"type": "message_stream_delta", "session_id": session_id, "id": stream_id, "delta": delta})
+
+                if chat_thinking:
+                    t_think_start = time.perf_counter()
+                    await emit({"type": "status", "status": "running", "phase": "thinking", "message": "Đang suy nghĩ..."})
+                    cot_system = (
+                        "Tóm tắt nhanh quá trình suy nghĩ nội bộ bằng tiếng Việt thật đơn giản, ngắn gọn, dễ hiểu (chỉ 3–4 gạch đầu dòng súc tích, dưới 100 từ):\n"
+                        "- **Phân tách:** Câu hỏi đang cần gì và dữ kiện chính là gì.\n"
+                        "- **Phản biện:** Loại bỏ ý sai hoặc thiếu tin cậy.\n"
+                        "- **Kiểm tra lại:** Chốt lại thông tin chuẩn xác nhất để trả lời."
+                        + search_rule
+                    )
+                    cot_res = await self._call_with_quota_pause(
+                        role=active_chat_role,
+                        system_prompt=cot_system,
+                        user_prompt=base_context,
+                        emit=emit,
+                        image_base64=att_img_b64,
+                        media_base64=att_media_b64,
+                        media_mime=att_media_mime,
+                        max_tokens=700,
+                    )
+                    if self._stop_event.is_set():
+                        return
+                    thinking_duration_sec = round(max(0.1, time.perf_counter() - t_think_start), 1)
+                    if cot_res and cot_res.get("text"):
+                        thinking_trace = _unwrap_plain(cot_res["text"])
+
+                    await emit({"type": "status", "status": "running", "phase": "answering", "message": "Đang viết câu trả lời..."})
+                    synth_system = (
+                        "Bạn là trợ lý AI thông minh, thân thiện. Dựa trên phần suy nghĩ đã kiểm chứng bên dưới, hãy trả lời người dùng thật tự nhiên, rõ ràng và dễ đọc (không lặp lại phần suy nghĩ nháp)."
+                        + style_rule
+                        + search_rule
+                    )
+                    synth_prompt = f"{base_context}\n\n=== SUY NGHĨ ĐÃ KIỂM CHỨNG ===\n{thinking_trace or ''}\n=== HÃY TRẢ LỜI NGƯỜI DÙNG ==="
+                    res = await self._call_with_quota_pause(
+                        role=active_chat_role,
+                        system_prompt=synth_system,
+                        user_prompt=synth_prompt,
+                        emit=emit,
+                        image_base64=att_img_b64,
+                        media_base64=att_media_b64,
+                        media_mime=att_media_mime,
+                        max_tokens=1800,
+                        on_delta=_emit_chat_delta,
+                        on_reset=_reset_chat_stream,
+                    )
+                else:
+                    await emit({"type": "status", "status": "running", "phase": "answering", "message": "Đang trả lời..."})
+                    chat_system = (
+                        "Bạn là trợ lý AI thông minh, thân thiện. Trả lời tự nhiên như một chatbot bình thường (không tự ý mở trình duyệt hay điều khiển máy tính)."
+                        + style_rule
+                        + search_rule
+                    )
+                    res = await self._call_with_quota_pause(
+                        role=active_chat_role,
+                        system_prompt=chat_system,
+                        user_prompt=base_context,
+                        emit=emit,
+                        image_base64=att_img_b64,
+                        media_base64=att_media_b64,
+                        media_mime=att_media_mime,
+                        max_tokens=1800,
+                        on_delta=_emit_chat_delta,
+                        on_reset=_reset_chat_stream,
+                    )
+
+                if res and not self._stop_event.is_set():
+                    chat_text = _unwrap_plain(res.get("text") or "")
+                    chat_text = re.sub(r"(?is)</?thinking>", "", chat_text).strip()
+                    if not chat_text:
+                        chat_text = f"Model `{init_chat_tag}` không trả về nội dung phản hồi. Bạn hãy thử gửi lại hoặc chọn model khác trong Cài đặt → Chia vai Model."
+                    res_meta = res.get("meta") or {}
+                    chat_tag = (
+                        f"{res_meta.get('provider')}/{res_meta.get('model')}"
+                        if res_meta.get("provider") and res_meta.get("model")
+                        else init_chat_tag
+                    )
+                    final_msg: Dict[str, Any] = {
+                        "id": stream_id,
+                        "role": "agent",
+                        "agent": "coord",
+                        "agentName": "Trợ lý",
+                        "target": "Bạn",
+                        "model": chat_tag,
+                        "indent": False,
+                        "content": chat_text,
+                        "ts": time.time(),
+                    }
+                    if thinking_trace:
+                        final_msg["thinking"] = thinking_trace
+                    if thinking_duration_sec is not None:
+                        final_msg["thinking_duration_sec"] = thinking_duration_sec
+                    if search_duration_sec is not None:
+                        final_msg["search_duration_sec"] = search_duration_sec
+                    if folder_path:
+                        final_msg["folder_path"] = folder_path
+                        low_q = user_prompt.lower()
+                        auto_fmt = None
+                        if any(k in low_q for k in ("xuất word", "file word", ".docx", "ra word", "lưu word")):
+                            auto_fmt = "docx"
+                        elif any(k in low_q for k in ("xuất excel", "file excel", ".xlsx", "ra excel", "lưu excel", "bảng tính")):
+                            auto_fmt = "xlsx"
+                        elif any(k in low_q for k in ("xuất html", "file html", ".html", "báo cáo html")):
+                            auto_fmt = "html"
+                        if auto_fmt:
+                            try:
+                                exp = await asyncio.to_thread(
+                                    export_result_file,
+                                    folder_path,
+                                    f"Tong_hop_{datetime.datetime.now().strftime('%Y%m%d_%H%M')}",
+                                    auto_fmt,
+                                    chat_text,
+                                    user_prompt[:80] or "Báo cáo tổng hợp",
+                                )
+                                if exp.get("ok"):
+                                    final_msg["exported_files"] = [exp]
+                            except Exception:
+                                pass
+                    self._live_stream = None
+                    self.store.append_message(session_id, final_msg)
+                    await emit({"type": "message_stream_end", "session_id": session_id, "message": final_msg})
+                return
+
+            if chat_mode in ("web_builder", "code_studio"):
+                is_web = chat_mode == "web_builder"
+                await emit({
+                    "type": "status",
+                    "status": "running",
+                    "message": "Đang dựng website / web app responsive..." if is_web else "Đang viết mã nguồn...",
+                })
+                sess = self.store.get_session(session_id) or {}
+                recent_msgs = sess.get("messages", [])[-5:-1]
+                hist_txt = "\n".join(
+                    f"{'Người dùng' if m.get('role') == 'user' else 'Trợ lý'}: {str(m.get('content', ''))[:500]}"
+                    for m in recent_msgs
+                )
+                ctx_prompt = (f"Ngữ cảnh trước đó:\n{hist_txt}\n\n" if hist_txt else "") + f"Yêu cầu: {user_prompt}{att_text_ctx}"
+
+                if is_web:
+                    sys_prompt = (
+                        "Bạn là kiến trúc sư Frontend & UI/UX chuyên nghiệp. Hãy dựng một website hoặc web app responsive hoàn chỉnh, "
+                        "thẩm mỹ hiện đại, mượt mà trên cả Desktop, Tablet và Mobile trong ĐÚNG 1 tệp HTML tự chạy (gộp sẵn HTML + CSS + JavaScript).\n"
+                        "Quy tắc trả về:\n"
+                        "- Viết 1-2 câu mô tả ngắn bằng tiếng Việt về giao diện & tính năng vừa tạo.\n"
+                        "- Đặt toàn bộ mã nguồn hoàn chỉnh (bắt đầu từ <!DOCTYPE html>) trong khối ```html ... ```.\n"
+                        "- Không dùng placeholder rỗng, hãy tạo dữ liệu mẫu và tương tác thật để xem trước chạy mượt ngay."
+                    )
+                else:
+                    sys_prompt = (
+                        "Bạn là kỹ sư phần mềm đa ngôn ngữ (HTML/CSS/JS, Python, JavaScript, TypeScript, C/C++, PowerShell, SQL...).\n"
+                        "Hãy viết mã nguồn sạch, chạy được ngay trên Windows trong GlassAgent Code Studio.\n"
+                        "Quy tắc QUAN TRỌNG:\n"
+                        "- Nếu người dùng yêu cầu làm GAME chơi được, ứng dụng có giao diện tương tác, máy tính, bảng biểu hoặc công cụ trực quan (mà KHÔNG chỉ định rõ phải dùng Python/C++/CLI), BẮT BUỘC viết thành ĐÚNG 1 tệp HTML tự chạy (gộp HTML + CSS + JavaScript trong khối ```html ... ``` bắt đầu từ <!DOCTYPE html>) để chạy và chơi trực tiếp trong khung Xem trước.\n"
+                        "- Khi viết Python hoặc mã dòng lệnh: TUYỆT ĐỐI KHÔNG dùng thư viện chỉ có trên Linux/macOS như termios, tty, fcntl, curses; không dùng vòng lặp input() tương tác vô hạn vì trình chạy không có terminal tương tác (hãy dùng dữ liệu mẫu hoặc đọc stdin hữu hạn nếu cần).\n"
+                        "- Giải thích ngắn gọn cách hoạt động bằng tiếng Việt (2-3 dòng) và đặt mã nguồn chính trong khối ```<ngon_ngu> ... ```."
+                    )
+
+                coder_cfg = self.store.config["model_roles"].get("coder") or self.store.config["model_roles"]["coordinator"]
+                init_coder_tag = f"{coder_cfg['provider']}/{coder_cfg['model']}"
+                stream_id = str(uuid.uuid4())[:8]
+                coder_start_msg: Dict[str, Any] = {
+                    "id": stream_id,
+                    "role": "agent",
+                    "agent": "coord",
+                    "agentName": "Dựng Web" if is_web else "Code Studio",
+                    "target": "Bạn",
+                    "model": init_coder_tag,
+                    "content": "",
+                    "streaming": True,
+                }
+                live_code: Dict[str, Any] = {"id": stream_id, "session_id": session_id, "msg": coder_start_msg, "chunks": []}
+                self._live_stream = live_code
+                await emit({"type": "message_stream_start", "session_id": session_id, "message": coder_start_msg})
+
+                async def _emit_coder_delta(delta: str) -> None:
+                    if not self._stop_event.is_set() and delta:
+                        live_code["chunks"].append(delta)
+                        await emit({"type": "message_stream_delta", "session_id": session_id, "id": stream_id, "delta": delta})
+
+                async def _reset_coder_stream() -> None:
+                    live_code["chunks"].clear()
+                    await emit({"type": "message_stream_reset", "session_id": session_id, "id": stream_id})
+
+                res = await self._call_with_quota_pause(
+                    role="coder",
+                    system_prompt=sys_prompt,
+                    user_prompt=ctx_prompt,
+                    emit=emit,
+                    image_base64=att_img_b64,
+                    media_base64=att_media_b64,
+                    media_mime=att_media_mime,
+                    max_tokens=6000 if is_web else 3200,
+                    on_delta=_emit_coder_delta,
+                    on_reset=_reset_coder_stream,
+                )
+                if res and not self._stop_event.is_set():
+                    raw_out = res["text"].strip()
+                    found = _extract_code_artifact(raw_out, is_web)
+                    artifact_obj: Optional[Dict[str, Any]] = None
+                    display_text = raw_out
+                    if found:
+                        lang, code_body, c_start, c_end = found
+                        artifact_obj = {
+                            "type": "web" if lang == "html" else "code",
+                            "language": lang,
+                            "title": user_prompt[:52] or ("Web App" if is_web else "Code Studio"),
+                            "code": code_body,
+                        }
+                        before_text = raw_out[:c_start].strip()
+                        after_text = raw_out[c_end:].strip()
+                        summary_parts = [p for p in (before_text, after_text) if p]
+                        display_text = "\n\n".join(summary_parts) if summary_parts else (
+                            "Đã dựng xong giao diện responsive — bạn có thể xem trước và chỉnh sửa ngay ở khung Canvas bên phải."
+                            if is_web
+                            else f"Đã viết xong mã nguồn ({lang}) — bạn có thể bấm **Chạy** hoặc chỉnh sửa ngay ở khung Canvas bên phải."
+                        )
+
+                    res_meta = res.get("meta") or {}
+                    coder_tag = (
+                        f"{res_meta.get('provider')}/{res_meta.get('model')}"
+                        if res_meta.get("provider") and res_meta.get("model")
+                        else init_coder_tag
+                    )
+                    final_msg = {
+                        "id": stream_id,
+                        "role": "agent",
+                        "agent": "coord",
+                        "agentName": "Dựng Web" if is_web else "Code Studio",
+                        "target": "Bạn",
+                        "model": coder_tag,
+                        "indent": False,
+                        "content": display_text,
+                        "ts": time.time(),
+                    }
+                    if artifact_obj:
+                        final_msg["artifact"] = artifact_obj
+                    self._live_stream = None
+                    self.store.append_message(session_id, final_msg)
+                    await emit({"type": "message_stream_end", "session_id": session_id, "message": final_msg})
+                return
+
+            mem_hint = ""
+            saved_direct = None
+            coord_res = None
+            if user_prompt.startswith("[Chạy quy trình đã lưu:"):
+                for pb in self.store.list_playbooks():
+                    if f"[Chạy quy trình đã lưu: {pb.get('title', '')}]" in user_prompt:
+                        saved_direct = pb
+                        break
+
+            if saved_direct and saved_direct.get("steps"):
+                await emit({"type": "status", "status": "running", "message": f"Chạy thẳng quy trình: {saved_direct['title']}"})
+                plan_data = {
+                    "mode": saved_direct.get("preferred_mode") or "browser_cdp",
+                    "plan": saved_direct.get("steps"),
+                    "fallback_plan": saved_direct.get("fallback_notes", ""),
+                    "handoff_message": f"Chạy thẳng quy trình đã lưu: {saved_direct['title']}",
+                }
+            else:
+                await emit({"type": "status", "status": "running", "message": "Điều phối đang tự lập quy trình..."})
+
+                relevant_mems = self.store.find_relevant_memories(user_prompt, limit=6)
+                mem_hint = ""
+                if relevant_mems:
+                    mem_hint = "\n\nBỘ NHỚ DÀI HẠN CỦA NGƯỜI DÙNG (luôn tuân thủ):\n" + "\n".join(
+                        f"- [{m.get('category', 'preference')}] {m.get('content', '')}" for m in relevant_mems
+                    )
+
+                relevant_pbs = self.store.find_relevant_playbooks(user_prompt, limit=1)
+                pb_hint = ""
+                if relevant_pbs:
+                    pb_hint = "\n\nQUY TRÌNH ĐÃ HỌC (tham khảo):\n" + json.dumps(
+                        [{"title": p["title"], "mode": p["preferred_mode"], "steps": p["steps"]} for p in relevant_pbs],
+                        ensure_ascii=False,
+                    )
+
+                coord_res = await self._call_with_quota_pause(
+                    role="coordinator",
+                    system_prompt=COORDINATOR_SYSTEM_PROMPT,
+                    user_prompt=user_prompt + mem_hint + pb_hint,
+                    emit=emit,
+                )
+                if not coord_res or self._stop_event.is_set():
+                    return
+
+                plan_data = _extract_json(coord_res["text"])
+            mode = str(plan_data.get("mode", "")).strip().lower()
+            if mode not in ("direct", "browser_cdp", "parallel_subagents", "desktop_vision"):
+                mode = "direct" if plan_data.get("needs_computer_use") is False else "browser_cdp"
+
+            if mode == "direct":
+                reply = plan_data.get("direct_reply") or plan_data.get("final_answer") or (coord_res or {}).get("text", "Hoàn tất.")
+                await self._push_agent_message(
+                    session_id,
+                    emit,
+                    agent="coord",
+                    agent_name="Điều phối",
+                    target="Bạn",
+                    model=coord_tag,
+                    content=reply,
+                )
+                return
+
+            if mode == "parallel_subagents" and plan_data.get("subtasks"):
+                subtasks = list(plan_data.get("subtasks") or [])[:4]
+                handoff = plan_data.get("handoff_message") or f"Chia {len(subtasks)} nhánh Sub-Agent chạy song song!"
+                await self._push_agent_message(
+                    session_id,
+                    emit,
+                    agent="coord",
+                    agent_name="Điều phối",
+                    target="Sub-Agents",
+                    model=coord_tag,
+                    content=handoff,
+                )
+
+                await emit(
+                    {
+                        "type": "plan_created",
+                        "plan": [str(st.get("goal") or st.get("name") or "") for st in subtasks],
+                        "mode": "parallel_subagents",
+                        "meta": (coord_res or {}).get("meta", {"provider": "playbook", "model": "saved"}),
+                        "minimize_to_pill": bool(
+                            self.store.config["settings"].get("auto_minimize_to_pill", True)
+                        ),
+                    }
+                )
+                if self.store.config["settings"].get("auto_minimize_to_pill", True):
+                    await asyncio.sleep(0.35)
+
+                # Warm up a single Chrome CDP window BEFORE spawning concurrent sub-agent tabs
+                try:
+                    await self.cdp.ensure_browser()
+                except Exception as exc:
+                    await self._push_agent_message(
+                        session_id,
+                        emit,
+                        agent="coord",
+                        agent_name="Điều phối",
+                        target="Bạn",
+                        model=coord_tag,
+                        content=f"Không khởi động được trình duyệt Chrome CDP ({exc}).",
+                    )
+                    return
+
+                async def _run_subtask(idx: int, st: Dict[str, Any]) -> str:
+                    st_name = str(st.get("name") or f"Sub-Agent {idx + 1}")
+                    st_goal = str(st.get("goal") or user_prompt)
+                    raw_url = str(st.get("initial_url") or "").strip()
+                    st_url = raw_url if raw_url.startswith(("http://", "https://")) else "about:blank"
+                    tab_cdp = None
+                    try:
+                        tab_cdp = await self.cdp.spawn_tab_client(st_url)
+                        sub_hist: List[str] = []
+                        res = await self._run_browser_cdp_loop(
+                            session_id=session_id,
+                            user_prompt=st_goal + mem_hint,
+                            plan=[st_goal],
+                            autonomy_mode=autonomy_mode,
+                            history_lines=sub_hist,
+                            emit=emit,
+                            cdp_client=tab_cdp,
+                            agent_label=st_name,
+                            max_steps_override=8,
+                        )
+                        return f"[{st_name}]: {res.get('summary') or '; '.join(sub_hist[-3:])}"
+                    except Exception as exc:
+                        return f"[{st_name}]: Lỗi - {exc}"
+                    finally:
+                        if tab_cdp and tab_cdp._active_target_id:
+                            await self.cdp.close_tab(tab_cdp._active_target_id)
+
+                sub_results = await asyncio.gather(*[_run_subtask(i, st) for i, st in enumerate(subtasks)])
+                if not self._stop_event.is_set():
+                    synth = await self._call_with_quota_pause(
+                        role="coordinator",
+                        system_prompt="Tổng hợp ngắn gọn, rõ ràng kết quả từ các Sub-Agent bằng tiếng Việt.",
+                        user_prompt=f"Yêu cầu: {user_prompt}\n\nKết quả các nhánh:\n" + "\n".join(sub_results),
+                        emit=emit,
+                    )
+                    final_text = synth["text"] if synth else "\n".join(sub_results)
+                    await self._push_agent_message(
+                        session_id,
+                        emit,
+                        agent="coord",
+                        agent_name="Điều phối",
+                        target="Bạn",
+                        model=coord_tag,
+                        content=final_text,
+                    )
+                return
+
+            if mode == "parallel_subagents":
+                mode = "browser_cdp"
+
+            plan = plan_data.get("plan") or [user_prompt]
+            fallback_plan = plan_data.get("fallback_plan", "")
+            target_agent = "Chrome CDP" if mode == "browser_cdp" else "Vision"
+            handoff = plan_data.get("handoff_message") or f"Nhận lệnh! @{target_agent} triển khai quy trình mới cho yêu cầu này."
+            if fallback_plan:
+                handoff = f"{handoff}\n(Dự phòng: {fallback_plan})"
+
+            await self._push_agent_message(
+                session_id,
+                emit,
+                agent="coord",
+                agent_name="Điều phối",
+                target=target_agent,
+                model=coord_tag,
+                content=handoff,
+            )
+
+            await emit(
+                {
+                    "type": "plan_created",
+                    "plan": plan,
+                    "mode": mode,
+                    "meta": (coord_res or {}).get("meta", {"provider": "playbook", "model": "saved"}),
+                    "minimize_to_pill": bool(
+                        self.store.config["settings"].get("auto_minimize_to_pill", True)
+                        and mode in ("browser_cdp", "desktop_vision", "parallel_subagents")
+                    ),
+                }
+            )
+
+            history_lines: List[str] = []
+            final_summary = ""
+            replan_count = 0
+            max_replans = 3
+
+            # Adaptive execution loop: supports mid-run replanning & cross-mode switching
+            while not self._stop_event.is_set():
+                if mode == "browser_cdp":
+                    outcome = await self._run_browser_cdp_loop(
+                        session_id, user_prompt, plan, autonomy_mode, history_lines, emit
+                    )
+                else:
+                    if self.store.config["settings"].get("auto_minimize_to_pill", True):
+                        await asyncio.sleep(0.45)
+                    outcome = await self._run_vision_loop(
+                        session_id, user_prompt, plan, autonomy_mode, history_lines, emit
+                    )
+
+                if outcome["status"] == "done":
+                    final_summary = outcome.get("summary", "")
+                    break
+
+                if outcome["status"] == "switch":
+                    replan_count += 1
+                    if replan_count > max_replans:
+                        final_summary = "Đã đổi hướng nhiều lần nhưng trang/ứng dụng vẫn chặn thao tác."
+                        break
+                    mode = outcome["next_mode"]
+                    continue
+
+                if outcome["status"] == "replan":
+                    replan_count += 1
+                    if replan_count > max_replans:
+                        final_summary = f"Đã thử tối đa {max_replans} hướng xử lý khác nhau."
+                        break
+                    replan_res = await self._replan_from_obstacle(
+                        session_id=session_id,
+                        user_prompt=user_prompt,
+                        current_mode=mode,
+                        obstacle_reason=outcome.get("reason", "Gặp tình huống bất ngờ"),
+                        history_lines=history_lines,
+                        coord_tag=coord_tag,
+                        emit=emit,
+                    )
+                    if replan_res["new_mode"] == "abort_with_answer":
+                        final_summary = replan_res.get("final_answer") or replan_res["reason_vi"]
+                        break
+                    mode = replan_res["new_mode"]
+                    plan = replan_res["new_plan"]
+                    continue
+
+            generic_summary = (
+                (not final_summary)
+                or len(final_summary.strip()) < 36
+                or final_summary.strip().startswith(("Hoàn tất", "Đã hết giới hạn", "Đã đạt giới hạn"))
+            )
+            if generic_summary and history_lines and not self._stop_event.is_set():
+                try:
+                    synth_prompt = (
+                        f"Yêu cầu gốc của người dùng: {user_prompt}\n"
+                        f"Các bước và dữ liệu đã thu thập:\n"
+                        + "\n".join(history_lines[-6:])
+                        + "\n\nHãy tổng hợp đầy đủ, rõ ràng bằng tiếng Việt kết quả tốt nhất cho người dùng (viết trực tiếp, không trả JSON)."
+                    )
+                    synth = await self._call_with_quota_pause(
+                        role="coordinator",
+                        system_prompt="Bạn là trợ lý tổng hợp kết quả rõ ràng, súc tích bằng tiếng Việt.",
+                        user_prompt=synth_prompt,
+                        emit=emit,
+                    )
+                    if synth and synth.get("text", "").strip():
+                        final_summary = synth["text"].strip()
+                except Exception:
+                    pass
+
+            lower_u = user_prompt.lower()
+            if any(k in lower_u for k in ("lần sau nhớ", "từ nay", "luôn luôn", "ghi nhớ rằng")):
+                try:
+                    self.store.add_memory("preference", user_prompt[:240], source="auto")
+                except Exception:
+                    pass
+            saved_pb = await self._maybe_save_learned_playbook(user_prompt, mode, history_lines, emit)
+
+            if final_summary:
+                if saved_pb:
+                    final_summary = f"{final_summary}\n\n[Đã tự lưu quy trình mới: {saved_pb['title']}]"
+                await self._push_agent_message(
+                    session_id,
+                    emit,
+                    agent="coord",
+                    agent_name="Điều phối",
+                    target="Bạn",
+                    model=coord_tag,
+                    content=final_summary,
+                )
+
+        except Exception as exc:
+            err_msg = str(exc) if isinstance(exc, NoApiKeyError) else f"Lỗi phiên làm việc: {exc}"
+            await self._push_agent_message(
+                session_id,
+                emit,
+                agent="coord",
+                agent_name="Điều phối",
+                target="Bạn",
+                model=coord_tag,
+                content=err_msg,
+            )
+            await emit({"type": "error", "message": err_msg})
+        finally:
+            live = self._live_stream
+            self._live_stream = None
+            if live:
+                await self._finalize_interrupted_stream(live, emit)
+            self.status = "idle"
+            self._deadline = 0.0
+            if self._timer_task and not self._timer_task.done():
+                self._timer_task.cancel()
+            await emit({"type": "run_finished", "status": "idle", "session_id": session_id})
+
+    async def _finalize_interrupted_stream(self, live: Dict[str, Any], emit: EmitFn) -> None:
+        """Keep the partial answer when the user presses Stop (or the provider fails mid-stream)."""
+        try:
+            partial = "".join(live.get("chunks") or []).strip()
+            if partial and live.get("msg"):
+                note = "Đã dừng theo yêu cầu" if self._stop_event.is_set() else "Câu trả lời bị gián đoạn"
+                msg = {k: v for k, v in dict(live["msg"]).items() if k != "streaming"}
+                msg.update({"content": f"{partial}\n\n_({note} — nội dung có thể chưa đầy đủ.)_", "ts": time.time(), "interrupted": True})
+                self.store.append_message(live["session_id"], msg)
+                await emit({"type": "message_stream_end", "session_id": live["session_id"], "message": msg})
+            else:
+                await emit({"type": "message_stream_abort", "session_id": live["session_id"], "id": live["id"]})
+        except Exception:
+            pass

@@ -1,0 +1,1000 @@
+from __future__ import annotations
+
+import asyncio
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set
+
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+import mimetypes
+import urllib.request
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel
+
+from agent_engine import AgentEngine
+from computer_use import capture_screen_base64
+from folder_agent import export_result_file, inspect_folder
+from config_store import ConfigStore
+from llm_providers import MultiProviderLLM, fetch_provider_models_detailed, test_api_connection
+from mcp_manager import MCPManager
+from scheduler import AgentScheduler
+
+# Child processes of the windowless backend.exe would each flash a black console on Windows
+_NO_WINDOW: Dict[str, Any] = {"creationflags": 0x08000000} if os.name == "nt" else {}
+
+store = ConfigStore()
+llm = MultiProviderLLM(store)
+mcp_manager = MCPManager()
+engine = AgentEngine(store, llm, mcp_manager)
+active_sockets: Set[WebSocket] = set()
+scheduler: Optional[AgentScheduler] = None
+
+
+THEME_MEDIA_MANIFEST: Dict[str, Dict[str, str]] = {
+    "classic": {
+        "filename": "classic.mp4",
+        "url": "https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260826_124724_bc041163-d651-425f-aea3-2acc1efc2c96.mp4",
+    },
+    "terranova": {
+        "filename": "terranova.mp4",
+        "url": "https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260816_125506_3a597378-ec85-4ebd-bd22-03b45508ac62.mp4",
+    },
+    "consentinel": {
+        "filename": "consentinel.mp4",
+        "url": "https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260912_105953_21ad8049-9088-4a00-bad3-aee6b5575a2b.mp4",
+    },
+    "consentinel_poster": {
+        "filename": "consentinel_poster.png",
+        "url": "https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260912_105822_bf7c2d53-9957-4521-bbbf-7c1ab7a70130.png",
+    },
+    "lumen": {
+        "filename": "lumen.mp4",
+        "url": "https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260813_115057_94c3699b-0fd1-4124-bcf3-3626bb8c1f77.mp4",
+    },
+    "equilibrium": {
+        "filename": "equilibrium.mp4",
+        "url": "https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260511_230229_7c9bc431-46cf-489a-948d-e8144d8eb5d4.mp4",
+    },
+}
+THEME_MEDIA_BY_FILENAME = {v["filename"]: k for k, v in THEME_MEDIA_MANIFEST.items()}
+_media_cache_task: Optional[asyncio.Task] = None
+
+
+def _media_dir() -> Path:
+    d = store.data_dir / "media"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _gallery_dir() -> Path:
+    d = store.data_dir / "generated_images"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _download_single_media(url: str, dest: Path) -> bool:
+    if dest.exists() and dest.stat().st_size > 8192:
+        return True
+    part = dest.with_suffix(dest.suffix + ".part")
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "GlassAgent/1.3.7-beta (+https://localhost)"},
+        )
+        with urllib.request.urlopen(req, timeout=45) as resp, open(part, "wb") as out:
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                out.write(chunk)
+        if part.exists() and part.stat().st_size > 8192:
+            os.replace(part, dest)
+            return True
+    except Exception:
+        try:
+            if part.exists():
+                part.unlink()
+        except Exception:
+            pass
+    return False
+
+
+async def _cache_theme_media_bg() -> None:
+    mdir = _media_dir()
+    for key, meta in THEME_MEDIA_MANIFEST.items():
+        dest = mdir / meta["filename"]
+        if dest.exists() and dest.stat().st_size > 8192:
+            continue
+        ok = await asyncio.to_thread(_download_single_media, meta["url"], dest)
+        if ok:
+            try:
+                await broadcast({
+                    "type": "theme_media_cached",
+                    "key": key,
+                    "local_path": f"/api/media/themes/{meta['filename']}",
+                })
+            except Exception:
+                pass
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    global scheduler, _media_cache_task
+    scheduler = AgentScheduler(store, engine, broadcast)
+    scheduler.start()
+    _media_cache_task = asyncio.create_task(_cache_theme_media_bg())
+    yield
+    if _media_cache_task and not _media_cache_task.done():
+        _media_cache_task.cancel()
+    if scheduler:
+        await scheduler.stop()
+    await engine.stop("Backend đang tắt.")
+    await mcp_manager.shutdown_all()
+
+
+app = FastAPI(title="GlassAgent Backend", version="1.3.7-beta", lifespan=lifespan)
+
+def _load_or_create_auth_token() -> str:
+    env_tok = os.environ.get("GLASS_AUTH_TOKEN", "").strip()
+    token_file = store.data_dir / ".auth_token"
+    if env_tok:
+        try:
+            token_file.write_text(env_tok, encoding="utf-8")
+        except Exception:
+            pass
+        return env_tok
+    if token_file.exists():
+        saved = token_file.read_text(encoding="utf-8").strip()
+        if len(saved) >= 16:
+            return saved
+    tok = secrets.token_hex(32)
+    try:
+        token_file.write_text(tok, encoding="utf-8")
+    except Exception:
+        pass
+    return tok
+
+
+AUTH_TOKEN = _load_or_create_auth_token()
+ALLOWED_ORIGINS = {
+    "http://127.0.0.1:5173",
+    "http://localhost:5173",
+    "http://127.0.0.1:8765",
+    "http://localhost:8765",
+    "null",
+}
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=list(ALLOWED_ORIGINS),
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Glass-Token"],
+)
+
+
+@app.middleware("http")
+async def verify_local_auth(request: Request, call_next):
+    if request.method == "OPTIONS" or request.url.path == "/api/health":
+        return await call_next(request)
+    if request.url.path.startswith("/api/"):
+        tok = request.headers.get("X-Glass-Token", "").strip()
+        if not tok and request.method == "GET" and (
+            request.url.path.startswith("/api/media/themes/")
+            or request.url.path.startswith("/api/gallery/file/")
+        ):
+            tok = (request.query_params.get("token") or "").strip()
+        if not tok or not secrets.compare_digest(tok, AUTH_TOKEN):
+            return JSONResponse(status_code=401, content={"detail": "Unauthorized local API request."})
+    return await call_next(request)
+
+
+async def broadcast(payload: Dict[str, Any]) -> None:
+    dead: List[WebSocket] = []
+    for ws in list(active_sockets):
+        try:
+            await ws.send_json(payload)
+        except Exception:
+            dead.append(ws)
+    for ws in dead:
+        active_sockets.discard(ws)
+
+
+class AddKeyBody(BaseModel):
+    provider: str
+    label: str = ""
+    api_key: str
+
+
+class UpdateKeyBody(BaseModel):
+    enabled: Optional[bool] = None
+    label: Optional[str] = None
+    api_key: Optional[str] = None
+    billing_tier: Optional[str] = None
+
+
+class FetchModelsBody(BaseModel):
+    provider: str
+    key_id: Optional[str] = None
+    api_key: Optional[str] = None
+
+
+class TestConnectionBody(BaseModel):
+    provider: str
+    key_id: Optional[str] = None
+    api_key: Optional[str] = None
+    model: Optional[str] = None
+
+
+class RolesBody(BaseModel):
+    chat: Optional[Dict[str, Any]] = None
+    search: Optional[Dict[str, Any]] = None
+    thinking: Optional[Dict[str, Any]] = None
+    coder: Optional[Dict[str, Any]] = None
+    coordinator: Optional[Dict[str, Any]] = None
+    vision: Optional[Dict[str, Any]] = None
+    image_gen: Optional[Dict[str, Any]] = None
+
+
+class SettingsBody(BaseModel):
+    default_time_limit_sec: Optional[int] = None
+    autonomy_mode: Optional[str] = None
+    auto_pause_on_quota: Optional[bool] = None
+    auto_rotate_until_done: Optional[bool] = None
+    auto_minimize_to_pill: Optional[bool] = None
+    kill_switch_hotkey: Optional[str] = None
+    step_delay_ms: Optional[int] = None
+    max_steps: Optional[int] = None
+    computer_use_priority: Optional[str] = None
+    app_mode: Optional[str] = None
+    ai_profile: Optional[str] = None
+    user_name: Optional[str] = None
+    theme_pack: Optional[str] = None
+    glass_material: Optional[str] = None
+    glass_opacity: Optional[int] = None
+    glass_blur: Optional[int] = None
+    glass_prismatic_rim: Optional[bool] = None
+    glass_always_on_top: Optional[bool] = None
+    glass_sound: Optional[bool] = None
+
+
+class ApprovalBody(BaseModel):
+    decision: str
+
+
+class MCPServersBody(BaseModel):
+    servers: List[Dict[str, Any]]
+
+
+class MCPTestBody(BaseModel):
+    server: Dict[str, Any]
+
+
+class MemoryBody(BaseModel):
+    category: str = "preference"
+    content: str
+
+
+class ScheduleBody(BaseModel):
+    name: str
+    prompt: str
+    trigger_type: str = "interval"
+    interval_minutes: int = 60
+    daily_time: str = "08:00"
+    watch_path: str = ""
+    enabled: bool = True
+
+
+class SchedulePatchBody(BaseModel):
+    enabled: Optional[bool] = None
+    name: Optional[str] = None
+    prompt: Optional[str] = None
+
+
+class CodeRunBody(BaseModel):
+    language: str = "python"
+    code: str
+    stdin: str = ""
+
+
+class FolderScanBody(BaseModel):
+    folder_path: str
+
+
+class FolderExportBody(BaseModel):
+    folder_path: Optional[str] = None
+    filename: str = "Bao_cao_GlassAgent"
+    format: str = "docx"
+    content: str
+    title: str = "Báo cáo tổng hợp - GlassAgent"
+
+
+class CreateSessionBody(BaseModel):
+    title: str = "Phiên mới"
+
+
+@app.get("/api/health")
+async def health() -> Dict[str, Any]:
+    return {"ok": True}
+
+
+@app.get("/api/media/themes")
+async def api_get_theme_media() -> Dict[str, Any]:
+    mdir = _media_dir()
+    items: Dict[str, Dict[str, Any]] = {}
+    cached_count = 0
+    for key, meta in THEME_MEDIA_MANIFEST.items():
+        fpath = mdir / meta["filename"]
+        is_cached = fpath.exists() and fpath.stat().st_size > 8192
+        if is_cached:
+            cached_count += 1
+        items[key] = {
+            "filename": meta["filename"],
+            "cached": is_cached,
+            "local_path": f"/api/media/themes/{meta['filename']}",
+            "remote_url": meta["url"],
+            "size": fpath.stat().st_size if is_cached else 0,
+        }
+    return {
+        "ok": True,
+        "media_dir": str(mdir),
+        "cached_count": cached_count,
+        "total_count": len(THEME_MEDIA_MANIFEST),
+        "items": items,
+    }
+
+
+@app.get("/api/media/themes/{filename}")
+async def api_serve_theme_media(filename: str):
+    if filename not in THEME_MEDIA_BY_FILENAME:
+        raise HTTPException(status_code=404, detail="Media file not found.")
+    fpath = _media_dir() / filename
+    if not fpath.exists() or fpath.stat().st_size <= 8192:
+        raise HTTPException(status_code=404, detail="Media file not cached yet.")
+    mime, _ = mimetypes.guess_type(str(fpath))
+    return FileResponse(
+        path=str(fpath),
+        media_type=mime or "application/octet-stream",
+        headers={"Cache-Control": "public, max-age=31536000"},
+    )
+
+
+@app.get("/api/gallery/images")
+async def api_list_gallery_images() -> Dict[str, Any]:
+    gdir = _gallery_dir()
+    allowed_exts = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+    items: List[Dict[str, Any]] = []
+    for entry in gdir.iterdir():
+        if not entry.is_file() or entry.suffix.lower() not in allowed_exts:
+            continue
+        try:
+            st = entry.stat()
+        except OSError:
+            continue
+        mime, _ = mimetypes.guess_type(str(entry))
+        items.append({
+            "filename": entry.name,
+            "path": str(entry),
+            "size": st.st_size,
+            "created_at": int(st.st_mtime * 1000),
+            "mime_type": mime or "image/png",
+            "url": f"/api/gallery/file/{entry.name}",
+        })
+    items.sort(key=lambda x: x["created_at"], reverse=True)
+    return {"ok": True, "dir": str(gdir), "images": items}
+
+
+def _resolve_safe_gallery_file(filename: str) -> Path:
+    if not filename or Path(filename).name != filename or ".." in filename:
+        raise HTTPException(status_code=400, detail="Tên tệp không hợp lệ.")
+    gdir = _gallery_dir().resolve()
+    target = (gdir / filename).resolve()
+    if target.parent != gdir or not target.is_file():
+        raise HTTPException(status_code=404, detail="Không tìm thấy ảnh.")
+    return target
+
+
+@app.get("/api/gallery/file/{filename}")
+async def api_serve_gallery_image(filename: str):
+    target = _resolve_safe_gallery_file(filename)
+    mime, _ = mimetypes.guess_type(str(target))
+    return FileResponse(
+        path=str(target),
+        media_type=mime or "image/png",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@app.delete("/api/gallery/file/{filename}")
+async def api_delete_gallery_image(filename: str) -> Dict[str, Any]:
+    target = _resolve_safe_gallery_file(filename)
+    try:
+        target.unlink()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Không xóa được ảnh: {exc}")
+    return {"ok": True, "filename": filename}
+
+
+@app.post("/api/screen/capture")
+async def api_capture_screen() -> Dict[str, Any]:
+    """Capture current desktop screen to a temp JPEG for Glass Lens."""
+    def _cap() -> Dict[str, Any]:
+        import base64
+        cap = capture_screen_base64(max_width=1600, quality=82)
+        b64 = cap[0] if isinstance(cap, tuple) else cap
+        out_dir = Path(tempfile.gettempdir()) / "GlassAgent_Lens"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        fname = f"glass_lens_{int(time.time() * 1000)}.jpg"
+        fpath = out_dir / fname
+        fpath.write_bytes(base64.b64decode(b64))
+        return {"ok": True, "path": str(fpath), "name": fname}
+    try:
+        return await asyncio.to_thread(_cap)
+    except Exception as exc:
+        return {"ok": False, "error": f"Không chụp được màn hình: {exc}"}
+
+
+@app.post("/api/folder/scan")
+async def api_folder_scan(body: FolderScanBody) -> Dict[str, Any]:
+    return await asyncio.to_thread(inspect_folder, body.folder_path)
+
+
+@app.post("/api/folder/export")
+async def api_folder_export(body: FolderExportBody) -> Dict[str, Any]:
+    return await asyncio.to_thread(
+        export_result_file,
+        body.folder_path,
+        body.filename,
+        body.format,
+        body.content,
+        body.title,
+    )
+
+
+@app.get("/api/config")
+async def get_config() -> Dict[str, Any]:
+    return store.get_public_config()
+
+
+@app.get("/api/usage")
+async def get_usage() -> Dict[str, Any]:
+    return store.get_usage_summary()
+
+
+@app.post("/api/usage/reset")
+async def reset_usage() -> Dict[str, Any]:
+    store.reset_usage_stats()
+    return store.get_usage_summary()
+
+
+@app.post("/api/keys")
+async def add_key(body: AddKeyBody) -> Dict[str, Any]:
+    try:
+        entry = store.add_api_key(body.provider, body.label, body.api_key)
+        return {"ok": True, "key_id": entry["id"], "config": store.get_public_config()}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.patch("/api/keys/{provider}/{key_id}")
+async def patch_key(provider: str, key_id: str, body: UpdateKeyBody) -> Dict[str, Any]:
+    updated = store.update_api_key(
+        provider,
+        key_id,
+        enabled=body.enabled,
+        label=body.label,
+        api_key=body.api_key,
+        billing_tier=body.billing_tier,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Không tìm thấy API key.")
+    return {"ok": True, "config": store.get_public_config()}
+
+
+@app.delete("/api/keys/{provider}/{key_id}")
+async def delete_key(provider: str, key_id: str) -> Dict[str, Any]:
+    ok = store.delete_api_key(provider, key_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Không tìm thấy API key.")
+    return {"ok": True, "config": store.get_public_config()}
+
+
+def _resolve_raw_key(provider: str, key_id: Optional[str], api_key: Optional[str]) -> str:
+    if api_key and api_key.strip():
+        return api_key.strip()
+    if key_id:
+        entry = store.get_key_by_id(provider, key_id)
+        if entry and entry.get("key"):
+            return entry["key"]
+    active = store.get_active_keys(provider)
+    if active:
+        return active[0]["key"]
+    if provider == "pollinations":
+        return ""
+    if provider == "aihorde":
+        return "0000000000"
+    raise HTTPException(status_code=400, detail=f"Chưa có API key nào cho {provider}.")
+
+
+@app.post("/api/models/fetch")
+async def api_fetch_models(body: FetchModelsBody) -> Dict[str, Any]:
+    raw_key = _resolve_raw_key(body.provider, body.key_id, body.api_key)
+    try:
+        models, free_models = await fetch_provider_models_detailed(body.provider, raw_key)
+        store.set_cached_models(body.provider, models, free_models=free_models)
+        return {
+            "ok": True,
+            "provider": body.provider,
+            "models": models,
+            "free_models": free_models,
+            "count": len(models),
+            "free_count": len(free_models),
+        }
+    except Exception as exc:
+        return {"ok": False, "provider": body.provider, "error": str(exc), "models": [], "free_models": []}
+
+
+@app.post("/api/test-connection")
+async def api_test_connection(body: TestConnectionBody) -> Dict[str, Any]:
+    raw_key = _resolve_raw_key(body.provider, body.key_id, body.api_key)
+    result = await test_api_connection(body.provider, raw_key, body.model)
+    if body.key_id:
+        store.update_api_key(
+            body.provider,
+            body.key_id,
+            status="ok" if result.get("ok") else result.get("status_hint", "invalid"),
+            last_latency_ms=result.get("latency_ms"),
+            last_error="" if result.get("ok") else result.get("error", ""),
+        )
+    if result.get("ok"):
+        if result.get("models"):
+            store.set_cached_models(body.provider, result["models"], free_models=result.get("free_models"))
+        tested_model = (result.get("model_tested") or result.get("model") or body.model or "").strip()
+        if tested_model:
+            result["synced_roles"] = store.set_tested_model(body.provider, tested_model)
+            result["config"] = store.get_public_config()
+    return result
+
+
+@app.put("/api/roles")
+async def update_roles(body: RolesBody) -> Dict[str, Any]:
+    payload = {k: v for k, v in body.model_dump().items() if v is not None}
+    store.update_model_roles(payload)
+    return {"ok": True, "config": store.get_public_config()}
+
+
+@app.put("/api/settings")
+async def update_settings(body: SettingsBody) -> Dict[str, Any]:
+    payload = {k: v for k, v in body.model_dump().items() if v is not None}
+    store.update_settings(payload)
+    return {"ok": True, "config": store.get_public_config()}
+
+
+@app.delete("/api/always-allowed/{action_type}")
+async def revoke_always_allowed(action_type: str) -> Dict[str, Any]:
+    store.remove_always_allowed(action_type)
+    return {"ok": True, "config": store.get_public_config()}
+
+
+@app.put("/api/mcp/servers")
+async def save_mcp_servers(body: MCPServersBody) -> Dict[str, Any]:
+    store.set_mcp_servers(body.servers)
+    return {"ok": True, "config": store.get_public_config()}
+
+
+@app.post("/api/mcp/test")
+async def test_mcp_server(body: MCPTestBody) -> Dict[str, Any]:
+    return await mcp_manager.test_server(body.server)
+
+
+class PlaybookBody(BaseModel):
+    title: str
+    keywords: List[str] = []
+    preferred_mode: str = "browser_cdp"
+    steps: List[str] = []
+    fallback_notes: str = ""
+    prompt_template: str = ""
+    source: str = "imported"
+
+
+@app.get("/api/playbooks")
+async def list_playbooks() -> Dict[str, Any]:
+    return {"playbooks": store.list_playbooks()}
+
+
+@app.post("/api/playbooks")
+async def save_playbook(body: PlaybookBody) -> Dict[str, Any]:
+    pb = store.save_playbook(
+        title=body.title,
+        keywords=body.keywords,
+        preferred_mode=body.preferred_mode if body.preferred_mode in ("browser_cdp", "desktop_vision") else "browser_cdp",
+        steps=body.steps,
+        fallback_notes=body.fallback_notes,
+        prompt_template=body.prompt_template,
+        source=body.source or "imported",
+    )
+    return {"ok": True, "playbook": pb, "playbooks": store.list_playbooks()}
+
+
+@app.delete("/api/playbooks/{playbook_id}")
+async def delete_playbook(playbook_id: str) -> Dict[str, Any]:
+    store.delete_playbook(playbook_id)
+    return {"ok": True, "playbooks": store.list_playbooks()}
+
+
+@app.get("/api/memories")
+async def list_memories() -> Dict[str, Any]:
+    return {"memories": store.list_memories()}
+
+
+@app.post("/api/memories")
+async def add_memory(body: MemoryBody) -> Dict[str, Any]:
+    try:
+        mem = store.add_memory(body.category, body.content, source="manual")
+        return {"ok": True, "memory": mem, "memories": store.list_memories()}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/memories/{memory_id}")
+async def delete_memory(memory_id: str) -> Dict[str, Any]:
+    store.delete_memory(memory_id)
+    return {"ok": True, "memories": store.list_memories()}
+
+
+@app.get("/api/schedules")
+async def list_schedules() -> Dict[str, Any]:
+    return {"schedules": store.list_schedules()}
+
+
+@app.post("/api/schedules")
+async def create_schedule(body: ScheduleBody) -> Dict[str, Any]:
+    sch = store.save_schedule(
+        name=body.name,
+        prompt=body.prompt,
+        trigger_type=body.trigger_type,
+        interval_minutes=body.interval_minutes,
+        daily_time=body.daily_time,
+        watch_path=body.watch_path,
+        enabled=body.enabled,
+    )
+    if scheduler and sch:
+        scheduler.snapshot_schedule(sch)
+    return {"ok": True, "schedule": sch, "schedules": store.list_schedules()}
+
+
+@app.patch("/api/schedules/{schedule_id}")
+async def update_schedule(schedule_id: str, body: SchedulePatchBody) -> Dict[str, Any]:
+    patch = {k: v for k, v in body.model_dump().items() if v is not None}
+    updated = store.update_schedule(schedule_id, patch)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Không tìm thấy lịch.")
+    return {"ok": True, "schedule": updated, "schedules": store.list_schedules()}
+
+
+@app.delete("/api/schedules/{schedule_id}")
+async def delete_schedule(schedule_id: str) -> Dict[str, Any]:
+    store.delete_schedule(schedule_id)
+    return {"ok": True, "schedules": store.list_schedules()}
+
+
+@app.post("/api/schedules/{schedule_id}/run")
+async def run_schedule_now(schedule_id: str) -> Dict[str, Any]:
+    if not scheduler:
+        raise HTTPException(status_code=503, detail="Scheduler chưa sẵn sàng.")
+    status = await scheduler.run_now(schedule_id)
+    if status == "not_found":
+        raise HTTPException(status_code=404, detail="Không tìm thấy lịch.")
+    if status == "busy":
+        raise HTTPException(status_code=409, detail="Agent đang bận chạy tác vụ khác, hãy đợi hoàn tất rồi thử lại.")
+    return {"ok": True, "schedules": store.list_schedules()}
+
+
+@app.post("/api/code/run")
+async def run_code_snippet(body: CodeRunBody) -> Dict[str, Any]:
+    lang = (body.language or "python").strip().lower()
+    code = body.code or ""
+    if not code.strip():
+        return {"ok": False, "stdout": "", "stderr": "Mã nguồn đang trống.", "exit_code": 1, "elapsed_ms": 0}
+
+    def _exec_sync() -> Dict[str, Any]:
+        started = time.perf_counter()
+        with tempfile.TemporaryDirectory(prefix="glass_code_") as tmpdir:
+            tmp = Path(tmpdir)
+            cmd: List[str] = []
+            if lang in ("python", "py"):
+                if getattr(sys, "frozen", False):
+                    py_exe = shutil.which("python") or shutil.which("python3") or shutil.which("py")
+                    if not py_exe:
+                        return {"ok": False, "stdout": "", "stderr": "Bản .exe cần cài sẵn Python trên Windows để chạy mã Python trong Code Studio.", "exit_code": 1, "elapsed_ms": 0}
+                else:
+                    py_exe = sys.executable
+                src = tmp / "main.py"
+                src.write_text(code, encoding="utf-8")
+                cmd = [py_exe, str(src)]
+            elif lang in ("javascript", "js", "node"):
+                node = shutil.which("node")
+                if not node:
+                    return {"ok": False, "stdout": "", "stderr": "Chưa cài Node.js để chạy JavaScript.", "exit_code": 1, "elapsed_ms": 0}
+                src = tmp / "main.js"
+                src.write_text(code, encoding="utf-8")
+                cmd = [node, str(src)]
+            elif lang in ("powershell", "ps1"):
+                ps = shutil.which("pwsh") or shutil.which("powershell")
+                if not ps:
+                    return {"ok": False, "stdout": "", "stderr": "Không tìm thấy PowerShell trên máy.", "exit_code": 1, "elapsed_ms": 0}
+                src = tmp / "script.ps1"
+                src.write_text(code, encoding="utf-8")
+                cmd = [ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(src)]
+            elif lang in ("bash", "sh"):
+                sh = shutil.which("bash") or shutil.which("sh")
+                if not sh:
+                    return {"ok": False, "stdout": "", "stderr": "Không tìm thấy bash trên máy.", "exit_code": 1, "elapsed_ms": 0}
+                src = tmp / "script.sh"
+                src.write_text(code, encoding="utf-8")
+                cmd = [sh, str(src)]
+            elif lang in ("c", "cpp", "c++"):
+                comp = shutil.which("g++" if lang != "c" else "gcc")
+                if not comp:
+                    return {"ok": False, "stdout": "", "stderr": "Máy chưa cài trình biên dịch gcc/g++ để chạy C/C++.", "exit_code": 1, "elapsed_ms": 0}
+                ext = "c" if lang == "c" else "cpp"
+                src = tmp / f"main.{ext}"
+                out_bin = tmp / ("main.exe" if sys.platform == "win32" else "main")
+                src.write_text(code, encoding="utf-8")
+                c_res = subprocess.run([comp, str(src), "-o", str(out_bin)], capture_output=True, text=True, timeout=15, **_NO_WINDOW)
+                if c_res.returncode != 0:
+                    ms = int((time.perf_counter() - started) * 1000)
+                    return {"ok": False, "stdout": c_res.stdout, "stderr": c_res.stderr, "exit_code": c_res.returncode, "elapsed_ms": ms}
+                cmd = [str(out_bin)]
+            else:
+                return {"ok": False, "stdout": "", "stderr": f"Ngôn ngữ '{lang}' chỉ hỗ trợ xem/chỉnh sửa hoặc xem trước HTML.", "exit_code": 1, "elapsed_ms": 0}
+
+            try:
+                run_env = dict(os.environ)
+                run_env["PYTHONIOENCODING"] = "utf-8"
+                proc = subprocess.run(
+                    cmd,
+                    input=body.stdin or "",
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    env=run_env,
+                    timeout=15,
+                    cwd=tmpdir,
+                    **_NO_WINDOW,
+                )
+                ms = int((time.perf_counter() - started) * 1000)
+                return {
+                    "ok": proc.returncode == 0,
+                    "stdout": proc.stdout[:12000],
+                    "stderr": proc.stderr[:6000],
+                    "exit_code": proc.returncode,
+                    "elapsed_ms": ms,
+                }
+            except subprocess.TimeoutExpired:
+                ms = int((time.perf_counter() - started) * 1000)
+                return {"ok": False, "stdout": "", "stderr": "Quá thời gian thực thi (giới hạn 15 giây).", "exit_code": 124, "elapsed_ms": ms}
+            except Exception as exc:
+                ms = int((time.perf_counter() - started) * 1000)
+                return {"ok": False, "stdout": "", "stderr": str(exc), "exit_code": 1, "elapsed_ms": ms}
+
+    return await asyncio.to_thread(_exec_sync)
+
+
+@app.get("/api/sessions")
+async def list_sessions() -> Dict[str, Any]:
+    return {"sessions": store.list_sessions()}
+
+
+@app.post("/api/sessions")
+async def create_session(body: CreateSessionBody) -> Dict[str, Any]:
+    session = store.create_session(body.title)
+    return {"session": session}
+
+
+class UpdateSessionBody(BaseModel):
+    title: Optional[str] = None
+    pinned: Optional[bool] = None
+
+
+class BackupImportBody(BaseModel):
+    data: Dict[str, Any]
+    merge: bool = True
+    include_dangerous: bool = False
+
+
+@app.patch("/api/sessions/{session_id}")
+async def update_session(session_id: str, body: UpdateSessionBody) -> Dict[str, Any]:
+    updated = store.update_session(session_id, title=body.title, pinned=body.pinned)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Không tìm thấy cuộc trò chuyện.")
+    return {"ok": True, "session": updated, "sessions": store.list_sessions()}
+
+
+@app.post("/api/sessions/{session_id}/compact")
+async def compact_session(session_id: str) -> Dict[str, Any]:
+    result = await engine.compact_session(session_id, keep_recent=4)
+    return {"ok": True, "result": result, "sessions": store.list_sessions()}
+
+
+@app.delete("/api/sessions/{session_id}")
+async def delete_session(session_id: str) -> Dict[str, Any]:
+    store.delete_session(session_id)
+    return {"ok": True, "sessions": store.list_sessions()}
+
+
+@app.get("/api/fs/quick-pick")
+async def api_fs_quick_pick(
+    q: str = "",
+    base_dir: Optional[str] = None,
+    limit: int = 12,
+) -> Dict[str, Any]:
+    query = (q or "").strip().lower()
+    max_items = max(1, min(25, int(limit or 12)))
+
+    def _scan() -> List[Dict[str, Any]]:
+        roots: List[Path] = []
+        if base_dir:
+            p = Path(base_dir)
+            if p.exists() and p.is_dir():
+                roots.append(p)
+        if not roots:
+            home = Path.home()
+            for sub in ("Desktop", "Documents", "Downloads"):
+                cand = home / sub
+                if cand.exists() and cand.is_dir():
+                    roots.append(cand)
+            if not roots and home.exists():
+                roots.append(home)
+
+        items: List[Dict[str, Any]] = []
+        seen_paths: set[str] = set()
+        for root in roots:
+            try:
+                entries = sorted(
+                    root.iterdir(),
+                    key=lambda x: (0 if x.is_dir() else 1, -x.stat().st_mtime if x.exists() else 0),
+                )
+            except Exception:
+                continue
+            for entry in entries:
+                name = entry.name
+                if name.startswith(".") or name in ("node_modules", "__pycache__", ".venv", "desktop.ini"):
+                    continue
+                if query and query not in name.lower():
+                    continue
+                full_str = str(entry)
+                if full_str in seen_paths:
+                    continue
+                seen_paths.add(full_str)
+                try:
+                    is_dir = entry.is_dir()
+                    size_kb = 0 if is_dir else round(entry.stat().st_size / 1024.0, 1)
+                except Exception:
+                    is_dir = False
+                    size_kb = 0
+                items.append({
+                    "name": name,
+                    "path": full_str,
+                    "parent": root.name,
+                    "is_dir": is_dir,
+                    "size_kb": size_kb,
+                })
+                if len(items) >= max_items:
+                    return items
+        return items
+
+    results = await asyncio.to_thread(_scan)
+    return {"items": results}
+
+
+@app.get("/api/backup/export")
+async def api_backup_export(include_keys: bool = False, include_sessions: bool = True) -> Dict[str, Any]:
+    return {"backup": store.export_backup(include_keys=include_keys, include_sessions=include_sessions)}
+
+
+@app.post("/api/backup/import")
+async def api_backup_import(body: BackupImportBody) -> Dict[str, Any]:
+    try:
+        summary = store.import_backup(body.data, merge=body.merge, include_dangerous=body.include_dangerous)
+        return {"ok": True, "summary": summary, "config": store.get_public_config()}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Không thể nhập sao lưu: {exc}")
+
+
+@app.post("/api/agent/pause")
+async def pause_agent() -> Dict[str, Any]:
+    paused = await engine.pause(broadcast)
+    return {"ok": paused, "state": engine.get_state()}
+
+
+@app.post("/api/agent/stop")
+async def stop_agent() -> Dict[str, Any]:
+    await engine.stop("Đã dừng khẩn cấp qua phím tắt / nút Stop.")
+    return {"ok": True, "state": engine.get_state()}
+
+
+@app.post("/api/agent/approval")
+async def approve_action(body: ApprovalBody) -> Dict[str, Any]:
+    if body.decision not in ("allow_once", "allow_always", "deny"):
+        raise HTTPException(status_code=400, detail="Decision không hợp lệ.")
+    engine.resolve_approval(body.decision)
+    return {"ok": True}
+
+
+@app.post("/api/agent/resume")
+async def resume_agent() -> Dict[str, Any]:
+    if engine.status == "paused_user":
+        await engine.resume_user(broadcast)
+    else:
+        engine.resume_after_quota()
+    return {"ok": True, "state": engine.get_state()}
+
+
+@app.websocket("/ws/agent")
+async def ws_agent(websocket: WebSocket) -> None:
+    origin = (websocket.headers.get("origin") or "").strip()
+    if origin and origin not in ALLOWED_ORIGINS and not origin.startswith("file://"):
+        await websocket.close(code=4403)
+        return
+    tok = (websocket.query_params.get("token") or "").strip()
+    if not tok or not secrets.compare_digest(tok, AUTH_TOKEN):
+        await websocket.close(code=4401)
+        return
+    await websocket.accept()
+    active_sockets.add(websocket)
+    try:
+        await websocket.send_json({"type": "state_sync", "state": engine.get_state()})
+        while True:
+            data = await websocket.receive_json()
+            msg_type = data.get("type")
+            if msg_type == "start_run":
+                prompt = str(data.get("prompt", "")).strip()
+                if not prompt:
+                    continue
+                session_id = data.get("session_id")
+                if not session_id or not store.get_session(session_id):
+                    session = store.create_session()
+                    session_id = session["id"]
+                await engine.start_run(
+                    session_id=session_id,
+                    user_prompt=prompt,
+                    emit=broadcast,
+                    time_limit_sec=data.get("time_limit_sec"),
+                    autonomy_mode=data.get("autonomy_mode"),
+                    chat_mode=str(data.get("chat_mode") or "agent"),
+                    chat_search=bool(data.get("chat_search", False)),
+                    chat_thinking=bool(data.get("chat_thinking", False)),
+                    attachment=data.get("attachment"),
+                    folder_path=data.get("folder_path"),
+                    reference_images=data.get("reference_images"),
+                    aspect_ratio=str(data.get("aspect_ratio") or "1:1"),
+                )
+            elif msg_type == "stop":
+                await engine.stop("Người dùng bấm nút Dừng.")
+            elif msg_type == "approval":
+                engine.resolve_approval(str(data.get("decision", "deny")))
+            elif msg_type == "resume_quota":
+                engine.resume_after_quota()
+    except WebSocketDisconnect:
+        active_sockets.discard(websocket)
+    except Exception:
+        active_sockets.discard(websocket)
+
+
+if __name__ == "__main__":
+    import uvicorn
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+    uvicorn.run(app, host="127.0.0.1", port=8765, log_config=None)
