@@ -1,0 +1,497 @@
+const { app, BrowserWindow, ipcMain, globalShortcut, screen, dialog, shell, nativeTheme } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const http = require('http');
+const { spawn } = require('child_process');
+const crypto = require('crypto');
+const os = require('os');
+
+const WIN_BUILD = process.platform === 'win32' ? Number((os.release().split('.')[2]) || 0) : 0;
+const IS_WIN11 = process.platform === 'win32' && WIN_BUILD >= 22000;
+// System backdrop materials (Mica / Acrylic through DWMWA_SYSTEMBACKDROP_TYPE) only exist on
+// Windows 11 22H2+ (build 22621). On Windows 10 / Win11 21H2 the "see-through glass" looks would show
+// the raw desktop behind white text -> unreadable, so the UI hides them there.
+const SUPPORTS_MATERIAL = process.platform === 'win32' && WIN_BUILD >= 22621;
+const SEE_THROUGH_MATERIALS = new Set(['acrylic', 'crystal', 'frosted']);
+let currentMaterial = 'video';
+let userAlwaysOnTop = false; // user's own setting, restored after the mini-bar
+
+function systemMaterialFor(material) {
+  if (material === 'smoked') return 'mica';
+  if (SEE_THROUGH_MATERIALS.has(material)) return 'acrylic';
+  return 'none'; // opaque video/gradient background: no need to pay for a DWM blur behind it
+}
+
+function applyBackgroundMaterial(material) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!SUPPORTS_MATERIAL || typeof mainWindow.setBackgroundMaterial !== 'function') return;
+  try {
+    mainWindow.setBackgroundMaterial(systemMaterialFor(material));
+  } catch (_) {
+    // keep the CSS fallback tint
+  }
+}
+
+let mainWindow = null;
+let backendProcess = null;
+let isPillMode = false;
+let savedFullBounds = { width: 1260, height: 820 };
+
+const BACKEND_HOST = '127.0.0.1';
+const BACKEND_PORT = 8765;
+let backendAuthToken = '';
+
+function getAuthTokenFilePath() {
+  const base = process.env.APPDATA || path.join(app.getPath('home'), '.config');
+  const dir = path.join(base, 'GlassAgent');
+  try { fs.mkdirSync(dir, { recursive: true }); } catch (_) {}
+  return path.join(dir, '.auth_token');
+}
+
+function initAuthToken(reuseExisting = false) {
+  const tokFile = getAuthTokenFilePath();
+  if (reuseExisting) {
+    try {
+      if (fs.existsSync(tokFile)) {
+        const existing = fs.readFileSync(tokFile, 'utf-8').trim();
+        if (existing.length >= 16) {
+          backendAuthToken = existing;
+          return backendAuthToken;
+        }
+      }
+    } catch (_) {}
+  }
+  backendAuthToken = crypto.randomBytes(32).toString('hex');
+  try {
+    fs.writeFileSync(tokFile, backendAuthToken, { encoding: 'utf-8', mode: 0o600 });
+  } catch (_) {}
+  return backendAuthToken;
+}
+
+function checkBackendHealth() {
+  return new Promise((resolve) => {
+    const req = http.get(
+      {
+        hostname: BACKEND_HOST,
+        port: BACKEND_PORT,
+        path: '/api/health',
+        timeout: 1200,
+      },
+      (res) => {
+        res.resume();
+        resolve(res.statusCode === 200);
+      }
+    );
+    req.on('error', () => resolve(false));
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(false);
+    });
+  });
+}
+
+function findBundledBackendExe() {
+  const candidates = [
+    path.resolve(process.resourcesPath || '', 'backend', 'glass-backend.exe'),
+    path.resolve(__dirname, '..', 'resources', 'backend', 'glass-backend.exe'),
+  ];
+  for (const exePath of candidates) {
+    if (fs.existsSync(exePath)) {
+      return exePath;
+    }
+  }
+  return null;
+}
+
+function findBackendDir() {
+  const candidates = [
+    path.resolve(__dirname, '..', '..', 'backend'),
+    path.resolve(process.resourcesPath || '', 'backend'),
+    path.resolve(app.getAppPath(), '..', 'backend'),
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, 'main.py'))) {
+      return dir;
+    }
+  }
+  return null;
+}
+
+async function ensureBackendRunning() {
+  let alreadyUp = await checkBackendHealth();
+  if (!alreadyUp) {
+    // If launched via start-dev.bat or backend is warming up slowly, wait briefly before creating a new token
+    const tokFile = getAuthTokenFilePath();
+    let recentToken = false;
+    try {
+      if (fs.existsSync(tokFile)) {
+        const ageMs = Date.now() - fs.statSync(tokFile).mtimeMs;
+        recentToken = ageMs < 20000;
+      }
+    } catch (_) {}
+    if (process.env.VITE_DEV_SERVER_URL || recentToken) {
+      for (let w = 0; w < 12; w += 1) {
+        await new Promise((r) => setTimeout(r, 350));
+        if (await checkBackendHealth()) {
+          alreadyUp = true;
+          break;
+        }
+      }
+    }
+  }
+  if (alreadyUp) {
+    initAuthToken(true);
+    return true;
+  }
+  initAuthToken(false);
+  const spawnEnv = { ...process.env, GLASS_AUTH_TOKEN: backendAuthToken, PYTHONIOENCODING: 'utf-8' };
+
+  const bundledExe = findBundledBackendExe();
+  if (bundledExe) {
+    try {
+      backendProcess = spawn(bundledExe, [], {
+        cwd: path.dirname(bundledExe),
+        env: spawnEnv,
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+      backendProcess.on('exit', () => {
+        backendProcess = null;
+      });
+    } catch (_) {
+      backendProcess = null;
+    }
+  } else {
+    const backendDir = findBackendDir();
+    if (!backendDir) return false;
+
+    const venvPy = path.join(
+      backendDir,
+      '.venv',
+      process.platform === 'win32' ? 'Scripts' : 'bin',
+      process.platform === 'win32' ? 'python.exe' : 'python'
+    );
+    const pyBin = fs.existsSync(venvPy) ? venvPy : process.platform === 'win32' ? 'python' : 'python3';
+
+    try {
+      backendProcess = spawn(
+        pyBin,
+        ['-m', 'uvicorn', 'main:app', '--host', BACKEND_HOST, '--port', String(BACKEND_PORT)],
+        {
+          cwd: backendDir,
+          env: spawnEnv,
+          windowsHide: true,
+          stdio: 'ignore',
+        }
+      );
+      backendProcess.on('error', () => {
+        backendProcess = null;
+      });
+      backendProcess.on('exit', () => {
+        backendProcess = null;
+      });
+    } catch (_) {
+      backendProcess = null;
+      return false;
+    }
+  }
+
+  // glass-backend.exe is a PyInstaller one-file build: the first start unpacks ~40 MB and antivirus
+  // scanners can slow that down a lot on Windows 10 -> wait up to ~30 s before declaring failure.
+  for (let i = 0; i < 100; i += 1) {
+    await new Promise((r) => setTimeout(r, 300));
+    if (await checkBackendHealth()) return true;
+    if (!backendProcess && i > 10) break; // process exited early: no point waiting
+  }
+  return false;
+}
+
+function stopSpawnedBackend() {
+  if (!backendProcess || backendProcess.killed) return;
+  try {
+    if (process.platform === 'win32') {
+      spawn('taskkill', ['/pid', String(backendProcess.pid), '/f', '/t'], {
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+    } else {
+      backendProcess.kill('SIGTERM');
+    }
+  } catch (_) {
+    // Ignore cleanup errors on exit
+  }
+  backendProcess = null;
+}
+
+function triggerBackendKillSwitch() {
+  const req = http.request(
+    {
+      hostname: BACKEND_HOST,
+      port: BACKEND_PORT,
+      path: '/api/agent/stop',
+      method: 'POST',
+      headers: backendAuthToken ? { 'X-Glass-Token': backendAuthToken } : {},
+      timeout: 2000,
+    },
+    (res) => res.resume()
+  );
+  req.on('error', () => {});
+  req.end();
+}
+
+function createWindow() {
+  const iconPng = path.join(__dirname, 'icon.png');
+  const iconIco = path.join(__dirname, 'icon.ico');
+  const windowIcon = fs.existsSync(iconIco) ? iconIco : (fs.existsSync(iconPng) ? iconPng : undefined);
+
+  const winOptions = {
+    width: 1260,
+    height: 820,
+    minWidth: 220,
+    minHeight: 84,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: true,
+    resizable: true,
+    icon: windowIcon,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  };
+
+  mainWindow = new BrowserWindow(winOptions);
+  applyBackgroundMaterial(currentMaterial);
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (url && (url.startsWith('http://') || url.startsWith('https://'))) {
+      shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+  mainWindow.webContents.on('will-navigate', (evt, url) => {
+    if (url && (url.startsWith('http://') || url.startsWith('https://'))) {
+      const isDevSelf = devUrl && url.startsWith(devUrl);
+      if (!isDevSelf) {
+        evt.preventDefault();
+        shell.openExternal(url);
+      }
+    }
+  });
+
+  mainWindow.once('ready-to-show', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    try { mainWindow.setOpacity(1); } catch (_) {}
+    mainWindow.center();
+    mainWindow.show();
+    mainWindow.focus();
+  });
+
+  mainWindow.webContents.on('did-fail-load', (_evt, code, desc) => {
+    console.error('[GlassAgent] did-fail-load:', code, desc);
+  });
+
+  if (devUrl) {
+    mainWindow.loadURL(devUrl);
+  } else {
+    mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  }
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+function setPillMode(enabled, expandedHeight = 494) {
+  if (!mainWindow) return;
+  const display = screen.getPrimaryDisplay();
+  const workArea = display.workArea;
+
+  if (enabled) {
+    if (mainWindow.isMaximized()) {
+      mainWindow.unmaximize();
+    }
+    if (!isPillMode) {
+      const b = mainWindow.getBounds();
+      if (b.width >= 600 && b.height >= 400) {
+        savedFullBounds = b;
+      }
+    }
+    isPillMode = true;
+    const pillW = 376;
+    const pillH = Math.max(200, Math.min(640, Number(expandedHeight) || 494));
+    if (SUPPORTS_MATERIAL && typeof mainWindow.setBackgroundMaterial === 'function') {
+      try { mainWindow.setBackgroundMaterial('none'); } catch (_) {}
+    }
+    mainWindow.setAlwaysOnTop(true, 'screen-saver');
+    mainWindow.setResizable(false);
+    mainWindow.setBounds(
+      {
+        x: Math.max(workArea.x + 16, workArea.x + workArea.width - pillW - 20),
+        y: workArea.y + 18,
+        width: pillW,
+        height: pillH,
+      },
+      false
+    );
+  } else {
+    // a run that ends before the shrink animation finished never entered pill mode:
+    // do not snap the window back to old bounds
+    if (!isPillMode) return;
+    isPillMode = false;
+    applyBackgroundMaterial(currentMaterial);
+    try { mainWindow.setAlwaysOnTop(userAlwaysOnTop, userAlwaysOnTop ? 'floating' : 'normal'); } catch (_) {}
+    mainWindow.setResizable(true);
+    const w = savedFullBounds.width || 1260;
+    const h = savedFullBounds.height || 820;
+    const x =
+      savedFullBounds.x !== undefined
+        ? savedFullBounds.x
+        : Math.round(workArea.x + (workArea.width - w) / 2);
+    const y =
+      savedFullBounds.y !== undefined
+        ? savedFullBounds.y
+        : Math.round(workArea.y + (workArea.height - h) / 2);
+    mainWindow.setBounds({ x, y, width: w, height: h }, true);
+    mainWindow.focus();
+  }
+}
+
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.glassagent.windows');
+}
+
+app.whenReady().then(async () => {
+  // The UI is designed for light text on dark glass: make Mica/Acrylic and native menus use their
+  // dark variant even when Windows itself is in light mode (otherwise white text sits on white glass).
+  try { nativeTheme.themeSource = 'dark'; } catch (_) {}
+
+  ipcMain.on('get-auth-token', (evt) => {
+    evt.returnValue = backendAuthToken || '';
+  });
+
+  ipcMain.on('get-system-info', (evt) => {
+    evt.returnValue = {
+      platform: process.platform,
+      build: WIN_BUILD,
+      isWin11: IS_WIN11,
+      supportsMaterial: SUPPORTS_MATERIAL,
+      osLabel: process.platform === 'win32' ? (IS_WIN11 ? `Windows 11 (build ${WIN_BUILD})` : `Windows 10 (build ${WIN_BUILD})`) : process.platform,
+    };
+  });
+
+  const backendOk = await ensureBackendRunning();
+  createWindow();
+  if (!backendOk) {
+    dialog.showMessageBox(mainWindow, {
+      type: 'warning',
+      title: 'Không khởi động được Backend Python',
+      message: 'GlassAgent chưa kết nối được với máy chủ Python cục bộ (cổng 8765).',
+      detail: 'Hãy kiểm tra xem máy đã cài Python 3.10+ (và đã chạy setup-windows.bat để cài thư viện trong .venv) chưa, sau đó mở lại ứng dụng.',
+      buttons: ['Đã hiểu'],
+    }).catch(() => {});
+  }
+
+  globalShortcut.register('CommandOrControl+Alt+K', () => {
+    triggerBackendKillSwitch();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('global-kill-switch');
+    }
+  });
+
+  globalShortcut.register('CommandOrControl+Shift+G', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+      mainWindow.webContents.send('open-glass-lens');
+    }
+  });
+
+  ipcMain.on('window-minimize', () => mainWindow && mainWindow.minimize());
+  ipcMain.on('window-maximize', () => {
+    if (!mainWindow || isPillMode) return;
+    if (mainWindow.isMaximized()) mainWindow.unmaximize();
+    else mainWindow.maximize();
+  });
+  ipcMain.on('window-close', () => mainWindow && mainWindow.close());
+
+  ipcMain.on('set-pill-mode', (_evt, payload) => {
+    const enabled = Boolean(payload?.enabled);
+    const height = Number(payload?.height) || 494;
+    setPillMode(enabled, height);
+  });
+
+  ipcMain.on('resize-pill', (_evt, height) => {
+    if (!mainWindow || !isPillMode) return;
+    const b = mainWindow.getBounds();
+    const safeH = Math.max(200, Math.min(640, Number(height) || 494));
+    mainWindow.setBounds({ x: b.x, y: b.y, width: b.width, height: safeH }, true);
+  });
+
+  ipcMain.on('trigger-kill-switch', () => {
+    triggerBackendKillSwitch();
+  });
+
+  ipcMain.handle('pick-folder', async () => {
+    if (!mainWindow) return null;
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Chọn thư mục tài liệu cho GlassAgent',
+      properties: ['openDirectory'],
+    });
+    if (res.canceled || !res.filePaths || !res.filePaths.length) return null;
+    return res.filePaths[0];
+  });
+
+  ipcMain.handle('open-path', async (_evt, targetPath) => {
+    if (!targetPath) return false;
+    await shell.openPath(String(targetPath));
+    return true;
+  });
+
+  ipcMain.on('set-window-opacity', (_evt, val) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const safeOp = Math.max(0.35, Math.min(1.0, Number(val) || 1.0));
+    try { mainWindow.setOpacity(safeOp); } catch (_) {}
+  });
+
+  ipcMain.on('set-always-on-top', (_evt, enabled) => {
+    userAlwaysOnTop = Boolean(enabled);
+    if (!mainWindow || mainWindow.isDestroyed() || isPillMode) return;
+    try { mainWindow.setAlwaysOnTop(Boolean(enabled), enabled ? 'floating' : 'normal'); } catch (_) {}
+  });
+
+  ipcMain.on('set-glass-material', (_evt, material) => {
+    currentMaterial = String(material || 'video');
+    if (!mainWindow || mainWindow.isDestroyed() || isPillMode) return;
+    applyBackgroundMaterial(currentMaterial);
+  });
+
+  ipcMain.handle('hide-for-capture', async (_evt, hidden, restoreOpacity = 1.0) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return false;
+    try {
+      if (hidden) {
+        mainWindow.setOpacity(0);
+        await new Promise((r) => setTimeout(r, 150));
+      } else {
+        mainWindow.setOpacity(Math.max(0.35, Math.min(1.0, Number(restoreOpacity) || 1.0)));
+        mainWindow.focus();
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  });
+});
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+  stopSpawnedBackend();
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});

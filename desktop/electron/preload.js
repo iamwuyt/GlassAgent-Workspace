@@ -1,0 +1,50 @@
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+contextBridge.exposeInMainWorld('glassElectron', {
+  minimize: () => ipcRenderer.send('window-minimize'),
+  maximize: () => ipcRenderer.send('window-maximize'),
+  close: () => ipcRenderer.send('window-close'),
+  setPillMode: (enabled, height = 112) =>
+    ipcRenderer.send('set-pill-mode', { enabled, height }),
+  resizePill: (height) => ipcRenderer.send('resize-pill', height),
+  triggerKillSwitch: () => ipcRenderer.send('trigger-kill-switch'),
+  pickFolder: () => ipcRenderer.invoke('pick-folder'),
+  openPath: (targetPath) => ipcRenderer.invoke('open-path', targetPath),
+  getAuthToken: () => {
+    try {
+      return ipcRenderer.sendSync('get-auth-token') || '';
+    } catch (_) {
+      return '';
+    }
+  },
+  getSystemInfo: () => {
+    try {
+      return ipcRenderer.sendSync('get-system-info') || null;
+    } catch (_) {
+      return null;
+    }
+  },
+  getPathForFile: (file) => {
+    try {
+      if (webUtils && typeof webUtils.getPathForFile === 'function') {
+        return webUtils.getPathForFile(file) || '';
+      }
+    } catch (_) {}
+    return (file && file.path) || '';
+  },
+  setWindowOpacity: (val) => ipcRenderer.send('set-window-opacity', val),
+  setAlwaysOnTop: (enabled) => ipcRenderer.send('set-always-on-top', enabled),
+  setGlassMaterial: (material) => ipcRenderer.send('set-glass-material', material),
+  hideForCapture: (hidden, restoreOpacity = 1.0) =>
+    ipcRenderer.invoke('hide-for-capture', hidden, restoreOpacity),
+  onGlobalKillSwitch: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on('global-kill-switch', handler);
+    return () => ipcRenderer.removeListener('global-kill-switch', handler);
+  },
+  onOpenGlassLens: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on('open-glass-lens', handler);
+    return () => ipcRenderer.removeListener('open-glass-lens', handler);
+  },
+});
