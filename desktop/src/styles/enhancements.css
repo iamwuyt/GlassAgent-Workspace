@@ -1,0 +1,312 @@
+/* ===== Sidebar Search, Pin, Inline Rename ===== */
+.sb-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin: 0 0 10px;
+}
+.sb-search-icon {
+  position: absolute;
+  left: 10px;
+  opacity: 0.58;
+  pointer-events: none;
+}
+.sb-search-input {
+  width: 100%;
+  padding: 7px 26px 7px 28px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+  font-size: 12px;
+  outline: none;
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+.sb-search-input:focus {
+  border-color: rgba(244, 157, 112, 0.55);
+  background: rgba(255, 255, 255, 0.12);
+}
+.sb-search-clear {
+  position: absolute;
+  right: 6px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.65;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+}
+.sb-search-clear:hover {
+  opacity: 1;
+}
+
+.stage.theme-pack-studio_trio.theme-mode-chat .sb-search-input,
+.stage.theme-pack-studio_trio.theme-mode-image_gen .sb-search-input {
+  background: rgba(15, 23, 42, 0.06);
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #0f172a;
+}
+.stage.theme-pack-studio_trio.theme-mode-chat .sb-search-input::placeholder,
+.stage.theme-pack-studio_trio.theme-mode-image_gen .sb-search-input::placeholder {
+  color: rgba(15, 23, 42, 0.45);
+}
+
+.sb-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.sb-title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb-pin-mark {
+  flex-shrink: 0;
+  color: #f49d70;
+}
+
+.sb-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  flex-shrink: 0;
+}
+.sb-item:hover .sb-item-actions,
+.sb-item.active .sb-item-actions,
+.sb-item.is-pinned .sb-item-actions {
+  opacity: 1;
+}
+
+.sb-act-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.68;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.14s ease, opacity 0.14s ease, color 0.14s ease;
+}
+.sb-act-btn:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.12);
+}
+.sb-act-btn.pinned {
+  color: #f49d70;
+  opacity: 1;
+}
+.sb-act-btn.ok {
+  color: #34d399;
+  opacity: 1;
+}
+.sb-act-btn.danger:hover {
+  color: #f87171;
+  background: rgba(239, 68, 68, 0.14);
+}
+
+.sb-rename-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+.sb-rename-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 7px;
+  border-radius: 7px;
+  border: 1px solid rgba(244, 157, 112, 0.6);
+  background: rgba(15, 23, 42, 0.35);
+  color: #ffffff;
+  font-size: 12px;
+  outline: none;
+}
+.stage.theme-pack-studio_trio.theme-mode-chat .sb-rename-input,
+.stage.theme-pack-studio_trio.theme-mode-image_gen .sb-rename-input {
+  background: rgba(255, 255, 255, 0.92);
+  color: #0f172a;
+}
+
+/* ===== @ Mention Quick-Pick Popover ===== */
+.at-mention-pop {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(100% + 10px);
+  z-index: 60;
+  border-radius: 18px;
+  padding: 8px;
+  background: rgba(18, 22, 34, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  color: #f8fafc;
+  max-height: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.stage.theme-pack-studio_trio.theme-mode-chat .at-mention-pop,
+.stage.theme-pack-studio_trio.theme-mode-image_gen .at-mention-pop {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(15, 23, 42, 0.14);
+  box-shadow: 0 16px 38px rgba(15, 23, 42, 0.14);
+  color: #0f172a;
+}
+
+.at-mention-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 8px 5px;
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.68;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+}
+.at-mention-hint {
+  font-weight: 500;
+  opacity: 0.78;
+}
+.at-mention-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  max-height: 210px;
+}
+.at-mention-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: inherit;
+  border-radius: 10px;
+  padding: 7px 9px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+.at-mention-item:hover,
+.at-mention-item.active {
+  background: rgba(244, 157, 112, 0.18);
+}
+.at-mention-ico {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: rgba(148, 163, 184, 0.16);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.at-mention-ico.is-dir {
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.15);
+}
+.at-mention-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.at-mention-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.at-mention-meta {
+  font-size: 11px;
+  opacity: 0.62;
+}
+.at-mention-empty {
+  padding: 12px 10px;
+  font-size: 12px;
+  opacity: 0.65;
+  text-align: center;
+}
+
+/* ===== Pause / Resume Button in Top Nav ===== */
+.nav-cta.warn {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.42);
+  color: #fbbf24;
+}
+.stage.theme-pack-studio_trio.theme-mode-chat .nav-cta.warn,
+.stage.theme-pack-studio_trio.theme-mode-image_gen .nav-cta.warn {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.14);
+}
+
+/* ===== Backup & Restore Card inside Settings Modal ===== */
+.backup-restore-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+}
+.backup-restore-card .card-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #f8fafc;
+}
+.backup-restore-card .card-hint {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.68);
+  line-height: 1.45;
+}
+.backup-key-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.82);
+  cursor: pointer;
+}
+.backup-actions-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.backup-status-msg {
+  font-size: 12px;
+  color: #93c5fd;
+  line-height: 1.4;
+}
+
+.nav-links.nav-links-running { gap: 10px !important; }
+
+/* v1.3.8 — Windows 10 note under glass materials */
+.win10-note {
+  margin-top: 10px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #fde68a;
+  background: rgba(120, 53, 15, 0.38);
+  border: 1px solid rgba(251, 191, 36, 0.38);
+}
