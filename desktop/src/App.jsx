@@ -1,0 +1,2111 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  PanelLeft,
+  Plus,
+  Trash2,
+  Clock,
+  Shield,
+  ChevronDown,
+  Paperclip,
+  FolderOpen,
+  FileDown,
+  ArrowUp,
+  Square,
+  Minus,
+  Maximize2,
+  Minimize2,
+  X,
+  User,
+  Play,
+  Pause,
+  Settings,
+  Bot,
+  MessageCircle,
+  Globe,
+  Brain,
+  Layout,
+  Code2,
+  Pin,
+  ScanEye,
+  Eye,
+  Image as ImageIcon,
+  Images,
+  Download,
+  Sparkles,
+  Upload,
+} from 'lucide-react';
+import { api, buildMediaUrl, createAgentSocket } from './services/api';
+import WaterCanvas from './components/WaterCanvas';
+import ThemeBackdrop from './components/ThemeBackdrop';
+import { initGlassMotion } from './utils/glassMotion';
+import { effectiveMaterial } from './utils/system';
+import SettingsModal from './components/SettingsModal';
+import FloatingMiniBar from './components/FloatingMiniBar';
+import ChatSidebar from './components/ChatSidebar';
+import AtMentionMenu from './components/AtMentionMenu';
+import MarkdownView from './components/MarkdownView';
+import CanvasPanel from './components/CanvasPanel';
+import { ImageGalleryDrawer, ImageLightbox } from './components/ImageGalleryDrawer';
+
+const BG_VIDEO_URL =
+  'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260826_124724_bc041163-d651-425f-aea3-2acc1efc2c96.mp4';
+
+const TIME_PRESETS = [
+  { label: '5 phút', sec: 300 },
+  { label: '15 phút', sec: 900 },
+  { label: '30 phút', sec: 1800 },
+  { label: '60 phút', sec: 3600 },
+];
+
+function formatTime(sec) {
+  const s = Math.max(0, Number(sec) || 0);
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+
+function genImgSrc(gi) {
+  if (!gi) return '';
+  if (gi.data_url) return gi.data_url;
+  if (gi.src) return gi.src;
+  return gi.url ? buildMediaUrl(gi.url) : '';
+}
+
+function formatDuration(sec) {
+  const n = Math.max(0, Number(sec) || 0);
+  if (n < 60) return `${n.toFixed(1)}s`;
+  const m = Math.floor(n / 60);
+  const r = Math.floor(n % 60);
+  return `${m}m ${r}s`;
+}
+
+function playCrystalSound(enabled, freq = 1220, dur = 0.13) {
+  if (!enabled) return;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!window.__glassAudioCtx) window.__glassAudioCtx = new AC();
+    const ctx = window.__glassAudioCtx;
+    if (ctx.state === 'suspended') ctx.resume();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(freq * 1.18, ctx.currentTime + dur);
+    gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.032, ctx.currentTime + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + dur + 0.02);
+  } catch (_) {}
+}
+
+const HEADLINE_TEMPLATES = [
+  (n) => (n ? `Bắt đầu công việc nào, ${n}` : 'Bắt đầu công việc nào'),
+  (n) => (n ? `Chào ${n}, hôm nay làm gì trước nào?` : 'Hôm nay làm gì trước nào?'),
+  (n) => (n ? `Sẵn sàng bứt tốc chưa, ${n}?` : 'Sẵn sàng bứt tốc chưa?'),
+  (n) => (n ? `${n} cần mình xử lý việc gì?` : 'Bạn cần mình xử lý việc gì?'),
+  (n) => (n ? `Chào ${n}, cùng bắt tay vào việc nhé` : 'Cùng bắt tay vào việc nhé'),
+  (n) => (n ? `Ý tưởng mới nào đang chờ ${n}?` : 'Ý tưởng mới nào đang chờ bạn?'),
+  (n) => (n ? `Hôm nay ${n} muốn tạo ra điều gì?` : 'Hôm nay bạn muốn tạo ra điều gì?'),
+  (n) => (n ? `Mọi thứ đã sẵn sàng cho ${n}` : 'Mọi thứ đã sẵn sàng'),
+  (n) => (n ? `${n} đang muốn khám phá điều gì?` : 'Bạn đang muốn khám phá điều gì?'),
+  (n) => (n ? `Cứ giao việc khó cho mình nhé, ${n}` : 'Cứ giao việc khó cho mình nhé'),
+  (n) => (n ? `Một ngày hiệu quả bắt đầu từ đây, ${n}` : 'Một ngày hiệu quả bắt đầu từ đây'),
+  (n) => (n ? `${n} có kế hoạch gì cho hôm nay?` : 'Bạn có kế hoạch gì cho hôm nay?'),
+  (n) => (n ? `Gõ ý tưởng của ${n} vào đây nhé` : 'Gõ ý tưởng của bạn vào đây nhé'),
+  (n) => (n ? `Cùng giải quyết gọn gàng nào, ${n}` : 'Cùng giải quyết gọn gàng nào'),
+  (n) => (n ? `${n} muốn bắt đầu từ đâu?` : 'Bạn muốn bắt đầu từ đâu?'),
+  (n) => (n ? `Chào ${n}, mình đang lắng nghe đây` : 'Mình đang lắng nghe đây'),
+  (n) => (n ? `Biến ý tưởng của ${n} thành hiện thực` : 'Biến ý tưởng thành hiện thực'),
+  (n) => (n ? `Hỏi gì cũng được nhé, ${n}` : 'Hỏi gì cũng được nhé'),
+  (n) => (n ? `Tập trung tối đa nào, ${n}` : 'Tập trung tối đa nào'),
+  (n) => (n ? `${n} cần hỗ trợ nhanh việc gì?` : 'Bạn cần hỗ trợ nhanh việc gì?'),
+  (n) => (n ? `Khởi động nhẹ nhàng thôi, ${n}` : 'Khởi động nhẹ nhàng thôi'),
+  (n) => (n ? `Có dự án nào thú vị không, ${n}?` : 'Có dự án nào thú vị không?'),
+  (n) => (n ? `Đặt mục tiêu và làm tới luôn, ${n}` : 'Đặt mục tiêu và làm tới luôn'),
+  (n) => (n ? `Mình luôn sẵn sàng hỗ trợ ${n}` : 'Mình luôn sẵn sàng hỗ trợ bạn'),
+  (n) => (n ? `Nào ${n}, thử một hướng mới xem sao` : 'Thử một hướng mới xem sao'),
+  (n) => (n ? `Cần tìm nhanh hay làm sâu, ${n}?` : 'Cần tìm nhanh hay làm sâu?'),
+  (n) => (n ? `Một cú chạm là xong việc, ${n}` : 'Một cú chạm là xong việc'),
+  (n) => (n ? `Chào ${n}, mở màn thật mượt nhé` : 'Mở màn thật mượt nhé'),
+  (n) => (n ? `${n} đang nghĩ tới điều gì?` : 'Bạn đang nghĩ tới điều gì?'),
+  (n) => (n ? `Cùng tạo nên thứ thật xịn nào, ${n}` : 'Cùng tạo nên thứ thật xịn nào'),
+  (n) => (n ? `Sẵn sàng đồng hành cùng ${n}` : 'Sẵn sàng đồng hành cùng bạn'),
+];
+
+function pickRandomHeadlineIdx(prevIdx = -1) {
+  if (HEADLINE_TEMPLATES.length <= 1) return 0;
+  let next = Math.floor(Math.random() * HEADLINE_TEMPLATES.length);
+  if (next === prevIdx) {
+    next = (next + 1 + Math.floor(Math.random() * (HEADLINE_TEMPLATES.length - 1))) % HEADLINE_TEMPLATES.length;
+  }
+  return next;
+}
+
+export default function App() {
+  const [config, setConfig] = useState(null);
+  const [sessions, setSessions] = useState([]);
+  const [activeSessionId, setActiveSessionId] = useState(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const [prompt, setPrompt] = useState('');
+  const [chatMode, setChatMode] = useState('agent');
+  const [headlineIdx, setHeadlineIdx] = useState(() => pickRandomHeadlineIdx(-1));
+  const [chatSearch, setChatSearch] = useState(false);
+  const [chatThinking, setChatThinking] = useState(false);
+  const [activeRunMode, setActiveRunMode] = useState('agent');
+  const [activeArtifact, setActiveArtifact] = useState(null);
+  const [attachedFile, setAttachedFile] = useState(null);
+  const [refImages, setRefImages] = useState([]);
+  const [imageAspect, setImageAspect] = useState('1:1');
+  const [selectedFolder, setSelectedFolder] = useState(null);
+  const [atMention, setAtMention] = useState({ open: false, query: '', startIdx: -1, endIdx: -1 });
+  const [atItems, setAtItems] = useState([]);
+  const [atIndex, setAtIndex] = useState(0);
+  const [atLoading, setAtLoading] = useState(false);
+  const [timePresetIdx, setTimePresetIdx] = useState(0);
+  const [wsConnected, setWsConnected] = useState(false);
+
+  const [agentStatus, setAgentStatus] = useState('idle');
+  const [statusText, setStatusText] = useState('');
+  const [miniSteps, setMiniSteps] = useState([]);
+  const [activePhase, setActivePhase] = useState('');
+  const [phaseStartTs, setPhaseStartTs] = useState(0);
+  const [phaseElapsedSec, setPhaseElapsedSec] = useState(0);
+  const [remainingSec, setRemainingSec] = useState(300);
+  const [pendingApproval, setPendingApproval] = useState(null);
+  const [quotaInfo, setQuotaInfo] = useState(null);
+
+  const [pillMode, setPillMode] = useState(false);
+  const [pillTransition, setPillTransition] = useState('');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState('keys');
+  const [toast, setToast] = useState('');
+  const [lensOpen, setLensOpen] = useState(false);
+  const [lensPrompt, setLensPrompt] = useState('');
+  const [capturingScreen, setCapturingScreen] = useState(false);
+  const [themeSwitching, setThemeSwitching] = useState(false);
+  const [themeMediaUrls, setThemeMediaUrls] = useState({});
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [galleryImages, setGalleryImages] = useState([]);
+  const [galleryDir, setGalleryDir] = useState('');
+  const [galleryLoading, setGalleryLoading] = useState(false);
+  const [lightboxItem, setLightboxItem] = useState(null);
+  const [lightboxItems, setLightboxItems] = useState([]);
+  const [dragOverCard, setDragOverCard] = useState(false);
+
+  const socketRef = useRef(null);
+  const feedEndRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const refInputRef = useRef(null);
+  const classicVidRef = useRef(null);
+  const dragDepthRef = useRef(0);
+  const toastTimerRef = useRef(null);
+  const pillModeRef = useRef(false);
+  const pillAnimTimerRef = useRef(null);
+  const runStartTsRef = useRef(0);
+
+  const activeSession = sessions.find((s) => s.id === activeSessionId) || null;
+  const messages = activeSession?.messages || [];
+  const hasMessages = messages.length > 0;
+  const isRunning = agentStatus === 'running' || agentStatus === 'waiting_approval' || agentStatus === 'paused_quota' || agentStatus === 'paused_user';
+
+  function showToast(text) {
+    setToast(text);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(''), 3200);
+  }
+
+  async function refreshThemeMedia() {
+    try {
+      const res = await api.getThemeMedia();
+      if (res?.items) {
+        const next = {};
+        Object.entries(res.items).forEach(([k, v]) => {
+          if (v?.cached && v?.local_path) {
+            next[k] = buildMediaUrl(v.local_path);
+          }
+        });
+        setThemeMediaUrls(next);
+      }
+    } catch (_) {}
+  }
+
+  async function refreshGallery() {
+    setGalleryLoading(true);
+    try {
+      const res = await api.listGalleryImages();
+      if (res?.ok) {
+        const mapped = (res.images || []).map((img) => ({
+          ...img,
+          src: buildMediaUrl(img.url),
+        }));
+        setGalleryImages(mapped);
+        setGalleryDir(res.dir || '');
+      }
+    } catch (_) {
+    } finally {
+      setGalleryLoading(false);
+    }
+  }
+
+  async function refreshBootstrap() {
+    try {
+      const [cfg, sessRes] = await Promise.all([api.getConfig(), api.listSessions()]);
+      setConfig(cfg);
+      const list = sessRes.sessions || [];
+      setSessions(list);
+      const idx = TIME_PRESETS.findIndex((t) => t.sec === cfg.settings?.default_time_limit_sec);
+      if (idx >= 0) setTimePresetIdx(idx);
+      refreshThemeMedia();
+      refreshGallery();
+    } catch (_) {
+      // Backend may still be booting; WebSocket reconnect will re-trigger
+    }
+  }
+
+  function appendMessageToSession(sessionId, msg) {
+    setSessions((prev) =>
+      prev.map((s) => (s.id === sessionId ? { ...s, messages: [...(s.messages || []), msg] } : s))
+    );
+  }
+
+  useEffect(() => {
+    refreshBootstrap();
+  }, []);
+
+  useEffect(() => initGlassMotion(), []);
+
+  useEffect(() => {
+    if (wsConnected && !config) {
+      refreshBootstrap();
+    }
+  }, [wsConnected, config]);
+
+  useEffect(() => {
+    const sock = createAgentSocket(
+      (evt) => {
+        if (evt.type === 'agent_message') {
+          const sid = evt.session_id;
+          appendMessageToSession(sid, {
+            role: 'assistant',
+            agent: evt.agent || 'coord',
+            agentName: evt.agentName || 'Điều phối',
+            target: evt.target || '',
+            model: evt.model || '',
+            indent: Boolean(evt.indent),
+            content: evt.content || '',
+            screenshot: evt.screenshot || null,
+            thinking: evt.thinking || null,
+            artifact: evt.artifact || null,
+            generated_image: evt.generated_image || null,
+            ts: evt.ts || Date.now(),
+          });
+          if (evt.artifact) {
+            setActiveArtifact(evt.artifact);
+          }
+          if (evt.generated_image) {
+            refreshGallery();
+          }
+          setStatusText(`${evt.agentName || 'Agent'}: ${(evt.content || '').slice(0, 64)}`);
+        } else if (evt.type === 'message_stream_start' && evt.message) {
+          const sid = evt.session_id;
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.id === sid
+                ? { ...s, messages: [...(s.messages || []), { ...evt.message, role: 'assistant', streaming: true }] }
+                : s
+            )
+          );
+        } else if (evt.type === 'message_stream_delta' && evt.id) {
+          const sid = evt.session_id;
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.id === sid
+                ? {
+                    ...s,
+                    messages: (s.messages || []).map((m) =>
+                      m.id === evt.id ? { ...m, content: (m.content || '') + (evt.delta || '') } : m
+                    ),
+                  }
+                : s
+            )
+          );
+        } else if (evt.type === 'message_stream_reset' && evt.id) {
+          // backend switched to another key/model mid-answer: drop the partial text of the failed attempt
+          const sid = evt.session_id;
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.id === sid
+                ? { ...s, messages: (s.messages || []).map((m) => (m.id === evt.id ? { ...m, content: '' } : m)) }
+                : s
+            )
+          );
+        } else if (evt.type === 'message_stream_abort' && evt.id) {
+          const sid = evt.session_id;
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.id === sid ? { ...s, messages: (s.messages || []).filter((m) => m.id !== evt.id) } : s
+            )
+          );
+        } else if (evt.type === 'message_stream_end' && evt.message) {
+          const sid = evt.session_id;
+          const finalMsg = { ...evt.message, role: 'assistant', streaming: false };
+          setSessions((prev) =>
+            prev.map((s) => {
+              if (s.id !== sid) return s;
+              const list = s.messages || [];
+              const exists = list.some((m) => m.id === finalMsg.id);
+              return {
+                ...s,
+                messages: exists
+                  ? list.map((m) => (m.id === finalMsg.id ? finalMsg : m))
+                  : [...list, finalMsg],
+              };
+            })
+          );
+          if (evt.message.artifact) {
+            setActiveArtifact(evt.message.artifact);
+          }
+          setStatusText(`${evt.message.agentName || 'Trợ lý'}: ${(evt.message.content || '').slice(0, 64)}`);
+        } else if (evt.type === 'plan_created') {
+          if (evt.minimize_to_pill && !pillModeRef.current) {
+            togglePillMode(true);
+          }
+        } else if (evt.type === 'run_started') {
+          const runMode = evt.chat_mode || 'agent';
+          setAgentStatus('running');
+          setActiveRunMode(runMode);
+          if (runMode === 'agent' && evt.auto_minimize_to_pill !== false && !pillModeRef.current) {
+            togglePillMode(true);
+          }
+          setActivePhase('');
+          const nowTs = Date.now();
+          runStartTsRef.current = nowTs;
+          setPhaseStartTs(nowTs);
+          setPhaseElapsedSec(0);
+          setRemainingSec(evt.time_limit_sec || 300);
+          setPendingApproval(null);
+          setQuotaInfo(null);
+          setStatusText('Agent đang bắt đầu...');
+          setMiniSteps([
+            {
+              id: `step-${nowTs}`,
+              title: 'Bước 1 · Khởi tạo tác vụ',
+              stamp: '00.00',
+              desc: 'Đang phân tích yêu cầu và chuẩn bị công cụ thực thi.',
+              done: false,
+            },
+          ]);
+        } else if (evt.type === 'timer_tick') {
+          setRemainingSec(evt.remaining_sec ?? 0);
+        } else if (evt.type === 'status') {
+          if (evt.status) setAgentStatus(evt.status);
+          if (evt.message) {
+            setStatusText(evt.message);
+            const elapsedSec = runStartTsRef.current ? Math.max(0, Math.floor((Date.now() - runStartTsRef.current) / 1000)) : 0;
+            const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
+            const ss = String(elapsedSec % 60).padStart(2, '0');
+            const cleanMsg = String(evt.message || '').trim();
+            if (cleanMsg) {
+              setMiniSteps((prev) => {
+                const last = prev[prev.length - 1];
+                if (last && last.desc === cleanMsg) return prev;
+                const nextIdx = prev.length + 1;
+                const phaseLabel = evt.phase ? `Bước ${nextIdx} · ${evt.phase}` : `Bước ${nextIdx} · Đang xử lý`;
+                const marked = prev.map((item) => ({ ...item, done: true }));
+                return [
+                  ...marked.slice(-5),
+                  {
+                    id: `step-${Date.now()}-${nextIdx}`,
+                    title: phaseLabel,
+                    stamp: `${mm}.${ss}`,
+                    desc: cleanMsg.slice(0, 120),
+                    done: false,
+                  },
+                ];
+              });
+            }
+          }
+          if (evt.phase) {
+            setActivePhase(evt.phase);
+            setPhaseStartTs(Date.now());
+            setPhaseElapsedSec(0);
+          }
+        } else if (evt.type === 'approval_required') {
+          setAgentStatus('waiting_approval');
+          setPendingApproval({
+            step: evt.step,
+            action: evt.action,
+            description: evt.description,
+          });
+          setStatusText(`Xin duyệt: ${evt.description}`);
+        } else if (evt.type === 'quota_paused') {
+          setAgentStatus('paused_quota');
+          setQuotaInfo({ provider: evt.provider, message: evt.message });
+          setStatusText(`Tạm dừng do hết quota ${String(evt.provider || '').toUpperCase()}`);
+          showToast(evt.message || 'Hết quota API — hãy đổi key trong Cài đặt.');
+        } else if (evt.type === 'run_finished') {
+          setAgentStatus('idle');
+          setActivePhase('');
+          setPhaseStartTs(0);
+          setPhaseElapsedSec(0);
+          setPendingApproval(null);
+          setQuotaInfo(null);
+          setStatusText(evt.message || 'Đã hoàn tất.');
+          setMiniSteps((prev) => prev.map((item) => ({ ...item, done: true })));
+          setSessions((prev) =>
+            prev.map((s) =>
+              (s.messages || []).some((m) => m.streaming)
+                ? {
+                    ...s,
+                    messages: (s.messages || [])
+                      .filter((m) => !(m.streaming && !String(m.content || '').trim()))
+                      .map((m) => (m.streaming ? { ...m, streaming: false } : m)),
+                  }
+                : s
+            )
+          );
+          const finishedWithIssue = Boolean(evt.error || evt.status === 'error');
+          if (pillModeRef.current && !finishedWithIssue) {
+            togglePillMode(false);
+          }
+          api.listSessions().then((r) => setSessions(r.sessions || [])).catch(() => {});
+        } else if (evt.type === 'theme_media_cached' && evt.key && evt.local_path) {
+          setThemeMediaUrls((prev) => ({
+            ...prev,
+            [evt.key]: buildMediaUrl(evt.local_path),
+          }));
+        } else if (evt.type === 'error') {
+          setAgentStatus('idle');
+          setActivePhase('');
+          setPhaseStartTs(0);
+          setPhaseElapsedSec(0);
+          setSessions((prev) =>
+            prev.map((s) => ({
+              ...s,
+              messages: (s.messages || [])
+                .filter((m) => !(m.streaming && !String(m.content || '').trim()))
+                .map((m) => (m.streaming ? { ...m, streaming: false } : m)),
+            }))
+          );
+          showToast(evt.message || 'Đã xảy ra lỗi.');
+        }
+      },
+      (connected) => setWsConnected(connected)
+    );
+    socketRef.current = sock;
+    return () => sock.close();
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = window.glassElectron?.onGlobalKillSwitch?.(() => {
+      setAgentStatus('idle');
+      setPendingApproval(null);
+      setQuotaInfo(null);
+      showToast('Đã kích hoạt dừng khẩn cấp (Ctrl+Alt+K).');
+    });
+    return () => {
+      if (typeof unsubscribe === 'function') unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isRunning || !phaseStartTs) {
+      setPhaseElapsedSec(0);
+      return;
+    }
+    const id = setInterval(() => {
+      setPhaseElapsedSec((Date.now() - phaseStartTs) / 1000);
+    }, 100);
+    return () => clearInterval(id);
+  }, [isRunning, phaseStartTs]);
+
+  const lastMsgLen = messages.length ? (messages[messages.length - 1]?.content?.length || 0) : 0;
+  useEffect(() => {
+    feedEndRef.current?.scrollIntoView({ behavior: 'auto' });
+  }, [messages.length, lastMsgLen, pendingApproval, quotaInfo]);
+
+  function togglePillMode(enabled) {
+    if (pillAnimTimerRef.current) {
+      clearTimeout(pillAnimTimerRef.current);
+      pillAnimTimerRef.current = null;
+    }
+    if (enabled) {
+      if (pillModeRef.current) return;
+      pillModeRef.current = true;
+      setPillTransition('to-pill');
+      pillAnimTimerRef.current = setTimeout(() => {
+        pillAnimTimerRef.current = null;
+        window.glassElectron?.setPillMode(true, 494);
+        setPillMode(true);
+        setPillTransition('');
+      }, 600);
+    } else {
+      if (!pillModeRef.current) return;
+      pillModeRef.current = false;
+      setPillTransition('from-pill');
+      pillAnimTimerRef.current = setTimeout(() => {
+        pillAnimTimerRef.current = null;
+        window.glassElectron?.setPillMode(false, 494);
+        setPillMode(false);
+        setPillTransition('stage-enter');
+        pillAnimTimerRef.current = setTimeout(() => {
+          pillAnimTimerRef.current = null;
+          setPillTransition('');
+        }, 700);
+      }, 180);
+    }
+  }
+
+  async function handleNewChat() {
+    setActiveSessionId(null);
+    setHeadlineIdx((prev) => pickRandomHeadlineIdx(prev));
+    setPendingApproval(null);
+    setQuotaInfo(null);
+    setPrompt('');
+    setAttachedFile(null);
+    setSelectedFolder(null);
+  }
+
+  useEffect(() => {
+    if (!atMention.open) return undefined;
+    let cancelled = false;
+    setAtLoading(true);
+    const t = setTimeout(async () => {
+      try {
+        const res = await api.quickPickFiles(atMention.query, selectedFolder?.path || '');
+        if (!cancelled) {
+          setAtItems(res?.items || []);
+          setAtIndex(0);
+        }
+      } catch (_) {
+        if (!cancelled) setAtItems([]);
+      } finally {
+        if (!cancelled) setAtLoading(false);
+      }
+    }, 110);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [atMention.open, atMention.query, selectedFolder?.path]);
+
+  function handlePromptChange(val, caretPos) {
+    setPrompt(val);
+    const pos = typeof caretPos === 'number' ? caretPos : val.length;
+    const before = val.slice(0, pos);
+    const m = before.match(/(?:^|\s)@([^\s@]*)$/);
+    if (m) {
+      const tokenLen = m[1].length + 1;
+      setAtMention({
+        open: true,
+        query: m[1],
+        startIdx: pos - tokenLen,
+        endIdx: pos,
+      });
+    } else if (atMention.open) {
+      setAtMention({ open: false, query: '', startIdx: -1, endIdx: -1 });
+    }
+  }
+
+  async function handleSelectAtItem(item) {
+    if (!item) return;
+    const before = atMention.startIdx >= 0 ? prompt.slice(0, atMention.startIdx) : prompt;
+    const after = atMention.endIdx >= 0 ? prompt.slice(atMention.endIdx) : '';
+    setAtMention({ open: false, query: '', startIdx: -1, endIdx: -1 });
+
+    if (item.is_dir) {
+      setPrompt((before + after).replace(/^\s+/, ''));
+      try {
+        const info = await api.scanFolder(item.path);
+        if (info?.ok) {
+          setSelectedFolder(info);
+          showToast(`Đã gắn nhanh thư mục "${info.name}" (${info.supported_count}/${info.file_count} tệp).`);
+        } else {
+          showToast(info?.error || 'Không đọc được thư mục.');
+        }
+      } catch (err) {
+        showToast(`Lỗi quét thư mục: ${err.message}`);
+      }
+    } else {
+      const insertText = `${item.path} `;
+      setPrompt(before + insertText + after);
+      showToast(`Đã gắn đường dẫn "${item.name}".`);
+    }
+  }
+
+  async function handleTogglePinSession(sessionId, pinned) {
+    try {
+      const res = await api.updateSession(sessionId, { pinned });
+      if (res?.sessions) setSessions(res.sessions);
+      showToast(pinned ? 'Đã ghim cuộc trò chuyện lên đầu.' : 'Đã bỏ ghim cuộc trò chuyện.');
+    } catch (err) {
+      showToast(`Không thể cập nhật ghim: ${err.message}`);
+    }
+  }
+
+  async function handleRenameSession(sessionId, title) {
+    try {
+      const res = await api.updateSession(sessionId, { title });
+      if (res?.sessions) setSessions(res.sessions);
+      showToast('Đã đổi tên cuộc trò chuyện.');
+    } catch (err) {
+      showToast(`Không thể đổi tên: ${err.message}`);
+    }
+  }
+
+  async function handlePauseAgent() {
+    try {
+      await api.pauseAgent();
+      setAgentStatus('paused_user');
+      showToast('Đã tạm dừng Agent — bấm Tiếp tục khi bạn sẵn sàng.');
+    } catch (err) {
+      showToast(`Không thể tạm dừng: ${err.message}`);
+    }
+  }
+
+  async function handleResumeUserAgent() {
+    try {
+      await api.resumeQuota();
+      setAgentStatus('running');
+      showToast('Đã tiếp tục chạy Agent.');
+    } catch (err) {
+      showToast(`Không thể tiếp tục: ${err.message}`);
+    }
+  }
+
+  async function handleDeleteSession(e, sessionId) {
+    e.stopPropagation();
+    try {
+      const res = await api.deleteSession(sessionId);
+      setSessions(res.sessions || []);
+      if (activeSessionId === sessionId) {
+        setActiveSessionId(null);
+      }
+      showToast('Đã xóa cuộc trò chuyện.');
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function handleCycleTime() {
+    const nextIdx = (timePresetIdx + 1) % TIME_PRESETS.length;
+    setTimePresetIdx(nextIdx);
+    const sec = TIME_PRESETS[nextIdx].sec;
+    setRemainingSec(sec);
+    if (config) {
+      try {
+        const res = await api.updateSettings({ default_time_limit_sec: sec });
+        setConfig(res.config);
+      } catch (_) {}
+    }
+  }
+
+  async function handleToggleAutonomy() {
+    if (!config) return;
+    const nextMode = config.settings.autonomy_mode === 'full_auto' ? 'approve_each' : 'full_auto';
+    try {
+      const res = await api.updateSettings({ autonomy_mode: nextMode });
+      setConfig(res.config);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function handleRunPlaybook(pb) {
+    if (isRunning) {
+      showToast('Agent đang chạy một tác vụ khác.');
+      return;
+    }
+    if (!wsConnected) {
+      showToast('Đang kết nối backend Python (127.0.0.1:8765)...');
+      return;
+    }
+    const baseCmd = (pb.prompt_template || pb.title || '').trim();
+    const stepsTxt = (pb.steps || []).map((s, i) => `${i + 1}. ${s}`).join('\n');
+    const fullPrompt = stepsTxt
+      ? `${baseCmd}\n\n[Thực hiện theo quy trình "${pb.title}"]:\n${stepsTxt}`
+      : baseCmd;
+
+    try {
+      const created = await api.createSession(pb.title.slice(0, 48));
+      const sid = created.session.id;
+      setSessions((prev) => [created.session, ...prev]);
+      setActiveSessionId(sid);
+      appendMessageToSession(sid, { role: 'user', content: fullPrompt, ts: Date.now() });
+
+      const timeLimitSec = TIME_PRESETS[timePresetIdx]?.sec || 300;
+      const autonomyMode = config?.settings?.autonomy_mode || 'approve_each';
+      socketRef.current?.send({
+        type: 'start_run',
+        session_id: sid,
+        prompt: fullPrompt,
+        time_limit_sec: timeLimitSec,
+        autonomy_mode: autonomyMode,
+      });
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function handlePickFolder() {
+    try {
+      const picked = await window.glassElectron?.pickFolder?.();
+      if (!picked) return;
+      const info = await api.scanFolder(picked);
+      if (info?.ok) {
+        setSelectedFolder(info);
+        showToast(`Đã gắn thư mục "${info.name}" (${info.supported_count}/${info.file_count} tệp đọc được).`);
+      } else {
+        showToast(info?.error || 'Không đọc được thư mục.');
+      }
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function handleQuickExport(msg, fmt) {
+    try {
+      const res = await api.exportFolderResult({
+        folder_path: msg.folder_path || selectedFolder?.path || null,
+        filename: `Tong_hop_${Date.now().toString().slice(-5)}`,
+        format: fmt,
+        content: msg.content || '',
+        title: `Báo cáo tổng hợp (${selectedFolder?.name || 'GlassAgent'})`,
+      });
+      if (res?.ok) {
+        showToast(`Đã lưu: ${res.name}`);
+        window.glassElectron?.openPath?.(res.path);
+      }
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  function handleAddRefImages(fileList) {
+    const files = Array.from(fileList || []).filter((f) => f && f.type && f.type.startsWith('image/'));
+    if (files.length === 0) return;
+    files.slice(0, 4).forEach((file) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result || '');
+        const comma = dataUrl.indexOf(',');
+        const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : '';
+        if (!b64) return;
+        setRefImages((prev) => {
+          if (prev.length >= 4) return prev;
+          return [
+            ...prev,
+            {
+              id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              name: file.name || 'reference.png',
+              mime_type: file.type || 'image/png',
+              base64: b64,
+              dataUrl,
+            },
+          ];
+        });
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function handleReuseGeneratedImage(genImg) {
+    const rawDataUrl = genImg?.data_url || (genImg?.src && genImg.src.startsWith('data:') ? genImg.src : '');
+    const fileName = genImg?.file_name || genImg?.filename || 'generated.png';
+    if (rawDataUrl) {
+      const comma = rawDataUrl.indexOf(',');
+      const b64 = comma >= 0 ? rawDataUrl.slice(comma + 1) : '';
+      if (!b64) return;
+      setChatMode('image_gen');
+      setRefImages((prev) => [
+        ...prev.slice(0, 3),
+        {
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          name: fileName,
+          mime_type: genImg.mime_type || 'image/png',
+          base64: b64,
+          dataUrl: rawDataUrl,
+        },
+      ]);
+      showToast('Đã thêm ảnh vào danh sách ảnh tham chiếu.');
+      return;
+    }
+    if (genImg?.src) {
+      try {
+        const resp = await fetch(genImg.src);
+        const blob = await resp.blob();
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = reject;
+          reader.readAsDataURL(blob);
+        });
+        const comma = dataUrl.indexOf(',');
+        const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : '';
+        if (!b64) return;
+        setChatMode('image_gen');
+        setRefImages((prev) => [
+          ...prev.slice(0, 3),
+          {
+            id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: fileName,
+            mime_type: blob.type || genImg.mime_type || 'image/png',
+            base64: b64,
+            dataUrl,
+          },
+        ]);
+        showToast('Đã thêm ảnh từ Thư viện vào ảnh tham chiếu.');
+      } catch (_) {
+        showToast('Không thể nạp ảnh làm ảnh mẫu.');
+      }
+    }
+  }
+
+  async function handleDownloadGeneratedImage(genImg) {
+    const fileName = genImg?.file_name || genImg?.filename || `glass-image-${Date.now()}.png`;
+    if (genImg?.data_url) {
+      const a = document.createElement('a');
+      a.href = genImg.data_url;
+      a.download = fileName;
+      a.click();
+      return;
+    }
+    if (genImg?.src) {
+      try {
+        const resp = await fetch(genImg.src);
+        const blob = await resp.blob();
+        const objUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = objUrl;
+        a.download = fileName;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(objUrl), 1500);
+      } catch (_) {
+        showToast('Không tải được ảnh.');
+      }
+    }
+  }
+
+  async function handleDeleteGalleryImage(filename) {
+    try {
+      await api.deleteGalleryImage(filename);
+      setGalleryImages((prev) => prev.filter((x) => x.filename !== filename));
+      if (lightboxItem?.filename === filename) {
+        setLightboxItem(null);
+      }
+      showToast('Đã xóa ảnh khỏi thư viện.');
+    } catch (err) {
+      showToast(err.message || 'Không xóa được ảnh.');
+    }
+  }
+
+  function openImageLightbox(item, list = null) {
+    if (!item) return;
+    const normalized = {
+      ...item,
+      src: item.src || item.data_url || item.dataUrl || '',
+      filename: item.filename || item.file_name || item.name || 'Ảnh AI',
+    };
+    if (!normalized.src) return;
+    setLightboxItem(normalized);
+    setLightboxItems(Array.isArray(list) && list.length > 0 ? list : [normalized]);
+  }
+
+  function handleCardDragEnter(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current += 1;
+    if (e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes('Files')) {
+      setDragOverCard(true);
+    }
+  }
+
+  function handleCardDragOver(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  }
+
+  function handleCardDragLeave(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDragOverCard(false);
+  }
+
+  function handleCardDrop(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = 0;
+    setDragOverCard(false);
+    const files = Array.from(e.dataTransfer?.files || []);
+    if (files.length === 0) return;
+    const imgFiles = files.filter((f) => f.type && f.type.startsWith('image/'));
+    if (imgFiles.length > 0) {
+      if (chatMode === 'image_gen' || imgFiles.length > 1) {
+        if (chatMode !== 'image_gen') setChatMode('image_gen');
+        handleAddRefImages(imgFiles);
+        showToast(`Đã thả ${Math.min(imgFiles.length, 4)} ảnh tham chiếu.`);
+        return;
+      }
+      // Single image dropped in chat/agent: attach for Vision or ref if image_gen
+      const f = imgFiles[0];
+      const realPath = window.glassElectron?.getPathForFile?.(f) || f.path || '';
+      if (realPath) {
+        setAttachedFile({ name: f.name, path: realPath });
+        showToast(`Đã đính kèm ảnh: ${f.name}`);
+      } else {
+        setChatMode('image_gen');
+        handleAddRefImages(imgFiles);
+        showToast(`Đã thêm ảnh tham chiếu: ${f.name}`);
+      }
+      return;
+    }
+    const f = files[0];
+    const realPath = window.glassElectron?.getPathForFile?.(f) || f.path || '';
+    setAttachedFile({ name: f.name, path: realPath });
+    showToast(`Đã đính kèm tệp: ${f.name}`);
+  }
+
+  function handleCycleAspect() {
+    const ratios = ['1:1', '16:9', '9:16', '4:3', '3:4'];
+    const idx = ratios.indexOf(imageAspect);
+    setImageAspect(ratios[(idx + 1) % ratios.length]);
+  }
+
+  async function handleSend() {
+    if (isRunning) {
+      await handleStop();
+      return;
+    }
+    const trimmedCmd = prompt.trim().toLowerCase();
+    if (trimmedCmd === '/compact' || trimmedCmd.startsWith('/compact ')) {
+      setPrompt('');
+      if (!activeSessionId) {
+        showToast('Chưa có cuộc trò chuyện nào đang mở để nén.');
+        return;
+      }
+      showToast('Đang nén ngữ cảnh cuộc trò chuyện...');
+      try {
+        const res = await api.compactSession(activeSessionId);
+        if (res?.sessions) setSessions(res.sessions);
+        const r = res?.result || {};
+        if (r.compacted) {
+          showToast(`Đã nén từ ${r.before_count} xuống còn ${r.after_count} tin nhắn.`);
+        } else {
+          showToast(r.reason || 'Cuộc trò chuyện còn ngắn, chưa cần nén.');
+        }
+      } catch (err) {
+        showToast(`Lỗi nén ngữ cảnh: ${err.message}`);
+      }
+      return;
+    }
+    const text =
+      prompt.trim() ||
+      (attachedFile
+        ? 'Hãy phân tích chi tiết tệp đính kèm này.'
+        : selectedFolder
+          ? `Hãy tổng hợp nội dung chính của các tài liệu trong thư mục ${selectedFolder.name}.`
+          : '');
+    if (!text) return;
+    if (!wsConnected) {
+      showToast('Đang kết nối backend Python (127.0.0.1:8765)...');
+      return;
+    }
+
+    const fullPrompt = attachedFile
+      ? `${text}\n\n[Tệp đính kèm: ${attachedFile.name}${attachedFile.path ? ` | ${attachedFile.path}` : ''}]`
+      : text;
+
+    let sid = activeSessionId;
+    if (!sid) {
+      try {
+        const created = await api.createSession(text.slice(0, 48));
+        sid = created.session.id;
+        setSessions((prev) => [created.session, ...prev]);
+        setActiveSessionId(sid);
+      } catch (err) {
+        showToast(err.message);
+        return;
+      }
+    }
+
+    const sentRefs = chatMode === 'image_gen' ? refImages : [];
+    appendMessageToSession(sid, {
+      role: 'user',
+      content: fullPrompt,
+      refPreviews: sentRefs.map((r) => ({ name: r.name, dataUrl: r.dataUrl })),
+      ts: Date.now(),
+    });
+    setPrompt('');
+    setAttachedFile(null);
+    if (chatMode === 'image_gen') setRefImages([]);
+
+    const timeLimitSec = TIME_PRESETS[timePresetIdx]?.sec || 300;
+    const autonomyMode = config?.settings?.autonomy_mode || 'approve_each';
+
+    const ok = socketRef.current?.send({
+      type: 'start_run',
+      session_id: sid,
+      prompt: fullPrompt,
+      time_limit_sec: timeLimitSec,
+      autonomy_mode: autonomyMode,
+      chat_mode: chatMode,
+      chat_search: chatSearch,
+      chat_thinking: chatThinking,
+      attachment: attachedFile ? { name: attachedFile.name, path: attachedFile.path || '' } : null,
+      folder_path: selectedFolder?.path || null,
+      reference_images: sentRefs.map((r) => ({ name: r.name, mime_type: r.mime_type, base64: r.base64 })),
+      aspect_ratio: imageAspect,
+    });
+
+    if (ok) playCrystalSound(glassSound, 1260, 0.11);
+    if (!ok) {
+      showToast('Không gửi được lệnh qua WebSocket.');
+      return;
+    }
+
+    // Auto-minimize is triggered only by backend plan_created for browser tasks
+  }
+
+  async function handleStop() {
+    window.glassElectron?.triggerKillSwitch?.();
+    try {
+      await api.stopAgent();
+    } catch (_) {}
+    setAgentStatus('idle');
+    setActivePhase('');
+    setPhaseStartTs(0);
+    setPhaseElapsedSec(0);
+    setPendingApproval(null);
+    setQuotaInfo(null);
+  }
+
+  async function handleApprovalDecision(decision) {
+    try {
+      await api.sendApproval(decision);
+      setPendingApproval(null);
+      if (decision === 'allow_always') {
+        const fresh = await api.getConfig();
+        setConfig(fresh);
+      }
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function handleResumeQuota() {
+    try {
+      await api.resumeQuota();
+      setQuotaInfo(null);
+      setAgentStatus('running');
+      showToast('Đang tiếp tục phiên làm việc...');
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  function handleComposerMove(e) {
+    const rect = e.currentTarget.getBoundingClientRect();
+    e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+    e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
+  }
+
+  const activeRoleCfg =
+    chatMode === 'chat'
+      ? (chatThinking
+          ? (config?.model_roles?.thinking || config?.model_roles?.chat)
+          : chatSearch
+            ? (config?.model_roles?.search || config?.model_roles?.chat)
+            : (config?.model_roles?.chat || config?.model_roles?.coordinator))
+      : chatMode === 'image_gen'
+        ? config?.model_roles?.image_gen
+      : (chatMode === 'web_builder' || chatMode === 'code_studio')
+        ? (config?.model_roles?.coder || config?.model_roles?.coordinator)
+        : (config?.model_roles?.coordinator || config?.model_roles?.vision);
+
+  const activeModelName = (() => {
+    const prov = activeRoleCfg?.provider || 'gemini';
+    const mod = activeRoleCfg?.model || (chatMode === 'image_gen' ? 'flux' : 'gemini-2.5-flash');
+    const noKeyFree = prov === 'pollinations' || prov === 'aihorde';
+    const provKeys = config?.providers?.[prov]?.keys || [];
+    const hasActiveKey = noKeyFree || provKeys.some((k) => k && k.enabled !== false && k.status !== 'quota_exceeded');
+    if (hasActiveKey) return mod;
+    const fallbacks = ['groq', 'openrouter', 'gemini', 'openai', 'anthropic', 'cerebras', 'mistral'];
+    for (const fb of fallbacks) {
+      const fbKeys = config?.providers?.[fb]?.keys || [];
+      if (fbKeys.some((k) => k && k.enabled !== false && k.status !== 'quota_exceeded')) {
+        const fbModel = (config?.providers?.[fb]?.cached_models || [])[0] || fb.toUpperCase();
+        return `${fbModel} (dự phòng)`;
+      }
+    }
+    return chatMode === 'image_gen' ? 'flux (miễn phí)' : mod;
+  })();
+  const isFullAuto = config?.settings?.autonomy_mode === 'full_auto';
+  const isProMode = config?.settings?.app_mode === 'pro';
+  const themePack = config?.settings?.theme_pack || 'classic';
+  const glassMaterial = effectiveMaterial(config?.settings?.glass_material);
+  // below ~70% the whole window (text included) fades into the desktop behind it
+  const glassOpacity = Math.max(70, Math.min(100, Number(config?.settings?.glass_opacity ?? 100) || 100));
+  const glassBlur = config?.settings?.glass_blur ?? 14;
+  const glassPrismaticRim = config?.settings?.glass_prismatic_rim !== false;
+  const glassAlwaysOnTop = Boolean(config?.settings?.glass_always_on_top);
+  const glassSound = config?.settings?.glass_sound !== false;
+
+  useEffect(() => {
+    window.glassElectron?.setWindowOpacity?.(glassOpacity / 100);
+  }, [glassOpacity]);
+
+  useEffect(() => {
+    window.glassElectron?.setAlwaysOnTop?.(glassAlwaysOnTop);
+  }, [glassAlwaysOnTop]);
+
+  useEffect(() => {
+    window.glassElectron?.setGlassMaterial?.(glassMaterial);
+  }, [glassMaterial]);
+
+  useEffect(() => {
+    document.documentElement.style.setProperty('--glass-blur', `${glassBlur}px`);
+  }, [glassBlur]);
+
+  useEffect(() => {
+    setThemeSwitching(true);
+    const t = setTimeout(() => setThemeSwitching(false), 420);
+    return () => clearTimeout(t);
+  }, [themePack, glassMaterial]);
+
+  useEffect(() => {
+    const vid = classicVidRef.current;
+    if (!vid) return;
+    function syncClassic() {
+      const active = themePack !== 'studio_trio' && glassMaterial === 'video' && !document.hidden;
+      if (active) {
+        const pr = vid.play();
+        if (pr && typeof pr.catch === 'function') pr.catch(() => {});
+      } else {
+        try {
+          vid.pause();
+        } catch (_) {}
+      }
+    }
+    syncClassic();
+    document.addEventListener('visibilitychange', syncClassic);
+    return () => document.removeEventListener('visibilitychange', syncClassic);
+  }, [themePack, glassMaterial, themeMediaUrls.classic]);
+
+  useEffect(() => {
+    const unsub = window.glassElectron?.onOpenGlassLens?.(() => {
+      playCrystalSound(glassSound, 1460, 0.12);
+      setLensOpen(true);
+    });
+    return () => {
+      if (typeof unsub === 'function') unsub();
+    };
+  }, [glassSound]);
+
+  async function handleTogglePinTop() {
+    if (!config) return;
+    const next = !glassAlwaysOnTop;
+    try {
+      const res = await api.updateSettings({ glass_always_on_top: next });
+      setConfig(res.config);
+      playCrystalSound(glassSound, next ? 1380 : 980, 0.1);
+      showToast(next ? 'Đã ghim GlassAgent luôn nổi trên cùng.' : 'Đã tắt ghim nổi.');
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function handleCaptureBehindAndSend(customPrompt = null) {
+    if (capturingScreen || isRunning) return;
+    setCapturingScreen(true);
+    setLensOpen(false);
+    try {
+      await window.glassElectron?.hideForCapture?.(true, glassOpacity / 100);
+      const cap = await api.captureScreen();
+      await window.glassElectron?.hideForCapture?.(false, glassOpacity / 100);
+      if (!cap?.ok || !cap?.path) {
+        showToast(cap?.error || 'Không chụp được màn hình phía sau.');
+        return;
+      }
+      playCrystalSound(glassSound, 1520, 0.14);
+      const fileObj = { name: cap.name, path: cap.path };
+      const q = (customPrompt || lensPrompt || '').trim() || 'Hãy nhìn ảnh màn hình phía sau này, tóm tắt nội dung chính và hỗ trợ mình xử lý.';
+      setLensPrompt('');
+      if (!wsConnected) {
+        setAttachedFile(fileObj);
+        setPrompt(q);
+        showToast('Đã chụp màn hình phía sau — chờ kết nối backend để gửi.');
+        return;
+      }
+      let sid = activeSessionId;
+      if (!sid) {
+        const created = await api.createSession(q.slice(0, 48));
+        sid = created.session.id;
+        setSessions((prev) => [created.session, ...prev]);
+        setActiveSessionId(sid);
+      }
+      const fullPrompt = `${q}
+
+[Glass Lens — Màn hình phía sau: ${fileObj.name}]`;
+      appendMessageToSession(sid, { role: 'user', content: fullPrompt, ts: Date.now() });
+      socketRef.current?.send({
+        type: 'start_run',
+        session_id: sid,
+        prompt: fullPrompt,
+        time_limit_sec: TIME_PRESETS[timePresetIdx]?.sec || 300,
+        autonomy_mode: config?.settings?.autonomy_mode || 'approve_each',
+        chat_mode: 'chat',
+        chat_search: chatSearch,
+        chat_thinking: chatThinking,
+        attachment: fileObj,
+        folder_path: selectedFolder?.path || null,
+      });
+    } catch (err) {
+      await window.glassElectron?.hideForCapture?.(false, glassOpacity / 100);
+      showToast(err.message);
+    } finally {
+      setCapturingScreen(false);
+    }
+  }
+
+  useEffect(() => {
+    setHeadlineIdx((prev) => pickRandomHeadlineIdx(prev));
+  }, [chatMode, activeSessionId]);
+
+  useEffect(() => {
+    if (!isProMode && (chatMode === 'web_builder' || chatMode === 'code_studio')) {
+      setChatMode('chat');
+      setActiveArtifact(null);
+    }
+  }, [isProMode, chatMode]);
+
+  if (pillMode) {
+    return (
+      <FloatingMiniBar
+        agentStatus={agentStatus}
+        statusText={statusText}
+        remainingSec={remainingSec}
+        steps={miniSteps}
+        pendingApproval={pendingApproval}
+        quotaInfo={quotaInfo}
+        defaultDark={false}
+        onDecision={handleApprovalDecision}
+        onResumeQuota={handleResumeQuota}
+        canPause={activeRunMode === 'agent'}
+        onPause={handlePauseAgent}
+        onResume={handleResumeUserAgent}
+        onStop={handleStop}
+        exiting={pillTransition === 'from-pill'}
+        onExpand={() => togglePillMode(false)}
+      />
+    );
+  }
+
+  function handleCycleChatMode() {
+    const order = isProMode ? ['chat', 'image_gen', 'agent', 'web_builder', 'code_studio'] : ['chat', 'image_gen', 'agent'];
+    const idx = order.indexOf(chatMode);
+    setChatMode(order[(idx + 1) % order.length]);
+  }
+
+  return (
+    <div className={`stage glass-mat-${glassMaterial} theme-pack-${themePack} theme-mode-${chatMode} ${glassPrismaticRim ? 'prismatic-on' : ''} ${themeSwitching ? 'theme-switching' : ''} ${pillTransition === 'to-pill' ? 'stage-to-pill' : ''} ${pillTransition === 'stage-enter' ? 'stage-from-pill' : ''}`}>
+      {themePack === 'studio_trio' ? (
+        <ThemeBackdrop
+          themePack={themePack}
+          chatMode={chatMode}
+          hasMessages={hasMessages}
+          mediaUrls={themeMediaUrls}
+        />
+      ) : (
+        <>
+          {glassMaterial === 'video' && (
+            <video
+              ref={classicVidRef}
+              className="stage-video"
+              src={themeMediaUrls.classic || BG_VIDEO_URL}
+              muted
+              loop
+              playsInline
+              preload="metadata"
+            />
+          )}
+          <WaterCanvas />
+        </>
+      )}
+
+      <div className="frame">
+        <ChatSidebar
+          sidebarOpen={sidebarOpen}
+          onClose={() => setSidebarOpen(false)}
+          onNewChat={handleNewChat}
+          sessions={sessions}
+          activeSessionId={activeSessionId}
+          onSelectSession={setActiveSessionId}
+          onDeleteSession={handleDeleteSession}
+          onTogglePinSession={handleTogglePinSession}
+          onRenameSession={handleRenameSession}
+        />
+
+        <div className="main-pane">
+          <header className="nav drag-region">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }} className="no-drag">
+              {!sidebarOpen && (
+                <button
+                  className="sb-icon-btn"
+                  onClick={() => setSidebarOpen(true)}
+                  title="Mở lịch sử cuộc trò chuyện"
+                >
+                  <PanelLeft size={17} />
+                </button>
+              )}
+            </div>
+
+            <nav className={`nav-links no-drag ${isRunning && activeRunMode === 'agent' ? 'nav-links-running' : ''}`}>
+              {isRunning && activeRunMode === 'agent' ? (
+                <>
+                  <span className="timer-pill">
+                    <Clock size={12} /> {formatTime(remainingSec)}
+                  </span>
+                  {(agentStatus === 'running' || agentStatus === 'paused_user') && (
+                    <button
+                      className={`nav-cta ${agentStatus === 'paused_user' ? 'warn' : ''}`}
+                      onClick={() => (agentStatus === 'paused_user' ? handleResumeUserAgent() : handlePauseAgent())}
+                    >
+                      {agentStatus === 'paused_user' ? (
+                        <><Play size={12} /> Tiếp tục</>
+                      ) : (
+                        <><Pause size={12} /> Tạm dừng</>
+                      )}
+                    </button>
+                  )}
+                  <button
+                    className="nav-cta"
+                    onClick={() => {
+                      playCrystalSound(glassSound, 1320, 0.10);
+                      togglePillMode(true);
+                    }}
+                    title="Thu nhỏ sang thanh Mini-Bar nổi"
+                  >
+                    <Minimize2 size={12} /> Thu nhỏ
+                  </button>
+                  <button className="nav-cta danger" onClick={handleStop}>
+                    Dừng (Ctrl+Alt+K)
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    className="nav-link"
+                    onClick={() => {
+                      setSettingsTab('roles');
+                      setSettingsOpen(true);
+                    }}
+                  >
+                    Model
+                  </button>
+                  <button
+                    className="nav-link"
+                    onClick={() => {
+                      setSettingsTab('usage');
+                      setSettingsOpen(true);
+                    }}
+                  >
+                    Hạn mức
+                  </button>
+                  <button
+                    className="nav-link"
+                    onClick={() => {
+                      setSettingsTab('appearance');
+                      setSettingsOpen(true);
+                    }}
+                  >
+                    Giao diện
+                  </button>
+                  <button
+                    className="nav-link"
+                    onClick={() => {
+                      setSettingsTab('mcp');
+                      setSettingsOpen(true);
+                    }}
+                  >
+                    MCP
+                  </button>
+                  <button
+                    className="nav-link"
+                    onClick={() => {
+                      setSettingsTab('keys');
+                      setSettingsOpen(true);
+                    }}
+                  >
+                    Cài đặt
+                  </button>
+                </>
+              )}
+            </nav>
+
+            <div className="nav-right no-drag">
+
+              <div className="win-btns">
+                <button
+                  className="win-btn"
+                  onClick={() => {
+                    playCrystalSound(glassSound, 1460, 0.11);
+                    setLensOpen(true);
+                  }}
+                  title="Glass Lens — Nhìn màn hình phía sau (Ctrl+Shift+G)"
+                >
+                  <ScanEye size={13} />
+                </button>
+                <button
+                  className="win-btn"
+                  onClick={() => {
+                    playCrystalSound(glassSound, 1320, 0.10);
+                    togglePillMode(true);
+                  }}
+                  title="Thu gọn thành thanh Mini-Bar nổi"
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="12" cy="7" r="4.2" />
+                    <rect x="4" y="14" width="16" height="7" rx="3.2" />
+                  </svg>
+                </button>
+                <button
+                  className={`win-btn ${glassAlwaysOnTop ? 'pinned' : ''}`}
+                  onClick={handleTogglePinTop}
+                  title={glassAlwaysOnTop ? 'Đang ghim nổi (bấm để tắt)' : 'Ghim luôn nổi trên cùng (Ghost Glass)'}
+                >
+                  <Pin size={13} />
+                </button>
+                <button
+                  className="win-btn"
+                  onClick={() => window.glassElectron?.minimize?.()}
+                  title="Thu nhỏ"
+                >
+                  <Minus size={14} />
+                </button>
+                <button
+                  className="win-btn"
+                  onClick={() => window.glassElectron?.maximize?.()}
+                  title="Phóng to"
+                >
+                  <Maximize2 size={12} />
+                </button>
+                <button
+                  className="win-btn close"
+                  onClick={() => window.glassElectron?.close?.()}
+                  title="Đóng"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <div className={`workspace-split ${activeArtifact ? 'canvas-open' : ''}`}>
+          <main className={`hero ${hasMessages ? 'has-messages' : ''} ${isRunning ? 'is-running' : ''}`}>
+            <h1 className="headline">{(HEADLINE_TEMPLATES[headlineIdx] || HEADLINE_TEMPLATES[0])((config?.settings?.user_name || '').trim())}</h1>
+
+            <div className="chat-stage">
+              {hasMessages && isRunning && activeRunMode === 'agent' && (
+                <div className="live-badge">
+                  <span className="live-dot" />
+                  <span>Các agent đang trao đổi trực tiếp</span>
+                </div>
+              )}
+
+              {hasMessages && (
+                <div className="chat-feed no-drag">
+                  {messages.map((m, i) => {
+                    if (m.role === 'user') {
+                      return (
+                        <div className="msg user" key={i}>
+                          <div className="bubble">
+                            <div>{m.content}</div>
+                            {Array.isArray(m.refPreviews) && m.refPreviews.length > 0 && (
+                              <div className="msg-ref-strip">
+                                {m.refPreviews.map((rp, rIdx) => (
+                                  <img key={rIdx} src={rp.dataUrl} alt={rp.name} className="msg-ref-thumb clickable-img" title="Bấm để phóng to" onClick={() => openImageLightbox(rp)} />
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                          <User className="avatar-user" size={18} />
+                        </div>
+                      );
+                    }
+                    const roleKey = m.agent || 'vision';
+                    return (
+                      <div className={`msg assistant ${m.indent ? 'agent-reply' : ''}`} key={i}>
+                        <span className={`avatar-orb ${roleKey}`} />
+                        <div className="bubble">
+                          <div className="agent-meta">
+                            <span className={`agent-tag ${roleKey}`}>
+                              {m.agentName || (roleKey === 'coord' ? 'Điều phối' : roleKey === 'mcp' ? 'MCP' : 'Vision')}
+                            </span>
+                            {m.target && <span className="agent-to">→ @{String(m.target).replace(/^@+/, '')}</span>}
+                            {m.model && <span className="agent-to">· {m.model}</span>}
+                            {m.search_duration_sec > 0 && (
+                              <span className="timing-chip search">
+                                <Globe size={10} /> Tìm kiếm {formatDuration(m.search_duration_sec)}
+                              </span>
+                            )}
+                          </div>
+                          {m.thinking && (
+                            <details className="thinking-box">
+                              <summary>
+                                <span className="thinking-summary-inner">
+                                  <span>Quá trình suy nghĩ</span>
+                                  {m.thinking_duration_sec > 0 && (
+                                    <span className="timing-chip think">
+                                      <Clock size={10} /> {formatDuration(m.thinking_duration_sec)}
+                                    </span>
+                                  )}
+                                </span>
+                              </summary>
+                              <div className="thinking-body">
+                                <MarkdownView text={m.thinking} />
+                              </div>
+                            </details>
+                          )}
+                          <MarkdownView text={m.content} />
+                          {m.streaming && <span className="stream-cursor" />}
+                          {m.artifact && (
+                            <button
+                              className="artifact-open-btn"
+                              onClick={() => setActiveArtifact(m.artifact)}
+                            >
+                              <Code2 size={13} /> Mở &quot;{m.artifact.title || 'Canvas'}&quot; ({m.artifact.language})
+                            </button>
+                          )}
+                          {Array.isArray(m.exported_files) && m.exported_files.length > 0 && (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+                              {m.exported_files.map((ef, eidx) => (
+                                <button
+                                  key={eidx}
+                                  className="artifact-open-btn"
+                                  style={{ marginTop: 0 }}
+                                  onClick={() => window.glassElectron?.openPath?.(ef.path)}
+                                  title={ef.path}
+                                >
+                                  <FileDown size={13} /> Mở file: {ef.name}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {m.folder_path && !m.streaming && (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+                              <button className="mini-btn" style={{ padding: '4px 9px', fontSize: 11.5 }} onClick={() => handleQuickExport(m, 'docx')}>
+                                <FileDown size={12} /> Lưu Word
+                              </button>
+                              <button className="mini-btn" style={{ padding: '4px 9px', fontSize: 11.5 }} onClick={() => handleQuickExport(m, 'xlsx')}>
+                                <FileDown size={12} /> Lưu Excel
+                              </button>
+                              <button className="mini-btn" style={{ padding: '4px 9px', fontSize: 11.5 }} onClick={() => handleQuickExport(m, 'html')}>
+                                <FileDown size={12} /> Lưu HTML
+                              </button>
+                            </div>
+                          )}
+                          {genImgSrc(m.generated_image) && (
+                            <div className="gen-img-card">
+                              <img
+                                className="gen-img-preview clickable-img"
+                                src={genImgSrc(m.generated_image)}
+                                alt="Ảnh do AI tạo"
+                                title="Bấm để phóng to toàn màn hình"
+                                onClick={() => openImageLightbox({ ...m.generated_image, src: genImgSrc(m.generated_image) })}
+                              />
+                              <div className="gen-img-actions">
+                                <button
+                                  className="mini-btn"
+                                  onClick={() => handleDownloadGeneratedImage({ ...m.generated_image, src: genImgSrc(m.generated_image) })}
+                                >
+                                  <Download size={12} /> Tải ảnh
+                                </button>
+                                <button
+                                  className="mini-btn"
+                                  onClick={() => handleReuseGeneratedImage({ ...m.generated_image, src: genImgSrc(m.generated_image) })}
+                                >
+                                  <ImageIcon size={12} /> Dùng làm ảnh mẫu
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                          {m.screenshot && (
+                            <img
+                              className="shot-thumb"
+                              src={`data:image/jpeg;base64,${m.screenshot}`}
+                              alt="Ảnh chụp màn hình"
+                            />
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {pendingApproval && (
+                    <div className="approval-bar">
+                      <div style={{ fontWeight: 600 }}>
+                        Xin duyệt bước {pendingApproval.step}: {pendingApproval.description}
+                      </div>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button className="mini-btn peach" onClick={() => handleApprovalDecision('allow_once')}>
+                          Cho phép lần này
+                        </button>
+                        {pendingApproval.action?.type !== 'run_command' && pendingApproval.action?.type !== 'delete_file' && (
+                          <button className="mini-btn" onClick={() => handleApprovalDecision('allow_always')}>
+                            Luôn luôn cho phép
+                          </button>
+                        )}
+                        <button className="mini-btn danger" onClick={() => handleApprovalDecision('deny')}>
+                          Không cho phép
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {quotaInfo && (
+                    <div className="quota-strip">
+                      <span>
+                        Hết quota {String(quotaInfo.provider || '').toUpperCase()} — Đổi API key rồi bấm Tiếp tục.
+                      </span>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                          className="mini-btn"
+                          onClick={() => {
+                            setSettingsTab('keys');
+                            setSettingsOpen(true);
+                          }}
+                        >
+                          <Settings size={13} /> Đổi Key
+                        </button>
+                        <button className="mini-btn success" onClick={handleResumeQuota}>
+                          <Play size={13} /> Tiếp tục
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {isRunning && !(activePhase === 'answering' && messages.length > 0 && messages[messages.length - 1]?.streaming && (messages[messages.length - 1]?.content?.length || 0) > 0) && (
+                    <div className={`typing-pill ${activePhase || ''}`}>
+                      {activePhase === 'searching' ? (
+                        <Globe size={13} className="typing-icon" />
+                      ) : activePhase === 'thinking' ? (
+                        <Brain size={13} className="typing-icon" />
+                      ) : (
+                        <>
+                          <span className="typing-dot" />
+                          <span className="typing-dot" />
+                          <span className="typing-dot" />
+                        </>
+                      )}
+                      <span className="typing-label">
+                        {agentStatus === 'paused_quota'
+                          ? 'Tạm dừng — chờ đổi API key...'
+                          : agentStatus === 'paused_user'
+                          ? 'Đã tạm dừng'
+                          : activePhase === 'searching'
+                          ? 'Đang tìm kiếm...'
+                          : activePhase === 'generating_image'
+                            ? 'Đang tạo ảnh...'
+                          : activePhase === 'thinking'
+                            ? 'Đang suy nghĩ...'
+                            : chatMode === 'chat'
+                              ? 'Đang trả lời...'
+                              : 'Đang xử lý...'}
+                      </span>
+                      {phaseStartTs > 0 && (
+                        <span className="typing-timer">
+                          <Clock size={11} /> {formatDuration(phaseElapsedSec)}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  <div ref={feedEndRef} />
+                </div>
+              )}
+
+              <div
+                className={`card no-drag ${chatMode === 'chat' ? 'mode-chat' : 'mode-agent'} ${dragOverCard ? 'is-drag-over' : ''}`}
+                onPointerMove={handleComposerMove}
+                onDragEnter={handleCardDragEnter}
+                onDragOver={handleCardDragOver}
+                onDragLeave={handleCardDragLeave}
+                onDrop={handleCardDrop}
+              >
+                {dragOverCard && (
+                  <div className="drop-overlay" aria-hidden="true">
+                    <Upload size={18} />
+                    <span>{chatMode === 'image_gen' ? 'Thả ảnh vào đây để làm ảnh tham chiếu (tối đa 4)' : 'Thả ảnh hoặc tệp vào đây để đính kèm'}</span>
+                  </div>
+                )}
+                <AtMentionMenu
+                  visible={atMention.open}
+                  query={atMention.query}
+                  items={atItems}
+                  activeIndex={atIndex}
+                  loading={atLoading}
+                  onHover={setAtIndex}
+                  onSelect={handleSelectAtItem}
+                />
+                <textarea
+                  className="ph-input"
+                  placeholder={
+                    chatMode === 'chat'
+                      ? 'Nhắn tin bình thường (gõ @ để gắn nhanh tệp/thư mục, /compact để nén ngữ cảnh)...'
+                      : chatMode === 'image_gen'
+                      ? 'Mô tả hình ảnh muốn tạo (dán hoặc tải ảnh tham chiếu bên dưới)...'
+                      : chatMode === 'web_builder'
+                      ? 'Mô tả website hoặc web app responsive muốn dựng...'
+                      : chatMode === 'code_studio'
+                      ? 'Mô tả bài toán cần viết code (Python, JS, C++...)'
+                      : 'Mở Chrome tìm giá vàng hôm nay, hoặc gõ @ để trỏ nhanh tệp/thư mục...'
+                  }
+                  value={prompt}
+                  onChange={(e) => handlePromptChange(e.target.value, e.target.selectionStart)}
+                  onPaste={(e) => {
+                    if (chatMode !== 'image_gen') return;
+                    const items = Array.from(e.clipboardData?.items || []);
+                    const imgFiles = items
+                      .filter((it) => it.type && it.type.startsWith('image/'))
+                      .map((it) => it.getAsFile())
+                      .filter(Boolean);
+                    if (imgFiles.length > 0) {
+                      e.preventDefault();
+                      handleAddRefImages(imgFiles);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (atMention.open) {
+                      if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        setAtIndex((i) => (atItems.length ? (i + 1) % atItems.length : 0));
+                        return;
+                      }
+                      if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        setAtIndex((i) => (atItems.length ? (i - 1 + atItems.length) % atItems.length : 0));
+                        return;
+                      }
+                      if (e.key === 'Escape') {
+                        e.preventDefault();
+                        setAtMention({ open: false, query: '', startIdx: -1, endIdx: -1 });
+                        return;
+                      }
+                      if ((e.key === 'Enter' || e.key === 'Tab') && atItems.length > 0) {
+                        e.preventDefault();
+                        handleSelectAtItem(atItems[atIndex] || atItems[0]);
+                        return;
+                      }
+                    }
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      handleSend();
+                    }
+                  }}
+                />
+
+                {chatMode === 'image_gen' && refImages.length > 0 && (
+                  <div className="ref-img-strip">
+                    {refImages.map((rf) => (
+                      <div key={rf.id} className="ref-thumb" title={rf.name}>
+                        <img src={rf.dataUrl} alt={rf.name} />
+                        <button
+                          type="button"
+                          className="ref-thumb-del"
+                          onClick={() => setRefImages((prev) => prev.filter((x) => x.id !== rf.id))}
+                          aria-label="Xóa ảnh tham chiếu"
+                        >
+                          <X size={10} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {(attachedFile || selectedFolder) && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {selectedFolder && (
+                      <div className="attach-pill" title={selectedFolder.path}>
+                        <FolderOpen size={11.5} />
+                        <span>{selectedFolder.name} ({selectedFolder.supported_count} tệp)</span>
+                        <button onClick={() => setSelectedFolder(null)} aria-label="Bỏ thư mục">
+                          <X size={11} />
+                        </button>
+                      </div>
+                    )}
+                    {attachedFile && (
+                      <div className="attach-pill">
+                        <span>{attachedFile.name}</span>
+                        <button onClick={() => setAttachedFile(null)} aria-label="Bỏ tệp đính kèm">
+                          <X size={11} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="tools">
+                  <div className="chips">
+                    <button
+                      className={`chip ${chatMode !== 'chat' ? 'active' : ''}`}
+                      onClick={handleCycleChatMode}
+                      title={
+                        isProMode
+                          ? 'Nhấn để chuyển: Trò chuyện → Tạo ảnh → Agent → Dựng Web → Viết Code'
+                          : 'Nhấn để chuyển: Trò chuyện → Tạo ảnh → Agent'
+                      }
+                    >
+                      {chatMode === 'agent' ? (
+                        <Bot size={11.5} />
+                      ) : chatMode === 'web_builder' ? (
+                        <Layout size={11.5} />
+                      ) : chatMode === 'code_studio' ? (
+                        <Code2 size={11.5} />
+                      ) : chatMode === 'image_gen' ? (
+                        <ImageIcon size={11.5} />
+                      ) : (
+                        <MessageCircle size={11.5} />
+                      )}
+                      {chatMode === 'agent'
+                        ? 'Agent'
+                        : chatMode === 'web_builder'
+                        ? 'Dựng Web'
+                        : chatMode === 'code_studio'
+                        ? 'Viết Code'
+                        : chatMode === 'image_gen'
+                        ? 'Tạo ảnh'
+                        : 'Trò chuyện'}
+                    </button>
+                    {isProMode && (chatMode === 'web_builder' || chatMode === 'code_studio') && (
+                      <button
+                        className={`chip ${activeArtifact ? 'active' : ''}`}
+                        onClick={() =>
+                          activeArtifact
+                            ? setActiveArtifact(null)
+                            : setActiveArtifact({
+                                type: chatMode === 'web_builder' ? 'web' : 'code',
+                                language: chatMode === 'web_builder' ? 'html' : 'python',
+                                title: chatMode === 'web_builder' ? 'Web Preview' : 'Code Playground',
+                                code:
+                                  chatMode === 'web_builder'
+                                    ? '<!DOCTYPE html>\n<html lang="vi">\n<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GlassAgent Studio</title><style>*{box-sizing:border-box;margin:0;padding:0}body{min-height:100vh;display:grid;place-items:center;font-family:-apple-system,BlinkMacSystemFont,Inter,sans-serif;background:radial-gradient(circle at 22% 18%,rgba(175,221,255,.22),transparent 42%),radial-gradient(circle at 80% 82%,rgba(244,157,112,.18),transparent 46%),#060911;color:#f8fafc;padding:24px}.glass{max-width:440px;padding:30px 28px;border-radius:24px;background:linear-gradient(155deg,rgba(255,255,255,.12),rgba(255,255,255,.03));backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 24px 60px rgba(0,0,0,.45)}.badge{display:inline-block;font-size:11px;letter-spacing:.08em;text-transform:uppercase;padding:4px 10px;border-radius:999px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);margin-bottom:14px}h1{font-size:24px;font-weight:600;letter-spacing:-.02em;margin-bottom:8px}p{font-size:14px;line-height:1.6;color:rgba(248,250,252,.72)}</style></head>\n<body><div class="glass"><span class="badge">Liquid Glass Canvas</span><h1>GlassAgent Studio</h1><p>Chỉnh sửa HTML/CSS/JS hoặc mô tả giao diện ở khung chat để xem trước trực tiếp.</p></div></body>\n</html>'
+                                    : 'print("Xin chào từ GlassAgent Code Studio!")',
+                              })
+                        }
+                        title="Mở / Đóng khung xem trước và chạy mã Canvas"
+                      >
+                        <Code2 size={11.5} /> {activeArtifact ? 'Ẩn Canvas' : 'Mở Canvas'}
+                      </button>
+                    )}
+                    {chatMode === 'agent' && (
+                      <>
+                        <button className="chip" onClick={handleCycleTime} title="Đổi giới hạn thời gian">
+                          <Clock size={11.5} /> {TIME_PRESETS[timePresetIdx]?.label || '5 phút'}
+                        </button>
+                        <button
+                          className={`chip ${isFullAuto ? 'active' : ''}`}
+                          onClick={handleToggleAutonomy}
+                          title="Chuyển chế độ Tự động / Xin duyệt"
+                        >
+                          <Shield size={11.5} /> {isFullAuto ? 'Tự động' : 'Xin duyệt'}
+                        </button>
+                      </>
+                    )}
+                    {chatMode === 'image_gen' && (
+                      <>
+                        <input
+                          ref={refInputRef}
+                          type="file"
+                          accept="image/*"
+                          multiple
+                          style={{ display: 'none' }}
+                          onChange={(e) => {
+                            handleAddRefImages(e.target.files);
+                            e.target.value = '';
+                          }}
+                        />
+                        <button
+                          className={`chip ${refImages.length > 0 ? 'active' : ''}`}
+                          onClick={() => refInputRef.current?.click()}
+                          title="Tải ảnh tham chiếu (tối đa 4 ảnh, hỗ trợ dán Ctrl+V)"
+                        >
+                          <ImageIcon size={11.5} /> Ảnh mẫu{refImages.length > 0 ? ` (${refImages.length}/4)` : ''}
+                        </button>
+                        <button
+                          className="chip"
+                          onClick={handleCycleAspect}
+                          title="Đổi tỉ lệ khung hình ảnh tạo"
+                        >
+                          <Sparkles size={11.5} /> {imageAspect}
+                        </button>
+                        <button
+                          className={`chip ${galleryOpen ? 'active' : ''}`}
+                          onClick={() => {
+                            const next = !galleryOpen;
+                            setGalleryOpen(next);
+                            if (next) refreshGallery();
+                          }}
+                          title="Mở thư viện ảnh đã tạo (generated_images)"
+                        >
+                          <Images size={11.5} /> Thư viện{galleryImages.length > 0 ? ` (${galleryImages.length})` : ''}
+                        </button>
+                      </>
+                    )}
+                    {chatMode === 'chat' && (
+                      <>
+                        <button
+                          className={`chip ${chatSearch ? 'active' : ''}`}
+                          onClick={() => setChatSearch((v) => !v)}
+                          title="Tìm kiếm sâu thông tin mới nhất trên web"
+                        >
+                          <Globe size={11.5} /> Tìm kiếm
+                        </button>
+                        <button
+                          className={`chip ${chatThinking ? 'active' : ''}`}
+                          onClick={() => setChatThinking((v) => !v)}
+                          title="Suy nghĩ chuyên sâu từng bước trước khi trả lời"
+                        >
+                          <Brain size={11.5} /> Suy nghĩ
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="right">
+                    <button
+                      className="model-btn"
+                      onClick={() => {
+                        setSettingsTab('roles');
+                        setSettingsOpen(true);
+                      }}
+                    >
+                      <span>{activeModelName}</span>
+                      <ChevronDown size={11} />
+                    </button>
+
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      style={{ display: 'none' }}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) {
+                          const realPath = window.glassElectron?.getPathForFile?.(f) || f.path || '';
+                          setAttachedFile({ name: f.name, path: realPath });
+                        }
+                        e.target.value = '';
+                      }}
+                    />
+                    <button
+                      className="attach-btn"
+                      onClick={handlePickFolder}
+                      title="Chọn thư mục tài liệu (Local Folder Agent)"
+                      style={selectedFolder ? { color: '#6ee7b7' } : undefined}
+                    >
+                      <FolderOpen size={16} />
+                    </button>
+                    <button
+                      className="attach-btn"
+                      onClick={() => fileInputRef.current?.click()}
+                      title="Đính kèm tệp"
+                    >
+                      <Paperclip size={16} />
+                    </button>
+
+                    <button
+                      className={`send-btn ${isRunning ? 'stopping' : ''}`}
+                      onClick={handleSend}
+                      title={isRunning ? 'Dừng ngay' : 'Gửi lệnh'}
+                    >
+                      {isRunning ? <Square size={11} color="currentColor" fill="currentColor" /> : <ArrowUp size={14} color="currentColor" strokeWidth={2.2} />}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </main>
+          {activeArtifact && (
+            <CanvasPanel
+              artifact={activeArtifact}
+              onClose={() => setActiveArtifact(null)}
+              onChangeArtifact={(updated) => setActiveArtifact(updated)}
+            />
+          )}
+          </div>
+        </div>
+      </div>
+
+      <SettingsModal
+        open={settingsOpen}
+        initialTab={settingsTab}
+        config={config}
+        onClose={() => setSettingsOpen(false)}
+        onConfigChange={setConfig}
+        onMinimizeToPill={() => togglePillMode(true)}
+        onRunPlaybook={handleRunPlaybook}
+      />
+
+      {lensOpen && (
+        <div className="lens-overlay no-drag" onClick={() => setLensOpen(false)}>
+          <div className="lens-card" onClick={(e) => e.stopPropagation()}>
+            <div className="lens-row">
+              <ScanEye size={18} color="#7dd3fc" />
+              <input
+                autoFocus
+                className="lens-input"
+                placeholder="Glass Lens — Hỏi về cửa sổ phía sau lớp kính (Enter để chụp và hỏi)..."
+                value={lensPrompt}
+                onChange={(e) => setLensPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setLensOpen(false);
+                  if (e.key === 'Enter') handleCaptureBehindAndSend(lensPrompt);
+                }}
+              />
+              <button className="mini-btn" onClick={() => setLensOpen(false)}>ESC</button>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+              <button className="mini-btn peach" disabled={capturingScreen} onClick={() => handleCaptureBehindAndSend(lensPrompt || 'Hãy nhìn màn hình phía sau và tóm tắt nội dung chính giúp mình.')}>
+                <Eye size={13} /> {capturingScreen ? 'Đang chụp...' : 'Nhìn màn hình phía sau'}
+              </button>
+              <button className="mini-btn" disabled={capturingScreen} onClick={() => handleCaptureBehindAndSend('Đọc bảng số liệu trên màn hình phía sau và trình bày thành bảng Markdown rõ ràng để xuất Excel.')}>
+                Trích bảng số liệu
+              </button>
+              <button className="mini-btn" disabled={capturingScreen} onClick={() => handleCaptureBehindAndSend('Đọc đoạn lỗi / nội dung trên màn hình phía sau và hướng dẫn cách sửa ngắn gọn.')}>
+                Đọc và sửa lỗi đang mở
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ImageGalleryDrawer
+        open={galleryOpen}
+        images={galleryImages}
+        galleryDir={galleryDir}
+        loading={galleryLoading}
+        onClose={() => setGalleryOpen(false)}
+        onRefresh={refreshGallery}
+        onOpenLightbox={(img) => openImageLightbox(img, galleryImages)}
+        onReuseImage={handleReuseGeneratedImage}
+        onDeleteImage={handleDeleteGalleryImage}
+        onDownloadImage={handleDownloadGeneratedImage}
+      />
+
+      <ImageLightbox
+        item={lightboxItem}
+        items={lightboxItems}
+        onClose={() => setLightboxItem(null)}
+        onSelect={(img) => setLightboxItem(img)}
+        onReuseImage={handleReuseGeneratedImage}
+        onDownloadImage={handleDownloadGeneratedImage}
+      />
+
+      {toast && <div className="toast">{toast}</div>}
+    </div>
+  );
+}
