@@ -1743,6 +1743,8 @@ class AgentEngine:
             coord_res = None
             if user_prompt.startswith("[Chạy quy trình đã lưu:"):
                 for pb in self.store.list_playbooks():
+                    if pb.get("platform") == "android":
+                        continue  # Kĩ Năng điện thoại, không chạy thẳng trên PC
                     if f"[Chạy quy trình đã lưu: {pb.get('title', '')}]" in user_prompt:
                         saved_direct = pb
                         break
