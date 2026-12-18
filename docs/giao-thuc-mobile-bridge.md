@@ -5,9 +5,11 @@ Tài liệu mô tả mọi gói tin trao đổi giữa **GlassAgent Desktop (PC)
 | Phía | Code | Trạng thái |
 | --- | --- | --- |
 | Android | `bridge/PcLanWebSocketClient.kt`, `bridge/ClipboardSyncManager.kt`, `bridge/RemoteMicCamStreamer.kt`, `data/SkillRepository.kt`, `agent/HybridRunner.kt` | đã có trên nhánh chính |
-| Android | đồng bộ Kĩ Năng hai chiều (`pushSkill`, bước `instruction`) | PR Android #3, chưa merge |
+| Android | gửi Kĩ Năng lên PC (`pushSkill`), nhận `playbook_list`, nút "Chạy trên PC" | PR Android #3, chưa merge |
 | PC | `backend/mobile_bridge.py` (server WS, UDP tìm PC, QR) + API `/api/mobile/*` | PR PC #4, chưa merge |
-| PC | `backend/skill_sync.py` (playbook ⇄ Kĩ Năng) | PR PC #3, chưa merge |
+| PC | `backend/skill_sync.py` (lưu Kĩ Năng điện thoại, danh sách playbook, lệnh chạy chéo) | PR PC #3, chưa merge |
+
+**Nguyên tắc (Quýt chốt):** mỗi máy chỉ chạy việc của mình và ra lệnh chéo cho máy kia. Playbook PC (computer use, Chrome) không bao giờ được chuyển thành Kĩ Năng điện thoại; Kĩ Năng điện thoại (chạm/vuốt qua Trợ năng) không bao giờ chạy trên PC.
 
 Ký hiệu cột "Ai làm": **A** = Android, **P** = PC. Chỗ nào hai bên lệch nhau được đánh dấu ⚠️.
 
@@ -146,9 +148,10 @@ Byte thô ASCII; PC chỉ kiểm tra **tiền tố** `GLASSAGENT_DISCOVER`, ph�
 | `ping` | 2 chiều | A: 4 s; P: 10 s | ✅ | ✅ trả `pong` | ✅ | ✅ trả `pong` |
 | `pong` | 2 chiều | trả lời `ping` | ✅ | ✅ đo trễ | ✅ | ✅ đo trễ |
 | `clipboard_sync` | 2 chiều | khi clipboard đổi | ✅ | ✅ | ✅ | ✅ |
-| `remote_voice_cmd` | A → P | mỗi câu nói | ✅ | — | — | ✅ |
+| `remote_voice_cmd` | A → P | mỗi câu nói, hoặc nút "Chạy trên PC" | ✅ | — | — | ✅ |
 | `remote_camera_frame` | A → P | ≤ 5 khung/s | ✅ | — | — | ✅ |
-| `skill_sync` | 2 chiều | theo thao tác người dùng | PR A#3 | ✅ | ✅ | ✅ |
+| `skill_sync` | 2 chiều | theo thao tác người dùng | PR A#3 | ✅ | ✅ (chỉ gửi trả Kĩ Năng gốc từ điện thoại) | ✅ |
+| `playbook_list` | P → A | khi danh sách playbook PC cần cập nhật | — | PR A#3 | PR P#3 (⚠️ chưa nối vào server) | — |
 | `agent_dispatch` | P → A | theo thao tác người dùng | — | ✅ | ✅ | — |
 | `file_push` | P → A | theo thao tác người dùng | — | ⚠️ chỉ log tên | qua API (chưa có UI) | — |
 
@@ -251,6 +254,14 @@ Luôn đi kèm đóng `4401` ngay sau đó.
 
 **Android gửi:** khi bật "Micro cho PC"; nghe liên tục, gửi mỗi câu xong, nghỉ 300 ms rồi nghe tiếp (lỗi thì nghỉ 600 ms). Hiện luôn gửi `target: "agent"`.
 **PC nhận:** bỏ qua chuỗi rỗng. Nếu `target == "agent"` và `accept_voice_agent` bật: tạo phiên mới "Lệnh giọng nói từ điện thoại" và chạy Agent; Agent đang bận thì từ chối. Kết quả (`{ok, session_id}` hoặc `{ok:false, reason}`) chỉ hiện trên PC qua sự kiện `mobile_voice`, **không** gửi về điện thoại.
+**Dùng để chạy playbook PC từ điện thoại (PR A#3):** nút "Chạy trên PC" trong danh sách `playbook_list` gửi:
+
+```json
+{"type":"remote_voice_cmd","payload":{"transcript":"[Chạy quy trình đã lưu: Tra giá vàng]","target":"agent"}}
+```
+
+Cú pháp `[Chạy quy trình đã lưu: <title>]` trùng với cú pháp nút Chạy của PC, nên Agent PC (`agent_engine.py`) nhận ra và chạy thẳng playbook có `title` đó. `title` phải khớp **chính xác** với `title` trong `playbook_list`.
+
 ⚠️ `target: "input"` chưa bên nào làm.
 
 ### 4.7. `remote_camera_frame` — Android → PC
@@ -267,30 +278,32 @@ Luôn đi kèm đóng `4401` ngay sau đó.
 **PC nhận:** chỉ giữ **khung mới nhất** (kèm `ts`, `device_id`); báo giao diện tối đa 1 lần/giây qua `mobile_camera_frame`; giao diện lấy ảnh qua `GET /api/mobile/camera/latest`.
 Gói không có số thứ tự hay timestamp.
 
-### 4.8. `skill_sync` — hai chiều
+### 4.8. `skill_sync` — hai chiều (chỉ chở Kĩ Năng điện thoại)
+
+`skill_sync` chỉ dùng cho **Kĩ Năng của điện thoại**: điện thoại gửi lên PC để lưu/xem, PC gửi trả bản sao để khôi phục. Playbook PC **không** đi qua gói này (xem `playbook_list`).
 
 **Khung chung:**
 
 ```json
-{"type":"skill_sync","payload":{"source":"pc","skill":{ ...object Kĩ Năng... }}}
+{"type":"skill_sync","payload":{"source":"android","skill":{ ...object Kĩ Năng... }}}
 ```
 
 | Trường payload | Kiểu | Ý nghĩa |
 | --- | --- | --- |
-| `source` | `"pc"` \| `"android"` | chống dội ngược. A chỉ nhận `pc` (thiếu = `pc`); P bỏ qua `pc` |
+| `source` | `"android"` \| `"pc"` | chống dội ngược. A chỉ nhận `pc` (thiếu = `pc`); P bỏ qua `pc`. PC tự thêm `source:"pc"` khi gửi |
 | `skill` | object | Kĩ Năng. Nếu không có `skill`, cả `payload` được coi là Kĩ Năng |
 
 **Object Kĩ Năng (schema 1.0):**
 
 | Trường | Kiểu | Mặc định khi thiếu | Ghi chú |
 | --- | --- | --- | --- |
-| `id` | string | `sk_<epoch ms>` | khoá để ghi đè. Kĩ Năng sinh từ playbook PC có id `pb_<id playbook>` |
-| `name` | string | `"Kĩ Năng mới"` | PC cắt 80 ký tự |
+| `id` | string | `sk_<epoch ms>` | khoá để ghi đè; luôn gửi để tránh tạo bản trùng |
+| `name` | string | `"Kĩ Năng mới"` | PC cắt 80 ký tự khi làm tiêu đề playbook |
 | `trigger` | string | `""` | từ khoá kích hoạt |
-| `mode` | `"hybrid"` \| `"ai"` \| ... | `"hybrid"` | `ai` = chạy bằng AI, không chạy toạ độ |
+| `mode` | string | `"hybrid"` | cách chạy trên điện thoại |
 | `humanize` | bool | `true` | thêm độ trễ ngẫu nhiên |
-| `steps` | Bước[] | **bắt buộc** | thiếu → A bỏ qua gói; P báo lỗi |
-| `memories` | `{tag, text}`[] | `[]` | `tag` mặc định `"Tự học"`; từ PC dùng `tag: "PC"` |
+| `steps` | Bước[] | **bắt buộc** | thiếu → A bỏ qua gói; P báo lỗi "không có Kĩ Năng hợp lệ" |
+| `memories` | `{tag, text}`[] | `[]` | `tag` mặc định `"Tự học"` |
 
 Các trường chỉ có trên Android (`enabled`, `successRate`, `runs`) **không** gửi đi; khi nhận Kĩ Năng trùng id, Android giữ nguyên ba giá trị cũ (PR A#3).
 
@@ -304,29 +317,26 @@ Các trường chỉ có trên Android (`enabled`, `successRate`, `runs`) **khô
 | `wait` | `durationMs` | chờ |
 | `back` | — | nút Quay lại |
 | `home` | — | về màn hình chính |
-| `instruction` | `text` | lời dặn bằng chữ cho AI (PR A#3, sinh từ playbook PC) |
 
 Trường chung mọi bước: `order` (int, mặc định = vị trí từ 1), `delayRangeSec: [min,max]` giây (mặc định `[0.8,1.8]`), `riskTier`: `green` \| `yellow` \| `red` (mặc định `green`).
 
-Kĩ Năng có `mode: "ai"` hoặc có bước `instruction` sẽ được Android chạy bằng AI, các bước thành gợi ý (PR A#3).
+**Android → PC** (nút "Gửi PC" trong thư viện Kĩ Năng, PR A#3): PC lưu thành playbook **chỉ để xem**:
 
-**PC → Android** (`POST /api/mobile/push-playbooks` hoặc nút trên PC): mỗi playbook PC thành một gói. Chuyển đổi:
-
-| Playbook PC | Kĩ Năng gửi xuống |
+| Playbook PC | Lấy từ |
 | --- | --- |
-| `id` | `"pb_" + id` |
+| `id` | `and_<id Kĩ Năng>` (bỏ ký tự lạ, tối đa 24); gửi lại cùng id thì ghi đè playbook cũ |
 | `title` | `name` |
-| `keywords[0]` | `trigger` |
-| mỗi chuỗi trong `steps` | bước `instruction` với `text` đó |
-| `fallback_notes` | `memories: [{tag:"PC", text}]` |
-| — | `mode: "ai"`, `humanize: true` |
-| playbook gốc từ Android (`platform: "android"`) | trả lại nguyên `android_skill` đã lưu, không mất toạ độ |
+| `keywords` | `trigger` + các từ trong `name` (tối đa 10) |
+| `steps` | mỗi bước mô tả bằng câu, ví dụ `Chạm "Điểm danh" (50%, 82%)`, `Vuốt lên`, `Chờ 1.5 giây` |
+| `fallback_notes` | nối các `memories[].text` (tối đa 400 ký tự) |
+| `platform` | `"android"` → Agent PC không bao giờ tự chọn hay chạy |
+| `android_skill_id`, `android_skill` | id và **nguyên bản** Kĩ Năng, để gửi trả không mất toạ độ |
 
-**Android → PC** (nút "Gửi PC" trong thư viện Kĩ Năng, PR A#3): PC lưu thành playbook:
-- Kĩ Năng chỉ gồm bước `instruction` và id `pb_x` → cập nhật lại playbook `x` (sửa trên điện thoại rồi gửi về).
-- Ngược lại → playbook `and_<id>` với `platform: "android"`, mỗi bước được mô tả bằng câu tiếng Việt (ví dụ `Chạm "Điểm danh" (50%, 82%)`, `Vuốt lên`), giữ nguyên Kĩ Năng gốc trong `android_skill`. Agent PC không tự chạy loại này.
+PC phát sự kiện `mobile_skill` lên giao diện. Không có gói xác nhận về điện thoại.
 
-Ví dụ đầy đủ:
+**PC → Android:** chỉ gửi trả `android_skill` đã lưu (khôi phục Kĩ Năng cho điện thoại, ví dụ sau khi cài lại app). Playbook PC thường bị bỏ qua.
+
+Ví dụ:
 
 ```json
 {"type":"skill_sync","payload":{"source":"android","skill":{
@@ -342,7 +352,7 @@ Ví dụ đầy đủ:
 }}}
 ```
 
-Tệp `.json` xuất/nhập tay có thêm vỏ ngoài `{"schemaVersion":"1.0","exportedAt":"2026-12-18T03:00:00Z","sourceDevice":"GlassAgent-Android|GlassAgent-Desktop","skill":{...}}`. Qua WebSocket, vỏ này không cần.
+Tệp `.json` xuất/nhập tay có thêm vỏ ngoài `{"schemaVersion":"1.0","exportedAt":"2026-12-18T03:00:00Z","sourceDevice":"GlassAgent-Android|GlassAgent-Desktop","skill":{...}}`. Qua WebSocket, vỏ này không cần. PC chỉ xuất được tệp này cho playbook có `platform:"android"`.
 
 ### 4.9. `agent_dispatch` — PC → Android
 
@@ -359,6 +369,9 @@ Tệp `.json` xuất/nhập tay có thêm vỏ ngoài `{"schemaVersion":"1.0","e
 | --- | --- | --- | --- |
 | `prompt` | string | khi không có `skillId` | lệnh tự nhiên cho Agent điện thoại |
 | `skillId` | string | không | trùng id Kĩ Năng trên máy → chạy Kĩ Năng, bỏ `prompt`; không thấy → chạy `prompt`; cả hai rỗng → không làm gì |
+
+**Dùng để PC ra lệnh điện thoại chạy Kĩ Năng (PR P#3):** với playbook `platform:"android"`, PC gửi `{"skillId":"<android_skill_id>","prompt":""}`. Kĩ Năng chạy bằng chính dữ liệu trên điện thoại, không gửi kèm bước.
+
 | `loopConfig.infinite` | bool | không | chạy không giới hạn |
 | `loopConfig.durationSec` | int | không | chỉ áp dụng khi > 0 |
 | `smartStop.lowBattery` | bool | không | dừng khi pin yếu |
@@ -385,6 +398,29 @@ Tệp `.json` xuất/nhập tay có thêm vỏ ngoài `{"schemaVersion":"1.0","e
 
 Đề xuất cho bản sau: `{"name","mime","size","sha256","dataBase64"}` cho tệp < 8 MB; tệp lớn hơn chia khúc `{"fileId","index","total","chunkBase64"}` hoặc để điện thoại tải qua HTTP từ PC.
 
+### 4.11. `playbook_list` — PC → Android (PR P#3, PR A#3)
+
+Gửi danh sách playbook PC để điện thoại **xem và ra lệnh PC chạy**. Điện thoại không bao giờ tự chạy chúng.
+
+```json
+{"type":"playbook_list","payload":{"source":"pc","playbooks":[
+  {"id":"pb_ab12","title":"Tra giá vàng","steps":["Mở Chrome","Vào trang sjc.com.vn","Đọc bảng giá"],"mode":"browser_cdp"}
+]}}
+```
+
+| Trường | Kiểu | Giới hạn | Ý nghĩa |
+| --- | --- | --- | --- |
+| `source` | `"pc"` | — | cố định |
+| `playbooks` | mảng | — | **toàn bộ** danh sách; điện thoại xoá danh sách cũ rồi thay bằng danh sách này |
+| `playbooks[].id` | string | — | id playbook PC |
+| `playbooks[].title` | string | ≤ 80 ký tự; rỗng → điện thoại bỏ qua mục | dùng làm khoá khi ra lệnh chạy |
+| `playbooks[].steps` | string[] | tối đa 8 bước | câu mô tả, chỉ để hiển thị |
+| `playbooks[].mode` | string | — | `preferred_mode` của PC, ví dụ `browser_cdp`, `desktop_vision` |
+
+- PC bỏ khỏi danh sách các playbook `platform:"android"` (Kĩ Năng điện thoại) và playbook không có tiêu đề.
+- Android giữ danh sách trong bộ nhớ (không lưu xuống máy), hiện thẻ "Quy trình trên PC" với nút "Chạy trên PC" → gửi `remote_voice_cmd` (xem 4.6).
+- ⚠️ Hàm tạo gói (`playbook_list_frame`) đã có nhưng chưa được gọi ở server `/mobile-bridge` (PR P#4). Đề xuất: gửi ngay sau `auth_ok` và mỗi khi playbook PC thay đổi.
+
 ---
 
 ## 5. Phía PC: cài đặt, API nội bộ và sự kiện giao diện (PR PC #4)
@@ -399,7 +435,7 @@ Không đi qua mạng LAN, chỉ để giao diện PC điều khiển cầu nố
 | `PUT /api/mobile/settings` | đổi cài đặt; đổi cổng/bật tắt thì khởi động lại server |
 | `POST /api/mobile/token/regenerate` | tạo token mới, đóng mọi điện thoại bằng `4401` |
 | `POST /api/mobile/send` `{type,payload,device_id?}` | gửi gói `clipboard_sync` / `skill_sync` / `agent_dispatch` / `file_push`; không có điện thoại → 409 |
-| `POST /api/mobile/push-playbooks` | gửi mọi playbook thành `skill_sync` |
+| `POST /api/mobile/push-playbooks` | gửi `skill_sync` cho mọi playbook (với PR P#3: chỉ gửi trả Kĩ Năng gốc từ điện thoại; tên API nên đổi cho đúng) |
 | `GET /api/mobile/camera/latest` | khung camera mới nhất |
 
 **Sự kiện PC đẩy lên giao diện** qua `/ws/agent`: `mobile_status`, `mobile_log`, `mobile_clipboard`, `mobile_voice`, `mobile_camera_frame`, `mobile_skill`.
@@ -418,3 +454,4 @@ Không đi qua mạng LAN, chỉ để giao diện PC điều khiển cầu nố
 | 6 | `remote_voice_cmd target:"input"` chưa làm | — | — |
 | 7 | Không có gói báo trạng thái Agent điện thoại về PC | PC không biết lệnh chạy xong chưa | thêm `agent_status {state, title, roundsDone}` |
 | 8 | Đồng bộ API Key (có trong spec) chưa có gói | — | cần thiết kế mã hoá trước khi làm |
+| 9 | `playbook_list` chưa được server gửi; chạy playbook PC dựa vào khớp `title` chính xác | đổi tên playbook giữa chừng thì lệnh không chạy | gửi lại danh sách khi đổi; về sau thêm gói `run_playbook {id}` |
