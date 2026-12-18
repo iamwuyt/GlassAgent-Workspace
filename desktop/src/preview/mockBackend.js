@@ -67,16 +67,25 @@ const db = {
     {
       id: 'pb-1',
       title: 'Mở Gmail và đọc thư mới',
+      keywords: ['gmail', 'email'],
+      preferred_mode: 'cdp',
       platform: 'pc',
-      steps: [{ type: 'cdp_goto', url: 'https://mail.google.com' }, { type: 'cdp_read' }],
+      source: 'learned',
+      steps: ['Mở https://mail.google.com bằng Chrome', 'Đọc danh sách thư chưa đọc', 'Tóm tắt 5 thư mới nhất'],
+      fallback_notes: '',
       created_at: nowSec() - 86400,
+      updated_at: nowSec() - 86400,
     },
     {
       id: 'pb-2',
       title: 'Bật Wi-Fi và mở Zalo (Kĩ Năng điện thoại)',
+      keywords: ['zalo'],
+      preferred_mode: 'android',
       platform: 'android',
-      steps: [],
+      source: 'android',
+      steps: ['Bật Wi-Fi', 'Mở Zalo'],
       created_at: nowSec() - 4000,
+      updated_at: nowSec() - 4000,
     },
   ],
   memories: [
@@ -194,7 +203,8 @@ const routes = [
   }],
   ['GET', /^\/api\/playbooks$/, () => ({ ok: true, playbooks: db.playbooks })],
   ['POST', /^\/api\/playbooks$/, (_m, body) => {
-    const pb = { id: uid(), created_at: nowSec(), platform: 'pc', ...body };
+    const pb = { id: uid(), created_at: nowSec(), updated_at: nowSec(), platform: 'pc', keywords: [], steps: [], ...body };
+    pb.steps = (pb.steps || []).map(String);
     db.playbooks.push(pb);
     return { ok: true, playbook: pb };
   }],
@@ -641,7 +651,7 @@ export const previewControls = {
   },
   phoneSendsSkill() {
     const skill = { id: uid(), name: 'Mở Zalo và gửi lời chào', platform: 'android' };
-    db.playbooks.push({ id: skill.id, title: skill.name, platform: 'android', steps: [], created_at: nowSec() });
+    db.playbooks.push({ id: skill.id, title: skill.name, platform: 'android', source: 'android', keywords: [], preferred_mode: 'android', steps: ['Mở Zalo', 'Gửi lời chào'], created_at: nowSec(), updated_at: nowSec() });
     emit({ type: 'mobile_skill', device: 'Pixel 8 (demo)', skill });
   },
   phoneClipboard() {
