@@ -152,3 +152,35 @@ def outgoing_skill_frames(store: Any, playbook_ids: Optional[List[str]] = None) 
             continue
         frames.append({"type": "skill_sync", "payload": {"source": "pc", "skill": dict(pb["android_skill"])}})
     return frames
+
+
+# ---------------------------------------------------------------- Điện thoại ra lệnh PC
+RUN_PREFIX = "[Chạy quy trình đã lưu: "
+
+
+def playbook_list_frame(store: Any) -> Dict[str, Any]:
+    """Gói ``playbook_list`` gửi danh sách playbook PC xuống điện thoại.
+
+    Điện thoại chỉ hiển thị và bấm "Chạy trên PC"; không bao giờ tự chạy chúng.
+    """
+    items = []
+    for pb in store.list_playbooks():
+        if is_android_playbook(pb) or not pb.get("title"):
+            continue
+        items.append({
+            "id": str(pb.get("id") or ""),
+            "title": str(pb["title"])[:80],
+            "steps": [str(s) for s in (pb.get("steps") or [])][:8],
+            "mode": str(pb.get("preferred_mode") or "browser_cdp"),
+        })
+    return {"type": "playbook_list", "payload": {"source": "pc", "playbooks": items}}
+
+
+def run_prompt_for(store: Any, playbook_id: str = "", title: str = "") -> Optional[str]:
+    """Câu lệnh để Agent PC chạy thẳng playbook (cùng cú pháp nút Chạy trên PC)."""
+    for pb in store.list_playbooks():
+        if is_android_playbook(pb):
+            continue
+        if (playbook_id and pb.get("id") == playbook_id) or (title and pb.get("title") == title):
+            return f"{RUN_PREFIX}{pb.get('title', '')}]"
+    return None

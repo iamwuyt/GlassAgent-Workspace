@@ -106,6 +106,23 @@ class StoreHelpers(unittest.TestCase):
         self.assertEqual(frames[0]["payload"]["skill"]["id"], "sk_custom_01")
 
 
+class PhoneToPc(unittest.TestCase):
+    def test_list_only_pc_playbooks(self):
+        store = FakeStore()
+        store.items = [PLAYBOOK, skill_sync.skill_to_playbook(ANDROID_SKILL)]
+        frame = skill_sync.playbook_list_frame(store)
+        self.assertEqual(frame["type"], "playbook_list")
+        self.assertEqual([p["id"] for p in frame["payload"]["playbooks"]], ["a1b2c3d4"])
+        self.assertEqual(frame["payload"]["playbooks"][0]["steps"][0], "Mở vnexpress.net")
+
+    def test_run_prompt(self):
+        store = FakeStore()
+        store.items = [PLAYBOOK, skill_sync.skill_to_playbook(ANDROID_SKILL)]
+        self.assertEqual(skill_sync.run_prompt_for(store, "a1b2c3d4"),
+                         "[Chạy quy trình đã lưu: Tổng hợp tin tức nhanh]")
+        self.assertIsNone(skill_sync.run_prompt_for(store, "and_sk_custom_01"))
+
+
 class RealConfigStore(unittest.TestCase):
     def test_android_playbook_hidden_from_pc_agent(self):
         try:
