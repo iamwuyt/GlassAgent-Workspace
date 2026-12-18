@@ -189,6 +189,20 @@ export const api = {
       body: JSON.stringify({ decision }),
     }),
   resumeQuota: () => request('/api/agent/resume', { method: 'POST' }),
+  mobileStatus: () => request('/api/mobile/status'),
+  updateMobileSettings: (patch) =>
+    request('/api/mobile/settings', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+  regenerateMobileToken: () => request('/api/mobile/token/regenerate', { method: 'POST' }),
+  mobileSend: (type, payload = {}, deviceId = null) =>
+    request('/api/mobile/send', {
+      method: 'POST',
+      body: JSON.stringify({ type, payload, device_id: deviceId }),
+    }),
+  mobilePushPlaybooks: () => request('/api/mobile/push-playbooks', { method: 'POST' }),
+  mobileCameraLatest: () => request('/api/mobile/camera/latest'),
 };
 
 export function createAgentSocket(onMessage, onStatusChange) {
