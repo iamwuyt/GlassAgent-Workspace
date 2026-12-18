@@ -228,6 +228,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "glass_prismatic_rim": True,
         "glass_always_on_top": False,
         "glass_sound": True,
+        "key_roles_enabled": False,
+        "coordinator_key": "",
     },
     "always_allowed_actions": [],
     "mcp_servers": [],

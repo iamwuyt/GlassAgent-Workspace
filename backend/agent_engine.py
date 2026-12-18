@@ -18,6 +18,7 @@ from computer_use import capture_screen_base64, describe_action, execute_action
 from config_store import ConfigStore
 from file_analyzer import analyze_attachment
 from folder_agent import build_folder_context, export_result_file
+import key_roles
 from llm_providers import MultiProviderLLM, NoApiKeyError, QuotaLimitError
 from mcp_manager import MCPManager
 
@@ -912,6 +913,8 @@ class AgentEngine:
                 return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx}."}
 
             cdp_tag = f"{res['meta']['provider']}/{res['meta']['model']}"
+            if res["meta"].get("key_role"):
+                cdp_tag += f" · key {res['meta'].get('key_label', '')}"
             decision = _extract_json(res["text"])
             thought = decision.get("thought", "")
 
@@ -1773,10 +1776,20 @@ class AgentEngine:
                         ensure_ascii=False,
                     )
 
+                kr_hint = ""
+                if key_roles.is_enabled(self.store.config):
+                    n_sub = len(key_roles.subagent_pool(self.store.config))
+                    if n_sub >= 2:
+                        kr_hint = (
+                            f"\n\n[PHÂN VAI THEO API KEY] Bạn là key Điều phối; đang có {n_sub} key Sub-Agent riêng. "
+                            f"Mỗi nhánh trong \"subtasks\" chạy song song trên 1 key riêng, tối đa "
+                            f"{key_roles.max_parallel_subtasks(self.store.config)} nhánh. Ưu tiên \"parallel_subagents\" "
+                            "khi yêu cầu tách được thành các phần độc lập."
+                        )
                 coord_res = await self._call_with_quota_pause(
                     role="coordinator",
                     system_prompt=COORDINATOR_SYSTEM_PROMPT,
-                    user_prompt=user_prompt + mem_hint + pb_hint,
+                    user_prompt=user_prompt + mem_hint + pb_hint + kr_hint,
                     emit=emit,
                 )
                 if not coord_res or self._stop_event.is_set():
@@ -1801,7 +1814,7 @@ class AgentEngine:
                 return
 
             if mode == "parallel_subagents" and plan_data.get("subtasks"):
-                subtasks = list(plan_data.get("subtasks") or [])[:4]
+                subtasks = list(plan_data.get("subtasks") or [])[: key_roles.max_parallel_subtasks(self.store.config)]
                 handoff = plan_data.get("handoff_message") or f"Chia {len(subtasks)} nhánh Sub-Agent chạy song song!"
                 await self._push_agent_message(
                     session_id,
@@ -1848,6 +1861,8 @@ class AgentEngine:
                     raw_url = str(st.get("initial_url") or "").strip()
                     st_url = raw_url if raw_url.startswith(("http://", "https://")) else "about:blank"
                     tab_cdp = None
+                    # Gán key Sub-Agent riêng cho nhánh này (chỉ có tác dụng khi bật Phân vai theo API key)
+                    slot_token = key_roles.set_subagent_slot(idx)
                     try:
                         tab_cdp = await self.cdp.spawn_tab_client(st_url)
                         sub_hist: List[str] = []
@@ -1866,6 +1881,7 @@ class AgentEngine:
                     except Exception as exc:
                         return f"[{st_name}]: Lỗi - {exc}"
                     finally:
+                        key_roles.reset_subagent_slot(slot_token)
                         if tab_cdp and tab_cdp._active_target_id:
                             await self.cdp.close_tab(tab_cdp._active_target_id)
 
@@ -1929,16 +1945,21 @@ class AgentEngine:
 
             # Adaptive execution loop: supports mid-run replanning & cross-mode switching
             while not self._stop_event.is_set():
-                if mode == "browser_cdp":
-                    outcome = await self._run_browser_cdp_loop(
-                        session_id, user_prompt, plan, autonomy_mode, history_lines, emit
-                    )
-                else:
-                    if self.store.config["settings"].get("auto_minimize_to_pill", True):
-                        await asyncio.sleep(0.45)
-                    outcome = await self._run_vision_loop(
-                        session_id, user_prompt, plan, autonomy_mode, history_lines, emit
-                    )
+                # Agent thực thi (Chrome CDP / Vision) là Sub-Agent 1 khi bật Phân vai theo API key
+                worker_token = key_roles.set_subagent_slot(0)
+                try:
+                    if mode == "browser_cdp":
+                        outcome = await self._run_browser_cdp_loop(
+                            session_id, user_prompt, plan, autonomy_mode, history_lines, emit
+                        )
+                    else:
+                        if self.store.config["settings"].get("auto_minimize_to_pill", True):
+                            await asyncio.sleep(0.45)
+                        outcome = await self._run_vision_loop(
+                            session_id, user_prompt, plan, autonomy_mode, history_lines, emit
+                        )
+                finally:
+                    key_roles.reset_subagent_slot(worker_token)
 
                 if outcome["status"] == "done":
                     final_summary = outcome.get("summary", "")

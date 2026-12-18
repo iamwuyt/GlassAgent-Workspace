@@ -29,6 +29,7 @@ import {
 import { api } from '../services/api';
 import BackupRestoreCard from './BackupRestoreCard';
 import MobileBridgeCard from './MobileBridgeCard';
+import KeyRolesCard from './KeyRolesCard';
 import { effectiveMaterial, getSystemInfo, supportsSeeThroughGlass } from '../utils/system';
 
 const SKILL_CONVERTER_PROMPT = `Hãy đóng vai Kỹ sư chuyển đổi Skill cho GlassAgent (Windows 10/11 Desktop Agent).
@@ -558,7 +559,7 @@ export default function SettingsModal({
               </div>
               <div className="settings-pane-sub">
                 {tab === 'keys' && 'Kết nối nhà cung cấp AI, kiểm tra key và xem danh sách model sẵn có.'}
-                {tab === 'roles' && 'Chọn model tối ưu cho từng vai trò: Trò chuyện, Tìm kiếm, Tạo ảnh, Code và Agent.'}
+                {tab === 'roles' && 'Chọn model cho từng vai trò, hoặc phân vai theo API key: 1 key Điều phối, các key còn lại làm Sub-Agent.'}
                 {tab === 'usage' && 'Theo dõi tổng lượt gọi Free và Trả phí theo từng ngày, key và model.'}
                 {tab === 'appearance' && 'Tùy chỉnh chủ đề nền, hiệu ứng kính và âm thanh phản hồi.'}
                 {tab === 'safety' && 'Chọn chế độ AI, mức độ tự chủ và giới hạn an toàn khi thực thi.'}
@@ -871,6 +872,7 @@ export default function SettingsModal({
             ];
             return (
               <>
+                <KeyRolesCard config={config} onPatch={handleSettingPatch} />
                 {roleDefs.map((rd) => {
                   const roleVal = config.model_roles?.[rd.key] || rd.fallback;
                   const cachedModels = config.providers?.[roleVal.provider]?.cached_models || [];
