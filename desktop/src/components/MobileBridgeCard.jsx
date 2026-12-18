@@ -95,7 +95,7 @@ export default function MobileBridgeCard({ playbooks = [] }) {
   async function pushPlaybooks() {
     try {
       const res = await api.mobilePushPlaybooks();
-      setMsg(`Đã gửi ${res.skills} Kĩ Năng xuống điện thoại.`);
+      setMsg(`Đã gửi danh sách ${res.playbooks} quy trình PC để điện thoại bấm chạy trên PC.`);
       setErr('');
     } catch (e) {
       setErr(e.message);
@@ -272,7 +272,7 @@ export default function MobileBridgeCard({ playbooks = [] }) {
               <Send size={12} /> Chạy Agent trên điện thoại
             </button>
             <button className="mini-btn" onClick={pushPlaybooks} disabled={playbooks.length === 0}>
-              <BookOpen size={12} /> Gửi {playbooks.length} Skill sang điện thoại
+              <BookOpen size={12} /> Cập nhật danh sách quy trình trên điện thoại
             </button>
           </div>
           <div style={{ display: 'flex', gap: 6 }}>

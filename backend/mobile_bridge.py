@@ -33,6 +33,8 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
 StartAgentFn = Callable[[str], Awaitable[Dict[str, Any]]]
 SkillHandlerFn = Callable[[Dict[str, Any]], Any]
+# Trả về các gói (type, payload) gửi cho điện thoại ngay sau khi ghép nối.
+WelcomeFramesFn = Callable[[], List[Dict[str, Any]]]
 
 DEFAULT_PORT = 3777
 AUTH_TIMEOUT_SEC = 10.0
@@ -42,7 +44,7 @@ MAX_CLIPBOARD_CHARS = 100_000
 MAX_CAMERA_B64 = 4 * 1024 * 1024
 
 # Loại gói tin PC được phép chủ động gửi xuống điện thoại qua API nội bộ.
-OUTBOUND_TYPES = {"clipboard_sync", "skill_sync", "agent_dispatch", "file_push"}
+OUTBOUND_TYPES = {"clipboard_sync", "skill_sync", "agent_dispatch", "file_push", "playbook_list"}
 
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "enabled": True,
@@ -205,11 +207,13 @@ class MobileBridge:
         emit: EmitFn,
         start_agent: Optional[StartAgentFn] = None,
         skill_handler: Optional[SkillHandlerFn] = None,
+        welcome_frames: Optional[WelcomeFramesFn] = None,
     ) -> None:
         self.data_dir = Path(data_dir)
         self.emit = emit
         self.start_agent = start_agent
         self.skill_handler = skill_handler
+        self.welcome_frames = welcome_frames
         self.settings_file = self.data_dir / "mobile_bridge.json"
         self.settings: Dict[str, Any] = dict(DEFAULT_SETTINGS)
         self.token = ""
@@ -467,6 +471,13 @@ class MobileBridge:
         self.clients[client.id] = client
         await client.send("auth_ok", {"pcName": self.pc_name(), "deviceId": client.id, "serverTime": int(time.time() * 1000)})
         await self._emit_log(f"Đã ghép nối {client.device_name} ({remote})")
+        if self.welcome_frames:
+            try:
+                for fr in await asyncio.to_thread(self.welcome_frames):
+                    if fr.get("type") in OUTBOUND_TYPES:
+                        await client.send(fr["type"], fr.get("payload") or {})
+            except Exception as exc:
+                await self._emit_log(f"Không gửi được dữ liệu đầu: {str(exc)[:120]}")
         await self._emit_status()
         ping_task = asyncio.create_task(self._server_ping(client))
         try:
