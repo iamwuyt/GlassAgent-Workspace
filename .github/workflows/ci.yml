@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend Python (lint + import)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Cai dat thu vien
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt ruff
+      - name: Lint (loi cu phap, ten chua dinh nghia)
+        run: ruff check --select E9,F63,F7,F82 --output-format github .
+      - name: Bien dich tat ca file .py
+        run: python -m compileall -q .
+      - name: Import kiem tra backend
+        env:
+          PYTHONUTF8: "1"
+        run: python -c "import main; assert main.app is not None; print('Backend import OK:', main.app.title)"
+
+  desktop:
+    name: Desktop (Vite build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Cai dat thu vien
+        run: npm install --no-audit --no-fund
+      - name: Build giao dien
+        run: npm run build:vite
