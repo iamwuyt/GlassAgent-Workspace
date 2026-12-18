@@ -24,6 +24,7 @@ Ký hiệu cột "Ai làm": **A** = Android, **P** = PC. Chỗ nào hai bên l�
 | Bind | PC nghe `0.0.0.0` (mọi card mạng). API nội bộ của PC vẫn chỉ ở `127.0.0.1:8765` |
 | Kích thước frame tối đa | PC nhận tối đa 16 MB/frame |
 | Mã hoá văn bản | UTF-8, JSON |
+| Cleartext trên Android | Manifest có `android:usesCleartextTraffic="true"` nên OkHttp cho phép `ws://` |
 | Số điện thoại cùng lúc | PC chấp nhận nhiều điện thoại; mỗi máy có `deviceId` riêng |
 
 ### 1.1. Vòng đời một kết nối
@@ -409,12 +410,11 @@ Không đi qua mạng LAN, chỉ để giao diện PC điều khiển cầu nố
 
 | # | Vấn đề | Ảnh hưởng | Đề xuất |
 | --- | --- | --- | --- |
-| 1 | Android `targetSdk 35` chưa cho phép cleartext (`usesCleartextTraffic` / `networkSecurityConfig`) | OkHttp chặn `ws://`, **không kết nối được** | thêm network security config cho phép cleartext |
-| 2 | Android coi là đã kết nối trước `auth_ok`, bỏ qua `auth_error` và mã `4401` | token sai vẫn hiện "Đã kết nối" một lúc | đợi `auth_ok`; xử lý `auth_error` |
-| 3 | Android chưa đọc `hosts` trong QR, chưa tìm PC qua UDP | PC nhiều card mạng có thể sai IP | thử lần lượt `hosts`, thêm nút "Tìm PC" |
-| 4 | Không tự kết nối lại | rớt Wi-Fi là mất kết nối | thử lại có giãn cách (1, 2, 4… tối đa 30 s) |
-| 5 | Token đi dạng rõ trong LAN | ai nghe lén LAN lấy được token | chấp nhận cho LAN gia đình; về sau dùng `wss://` |
-| 6 | `file_push` chưa có nội dung | không gửi được tệp | xem 4.10 |
-| 7 | `remote_voice_cmd target:"input"` chưa làm | — | — |
-| 8 | Không có gói báo trạng thái Agent điện thoại về PC | PC không biết lệnh chạy xong chưa | thêm `agent_status {state, title, roundsDone}` |
-| 9 | Đồng bộ API Key (có trong spec) chưa có gói | — | cần thiết kế mã hoá trước khi làm |
+| 1 | Android coi là đã kết nối trước `auth_ok`, bỏ qua `auth_error` và mã `4401` | token sai vẫn hiện "Đã kết nối" một lúc | đợi `auth_ok`; xử lý `auth_error` |
+| 2 | Android chưa đọc `hosts` trong QR, chưa tìm PC qua UDP | PC nhiều card mạng có thể sai IP | thử lần lượt `hosts`, thêm nút "Tìm PC" |
+| 3 | Không tự kết nối lại | rớt Wi-Fi là mất kết nối | thử lại có giãn cách (1, 2, 4… tối đa 30 s) |
+| 4 | Token đi dạng rõ trong LAN | ai nghe lén LAN lấy được token | chấp nhận cho LAN gia đình; về sau dùng `wss://` |
+| 5 | `file_push` chưa có nội dung | không gửi được tệp | xem 4.10 |
+| 6 | `remote_voice_cmd target:"input"` chưa làm | — | — |
+| 7 | Không có gói báo trạng thái Agent điện thoại về PC | PC không biết lệnh chạy xong chưa | thêm `agent_status {state, title, roundsDone}` |
+| 8 | Đồng bộ API Key (có trong spec) chưa có gói | — | cần thiết kế mã hoá trước khi làm |
