@@ -6,7 +6,8 @@ Tài liệu mô tả mọi gói tin trao đổi giữa **GlassAgent Desktop (PC)
 | --- | --- | --- |
 | Android | `bridge/PcLanWebSocketClient.kt`, `bridge/ClipboardSyncManager.kt`, `bridge/RemoteMicCamStreamer.kt`, `data/SkillRepository.kt`, `agent/HybridRunner.kt` | đã có trên nhánh chính |
 | Android | gửi Kĩ Năng lên PC (`pushSkill`), nhận `playbook_list`, nút "Chạy trên PC" | PR Android #3, chưa merge |
-| PC | `backend/mobile_bridge.py` (server WS, UDP tìm PC, QR) + API `/api/mobile/*` | PR PC #4, chưa merge |
+| PC | `backend/mobile_bridge.py` (server WS, UDP tìm PC, QR) + API `/api/mobile/*` | PR PC #4, **đã merge** |
+| Android | thử mọi IP trong QR, tìm PC qua UDP, chờ `auth_ok` (`bridge/PairingCodec.kt`) | PR Android #4, chưa merge |
 | PC | `backend/skill_sync.py` (lưu Kĩ Năng điện thoại, danh sách playbook, lệnh chạy chéo) | PR PC #3, chưa merge |
 
 **Nguyên tắc (Quýt chốt):** mỗi máy chỉ chạy việc của mình và ra lệnh chéo cho máy kia. Playbook PC (computer use, Chrome) không bao giờ được chuyển thành Kĩ Năng điện thoại; Kĩ Năng điện thoại (chạm/vuốt qua Trợ năng) không bao giờ chạy trên PC.
@@ -64,7 +65,7 @@ Android                                            PC
 | `4400` | P | Gói đầu tiên không phải JSON, hoặc không có gói nào trong 10 s | Thử lại |
 | `4401` | P | Token sai/thiếu, gói đầu không phải `auth_hello`, hoặc PC vừa tạo token mới | Xoá QR đã lưu, yêu cầu quét lại |
 
-⚠️ Android hiện không đọc mã đóng: mọi trường hợp đều hiện "Đã ngắt kết nối" hoặc "Mất kết nối".
+Android (PR A#4) hiện "Sai mã ghép nối. Hãy quét lại mã QR trên PC." khi nhận `4401` hoặc `auth_error`; các mã khác hiện "Đã ngắt kết nối". Bản Android trên nhánh chính chưa đọc mã đóng.
 
 ### 1.3. Khung gói tin
 
@@ -101,16 +102,18 @@ Thời gian (`ts`, `timestamp`, `serverTime`) luôn là **epoch mili giây** (s�
 | `port` | int | không | Cổng WS, mặc định 3777; ngoài 1–65535 → từ chối | có |
 | `token` | string | có | Mã ghép nối, 32 ký tự urlsafe, lưu trong `mobile_bridge.json` của PC | có |
 | `pcName` | string | không | Tên hiển thị; mặc định = `host` | có |
-| `hosts` | string[] | không | **Mọi** IPv4 LAN của PC (Wi-Fi, dây, hotspot), IP private đứng trước | ⚠️ chưa (dự kiến: thử lần lượt từng IP) |
+| `hosts` | string[] | không | **Mọi** IPv4 LAN của PC (Wi-Fi, dây, hotspot), IP private đứng trước | PR A#4: thử `host` rồi lần lượt từng IP trong `hosts` |
 
 - QR được nén không khoảng trắng (`separators=(",",":")`).
-- Android lưu **nguyên chuỗi QR** (`lastPairing`) để nút "Kết nối lại" dùng.
+- Android lưu chuỗi QR (`lastPairing`) để nút "Kết nối lại" dùng. PR A#4: nếu kết nối được nhờ tìm UDP, Android ghi lại QR với IP vừa thành công đứng đầu `hosts` để lần sau thử trước.
+- PR A#4: mỗi IP được thử tối đa ~4,5 giây (connect timeout 4 s). Hết IP mà không mở được thì chuyển sang tìm PC qua UDP (2.2).
+- Với PR A#4, `host` có thể rỗng nếu `hosts` có ít nhất một IP.
 - Người dùng có thể dán chuỗi JSON này bằng tay thay cho quét.
 - Token chỉ đổi khi bấm "Tạo mã mới" trên PC; lúc đó mọi điện thoại đang kết nối bị đóng `4401`.
 
-### 2.2. Tìm PC bằng UDP broadcast (chỉ PC đã làm)
+### 2.2. Tìm PC bằng UDP broadcast
 
-**Android → PC** (UDP tới `255.255.255.255:3778` hoặc broadcast của subnet):
+**Android → PC** (PR A#4, UDP tới cổng `port+1` của các địa chỉ: `255.255.255.255`, broadcast của mọi card mạng đang bật trên điện thoại, và `a.b.c.255` đoán từ từng IP trong QR):
 
 ```
 GLASSAGENT_DISCOVER
@@ -134,7 +137,8 @@ Byte thô ASCII; PC chỉ kiểm tra **tiền tố** `GLASSAGENT_DISCOVER`, ph�
 
 - Không có khung `{type,payload}` ở đây, đây là JSON phẳng.
 - Nếu PC không mở được cổng UDP thì chỉ tắt tính năng này; QR vẫn dùng được.
-- ⚠️ Android chưa gửi gói tìm PC.
+- Android chờ trả lời 1,5 giây, gom mọi `discover_reply`, thêm IP nguồn của gói UDP lên đầu danh sách, rồi thử mở WebSocket tới từng IP **với token cũ trong QR**. Không IP nào được → "Không tìm thấy <pcName>. Kiểm tra PC và điện thoại cùng mạng Wi-Fi, hoặc quét lại mã QR."
+- Chỉ chạy khi mọi IP trong QR đều thất bại; chưa có nút "Tìm PC" riêng.
 
 ---
 
@@ -143,8 +147,8 @@ Byte thô ASCII; PC chỉ kiểm tra **tiền tố** `GLASSAGENT_DISCOVER`, ph�
 | `type` | Hướng | Tần suất | A gửi | A nhận | P gửi | P nhận |
 | --- | --- | --- | --- | --- | --- | --- |
 | `auth_hello` | A → P | 1 lần khi mở socket | ✅ | — | — | ✅ |
-| `auth_ok` | P → A | 1 lần sau xác thực | — | ⚠️ bỏ qua | ✅ | — |
-| `auth_error` | P → A | 1 lần, ngay trước `4401` | — | ⚠️ bỏ qua | ✅ | — |
+| `auth_ok` | P → A | 1 lần sau xác thực | — | PR A#4 | ✅ | — |
+| `auth_error` | P → A | 1 lần, ngay trước `4401` | — | PR A#4 | ✅ | — |
 | `ping` | 2 chiều | A: 4 s; P: 10 s | ✅ | ✅ trả `pong` | ✅ | ✅ trả `pong` |
 | `pong` | 2 chiều | trả lời `ping` | ✅ | ✅ đo trễ | ✅ | ✅ đo trễ |
 | `clipboard_sync` | 2 chiều | khi clipboard đổi | ✅ | ✅ | ✅ | ✅ |
@@ -178,7 +182,7 @@ Byte thô ASCII; PC chỉ kiểm tra **tiền tố** `GLASSAGENT_DISCOVER`, ph�
 
 Gửi `auth_hello` lần nữa trong cùng kết nối: PC trả lại `auth_ok` (không có `serverTime`), không kiểm tra lại token.
 
-⚠️ Android đặt trạng thái "Đã kết nối" và bật đồng bộ clipboard **ngay khi socket mở**, chưa đợi `auth_ok`. Đề xuất: chỉ coi là đã kết nối khi nhận `auth_ok`.
+Android (PR A#4) chỉ báo "Đã kết nối", bắt đầu gửi `ping` và bật đồng bộ clipboard **sau khi nhận `auth_ok`**. Để chạy được với PC bản cũ không gửi `auth_ok`, nếu sau **3 giây** socket vẫn mở mà chưa có `auth_ok` thì Android vẫn coi là đã kết nối. Bản Android trên nhánh chính chưa chờ `auth_ok`.
 
 ### 4.2. `auth_ok` — PC → Android
 
@@ -192,6 +196,8 @@ Gửi `auth_hello` lần nữa trong cùng kết nối: PC trả lại `auth_ok`
 | `deviceId` | string | id PC gán cho điện thoại này trong phiên; đổi mỗi lần kết nối |
 | `serverTime` | int | đồng hồ PC, dùng để ước lượng lệch giờ; vắng mặt nếu là phản hồi `auth_hello` lặp |
 
+Android (PR A#4) dùng `pcName` này thay tên trong QR. `deviceId` và `serverTime` chưa dùng.
+
 ### 4.3. `auth_error` — PC → Android
 
 ```json
@@ -202,7 +208,7 @@ Gửi `auth_hello` lần nữa trong cùng kết nối: PC trả lại `auth_ok`
 | --- | --- | --- |
 | `message` | string | câu tiếng Việt có thể hiện thẳng cho người dùng |
 
-Luôn đi kèm đóng `4401` ngay sau đó.
+Luôn đi kèm đóng `4401` ngay sau đó. Android (PR A#4) hiện `message` cho người dùng, đóng socket và **không** thử IP khác hay tìm UDP nữa.
 
 ### 4.4. `ping` / `pong` — hai chiều
 
@@ -419,11 +425,11 @@ Gửi danh sách playbook PC để điện thoại **xem và ra lệnh PC chạy
 
 - PC bỏ khỏi danh sách các playbook `platform:"android"` (Kĩ Năng điện thoại) và playbook không có tiêu đề.
 - Android giữ danh sách trong bộ nhớ (không lưu xuống máy), hiện thẻ "Quy trình trên PC" với nút "Chạy trên PC" → gửi `remote_voice_cmd` (xem 4.6).
-- ⚠️ Hàm tạo gói (`playbook_list_frame`) đã có nhưng chưa được gọi ở server `/mobile-bridge` (PR P#4). Đề xuất: gửi ngay sau `auth_ok` và mỗi khi playbook PC thay đổi.
+- ⚠️ Hàm tạo gói (`playbook_list_frame`) đã có nhưng chưa được gọi ở server `/mobile-bridge` (đã merge từ PR P#4). Đề xuất: gửi ngay sau `auth_ok` và mỗi khi playbook PC thay đổi.
 
 ---
 
-## 5. Phía PC: cài đặt, API nội bộ và sự kiện giao diện (PR PC #4)
+## 5. Phía PC: cài đặt, API nội bộ và sự kiện giao diện
 
 Không đi qua mạng LAN, chỉ để giao diện PC điều khiển cầu nối.
 
@@ -446,8 +452,8 @@ Không đi qua mạng LAN, chỉ để giao diện PC điều khiển cầu nố
 
 | # | Vấn đề | Ảnh hưởng | Đề xuất |
 | --- | --- | --- | --- |
-| 1 | Android coi là đã kết nối trước `auth_ok`, bỏ qua `auth_error` và mã `4401` | token sai vẫn hiện "Đã kết nối" một lúc | đợi `auth_ok`; xử lý `auth_error` |
-| 2 | Android chưa đọc `hosts` trong QR, chưa tìm PC qua UDP | PC nhiều card mạng có thể sai IP | thử lần lượt `hosts`, thêm nút "Tìm PC" |
+| 1 | Android chỉ thử IP và chờ `auth_ok` sau khi PR A#4 được merge | trước đó: token sai vẫn hiện "Đã kết nối" một lúc; PC nhiều card mạng có thể sai IP | merge PR A#4 |
+| 2 | Chưa có nút "Tìm PC" riêng; UDP chỉ chạy khi mọi IP trong QR hỏng | — | thêm nút nếu cần |
 | 3 | Không tự kết nối lại | rớt Wi-Fi là mất kết nối | thử lại có giãn cách (1, 2, 4… tối đa 30 s) |
 | 4 | Token đi dạng rõ trong LAN | ai nghe lén LAN lấy được token | chấp nhận cho LAN gia đình; về sau dùng `wss://` |
 | 5 | `file_push` chưa có nội dung | không gửi được tệp | xem 4.10 |
