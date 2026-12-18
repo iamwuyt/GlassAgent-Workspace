@@ -8,6 +8,7 @@ Tài liệu mô tả mọi gói tin trao đổi giữa **GlassAgent Desktop (PC)
 | Android | gửi Kĩ Năng lên PC (`pushSkill`), nhận `playbook_list`, nút "Chạy trên PC" | PR Android #3, chưa merge |
 | PC | `backend/mobile_bridge.py` (server WS, UDP tìm PC, QR) + API `/api/mobile/*` | PR PC #4, **đã merge** |
 | Android | thử mọi IP trong QR, tìm PC qua UDP, chờ `auth_ok` (`bridge/PairingCodec.kt`) | PR Android #4, chưa merge |
+| PC | gửi `playbook_list` khi ghép nối và khi playbook đổi; API ra lệnh điện thoại chạy Kĩ Năng | PR PC #5, chưa merge (cần cả PR PC #3) |
 | PC | `backend/skill_sync.py` (lưu Kĩ Năng điện thoại, danh sách playbook, lệnh chạy chéo) | PR PC #3, chưa merge |
 
 **Nguyên tắc (Quýt chốt):** mỗi máy chỉ chạy việc của mình và ra lệnh chéo cho máy kia. Playbook PC (computer use, Chrome) không bao giờ được chuyển thành Kĩ Năng điện thoại; Kĩ Năng điện thoại (chạm/vuốt qua Trợ năng) không bao giờ chạy trên PC.
@@ -42,6 +43,7 @@ Android                                            PC
   |                                                 |  JSON hỏng / quá 10 s:
   |                                                 |  → close 4400
   |<--- auth_ok {pcName, deviceId, serverTime} -----|  đúng token
+  |<--- playbook_list {playbooks} -----------------|  ngay sau auth_ok (PR P#5)
   |                                                 |
   |---- ping {ts}  (mỗi 4 s) ---------------------->|
   |<--- pong {ts} ----------------------------------|
@@ -155,7 +157,7 @@ Byte thô ASCII; PC chỉ kiểm tra **tiền tố** `GLASSAGENT_DISCOVER`, ph�
 | `remote_voice_cmd` | A → P | mỗi câu nói, hoặc nút "Chạy trên PC" | ✅ | — | — | ✅ |
 | `remote_camera_frame` | A → P | ≤ 5 khung/s | ✅ | — | — | ✅ |
 | `skill_sync` | 2 chiều | theo thao tác người dùng | PR A#3 | ✅ | ✅ (chỉ gửi trả Kĩ Năng gốc từ điện thoại) | ✅ |
-| `playbook_list` | P → A | khi danh sách playbook PC cần cập nhật | — | PR A#3 | PR P#3 (⚠️ chưa nối vào server) | — |
+| `playbook_list` | P → A | sau `auth_ok`, và mỗi khi lưu/xoá playbook | — | PR A#3 | PR P#3 + P#5 | — |
 | `agent_dispatch` | P → A | theo thao tác người dùng | — | ✅ | ✅ | — |
 | `file_push` | P → A | theo thao tác người dùng | — | ⚠️ chỉ log tên | qua API (chưa có UI) | — |
 
@@ -425,7 +427,9 @@ Gửi danh sách playbook PC để điện thoại **xem và ra lệnh PC chạy
 
 - PC bỏ khỏi danh sách các playbook `platform:"android"` (Kĩ Năng điện thoại) và playbook không có tiêu đề.
 - Android giữ danh sách trong bộ nhớ (không lưu xuống máy), hiện thẻ "Quy trình trên PC" với nút "Chạy trên PC" → gửi `remote_voice_cmd` (xem 4.6).
-- ⚠️ Hàm tạo gói (`playbook_list_frame`) đã có nhưng chưa được gọi ở server `/mobile-bridge` (đã merge từ PR P#4). Đề xuất: gửi ngay sau `auth_ok` và mỗi khi playbook PC thay đổi.
+- **PC gửi khi nào (PR P#5):** (1) ngay sau `auth_ok`, trước mọi gói khác trừ `auth_ok`; (2) tới mọi điện thoại đang kết nối mỗi khi lưu hoặc xoá playbook trên PC; (3) khi gọi `POST /api/mobile/push-playbooks`.
+- PC tự thêm `source:"pc"` nếu thiếu.
+- Cần cả PR P#3 (có `skill_sync.py`) và PR P#5; thiếu P#3 thì PC không gửi gói này, không báo lỗi.
 
 ---
 
@@ -441,7 +445,8 @@ Không đi qua mạng LAN, chỉ để giao diện PC điều khiển cầu nố
 | `PUT /api/mobile/settings` | đổi cài đặt; đổi cổng/bật tắt thì khởi động lại server |
 | `POST /api/mobile/token/regenerate` | tạo token mới, đóng mọi điện thoại bằng `4401` |
 | `POST /api/mobile/send` `{type,payload,device_id?}` | gửi gói `clipboard_sync` / `skill_sync` / `agent_dispatch` / `file_push`; không có điện thoại → 409 |
-| `POST /api/mobile/push-playbooks` | gửi `skill_sync` cho mọi playbook (với PR P#3: chỉ gửi trả Kĩ Năng gốc từ điện thoại; tên API nên đổi cho đúng) |
+| `POST /api/mobile/push-playbooks` | (PR P#5) gửi `playbook_list` rồi gửi trả mọi Kĩ Năng điện thoại đã lưu bằng `skill_sync`; trả `{ok, playbooks, skills}` |
+| `POST /api/mobile/run-on-phone/{playbook_id}` | (PR P#5) gửi `agent_dispatch {skillId}` cho playbook `platform:"android"`; playbook PC thường → lỗi |
 | `GET /api/mobile/camera/latest` | khung camera mới nhất |
 
 **Sự kiện PC đẩy lên giao diện** qua `/ws/agent`: `mobile_status`, `mobile_log`, `mobile_clipboard`, `mobile_voice`, `mobile_camera_frame`, `mobile_skill`.
@@ -460,4 +465,4 @@ Không đi qua mạng LAN, chỉ để giao diện PC điều khiển cầu nố
 | 6 | `remote_voice_cmd target:"input"` chưa làm | — | — |
 | 7 | Không có gói báo trạng thái Agent điện thoại về PC | PC không biết lệnh chạy xong chưa | thêm `agent_status {state, title, roundsDone}` |
 | 8 | Đồng bộ API Key (có trong spec) chưa có gói | — | cần thiết kế mã hoá trước khi làm |
-| 9 | `playbook_list` chưa được server gửi; chạy playbook PC dựa vào khớp `title` chính xác | đổi tên playbook giữa chừng thì lệnh không chạy | gửi lại danh sách khi đổi; về sau thêm gói `run_playbook {id}` |
+| 9 | Chạy playbook PC từ điện thoại dựa vào khớp `title` chính xác | đổi tên playbook mà điện thoại chưa nhận danh sách mới thì lệnh không chạy | PR P#5 đã gửi lại danh sách khi lưu/xoá; về sau có thể thêm gói `run_playbook {id}` |
