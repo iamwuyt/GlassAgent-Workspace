@@ -25,6 +25,7 @@ import {
   Clock,
   Sparkles,
   Smartphone,
+  Users,
 } from 'lucide-react';
 import { api } from '../services/api';
 import BackupRestoreCard from './BackupRestoreCard';
@@ -513,6 +514,9 @@ export default function SettingsModal({
                 <span className="settings-nav-badge">{usageData.summary.today_calls_all_keys}</span>
               )}
             </button>
+            <button className={`settings-nav-btn ${tab === 'keyroles' ? 'active' : ''}`} onClick={() => setTab('keyroles')}>
+              <span className="settings-nav-label"><Users size={14} /> Phân vai Key</span>
+            </button>
 
             <div className="settings-nav-group">Trải nghiệm</div>
             <button className={`settings-nav-btn ${tab === 'appearance' ? 'active' : ''}`} onClick={() => setTab('appearance')}>
@@ -556,10 +560,11 @@ export default function SettingsModal({
                 {tab === 'schedules' && 'Lịch chạy tự động'}
                 {tab === 'mcp' && 'MCP Servers'}
                 {tab === 'mobile' && 'Kết nối điện thoại'}
+                {tab === 'keyroles' && 'Phân vai theo API key'}
               </div>
               <div className="settings-pane-sub">
                 {tab === 'keys' && 'Kết nối nhà cung cấp AI, kiểm tra key và xem danh sách model sẵn có.'}
-                {tab === 'roles' && 'Chọn model cho từng vai trò, hoặc phân vai theo API key: 1 key Điều phối, các key còn lại làm Sub-Agent.'}
+                {tab === 'roles' && 'Chọn model tối ưu cho từng vai trò: Trò chuyện, Tìm kiếm, Tạo ảnh, Code và Agent.'}
                 {tab === 'usage' && 'Theo dõi tổng lượt gọi Free và Trả phí theo từng ngày, key và model.'}
                 {tab === 'appearance' && 'Tùy chỉnh chủ đề nền, hiệu ứng kính và âm thanh phản hồi.'}
                 {tab === 'safety' && 'Chọn chế độ AI, mức độ tự chủ và giới hạn an toàn khi thực thi.'}
@@ -568,6 +573,7 @@ export default function SettingsModal({
                 {tab === 'schedules' && 'Hẹn giờ tự động chạy tác vụ hoặc theo dõi thay đổi trong thư mục.'}
                 {tab === 'mcp' && 'Kết nối thêm công cụ ngoài chuẩn Model Context Protocol.'}
                 {tab === 'mobile' && 'Quét mã QR bằng app GlassAgent Android để đồng bộ clipboard, Kĩ Năng và lệnh Agent qua Wi-Fi.'}
+                {tab === 'keyroles' && '1 key làm Điều phối, các key còn lại làm Sub-Agent. Áp dụng cho mọi tính năng: Trò chuyện, Tìm kiếm, Suy nghĩ, Tạo ảnh, Code và Agent.'}
               </div>
             </div>
 
@@ -872,7 +878,6 @@ export default function SettingsModal({
             ];
             return (
               <>
-                <KeyRolesCard config={config} onPatch={handleSettingPatch} />
                 {roleDefs.map((rd) => {
                   const roleVal = config.model_roles?.[rd.key] || rd.fallback;
                   const cachedModels = config.providers?.[roleVal.provider]?.cached_models || [];
@@ -1175,6 +1180,8 @@ export default function SettingsModal({
           )}
 
           {tab === 'mobile' && <MobileBridgeCard playbooks={playbooks} />}
+
+          {tab === 'keyroles' && <KeyRolesCard config={config} onPatch={handleSettingPatch} />}
 
           {tab === 'mcp' && (
             <div className="s-card">

@@ -14,6 +14,7 @@ Bật trong Cài đặt → Chia vai Model → "Phân vai theo API key".
 from __future__ import annotations
 
 import contextvars
+import itertools
 from typing import Any, Dict, List, Optional, Tuple
 
 # Các nhà cung cấp chat LLM có thể nhận vai (bỏ qua nhà cung cấp chỉ tạo ảnh).
@@ -24,6 +25,9 @@ TEXT_PROVIDERS = ("gemini", "groq", "openrouter", "mistral", "deepseek", "cloudf
 _subagent_slot: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar("glass_subagent_slot", default=None)
 
 KeyRef = Tuple[str, Dict[str, Any]]  # (provider, key_entry)
+
+# Lệnh gọi lẻ ngoài nhánh (chat, tìm kiếm, tạo ảnh, code...) được chia đều lần lượt cho các key Sub-Agent.
+_round_robin = itertools.count()
 
 
 def set_subagent_slot(slot: Optional[int]) -> contextvars.Token:
@@ -100,8 +104,9 @@ def route_keys(config: Dict[str, Any], role: str, auto_rotate: bool) -> Optional
 
     Ngoài nhánh Sub-Agent, role "coordinator" (lập kế hoạch, tổng hợp, đổi hướng) → key Điều phối,
     rồi (nếu tự đổi key) các key Sub-Agent.
-    Còn lại (trong nhánh Sub-Agent, vòng Chrome CDP/Vision, chat, code...) → key Sub-Agent của nhánh,
-    rồi các Sub-Agent khác, cuối cùng key Điều phối.
+    Còn lại (trong nhánh Sub-Agent, vòng Chrome CDP/Vision) → key Sub-Agent của nhánh; lệnh gọi lẻ
+    (chat, tìm kiếm, suy nghĩ, code, tạo ảnh, đọc ảnh/video) → lần lượt từng key Sub-Agent.
+    Sau đó thử các Sub-Agent khác, cuối cùng key Điều phối.
     """
     if not is_enabled(config):
         return None
@@ -121,7 +126,7 @@ def route_keys(config: Dict[str, Any], role: str, auto_rotate: bool) -> Optional
         # Chỉ có 1 key: Điều phối kiêm luôn Sub-Agent.
         return [coord] if coord else None
 
-    start = (slot or 0) % len(pool)
+    start = (slot if slot is not None else next(_round_robin)) % len(pool)
     rotated = pool[start:] + pool[:start]
     assigned, rest = rotated[0], rotated[1:]
     if not auto_rotate:
@@ -130,6 +135,22 @@ def route_keys(config: Dict[str, Any], role: str, auto_rotate: bool) -> Optional
     if coord:
         ordered.append(coord)
     return ordered
+
+
+def ordered_provider_keys(config: Dict[str, Any], provider: str, role: str = "work") -> Optional[List[Dict[str, Any]]]:
+    """Thứ tự key của 1 nhà cung cấp theo phân vai (cho tìm kiếm Google, tạo ảnh, đọc video...).
+
+    Trả về None khi không bật phân vai hoặc nhà cung cấp không có key nào trong phân vai → dùng thứ tự mặc định.
+    """
+    auto_rotate = bool((config.get("settings", {}) or {}).get("auto_rotate_until_done", True))
+    routed = route_keys(config, role, auto_rotate)
+    if not routed:
+        return None
+    picked = [entry for prov, entry in routed if prov == provider]
+    if not picked and not auto_rotate:
+        # Key được gán thuộc nhà cung cấp khác: vẫn cho dùng key của nhà cung cấp này theo thứ tự phân vai.
+        picked = [entry for prov, entry in route_keys(config, role, True) or [] if prov == provider]
+    return picked or None
 
 
 def describe(config: Dict[str, Any]) -> Dict[str, Any]:

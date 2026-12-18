@@ -1149,12 +1149,18 @@ class MultiProviderLLM:
                         targets.append((fb_prov, fb_model))
 
         # Phân vai theo API key (key Điều phối / key Sub-Agent) — xem key_roles.py
-        routed = None if media_base64 else key_roles.route_keys(self.store.config, role, auto_rotate)
+        routed = key_roles.route_keys(self.store.config, role, auto_rotate)
+        if routed and media_base64:
+            # Video/âm thanh chỉ Gemini đọc được: giữ thứ tự phân vai nhưng chỉ lấy key Gemini
+            gem_order = key_roles.ordered_provider_keys(self.store.config, "gemini", role)
+            routed = [("gemini", e) for e in gem_order] if gem_order else None
         attempts: List[Tuple[str, str, Dict[str, Any]]] = []
         if routed:
             routed = [x for x in routed if x[1].get("status") != "invalid"] or routed
             for r_provider, r_entry in routed:
-                r_model = primary_model if r_provider == primary_provider else self._pick_fallback_model(r_provider, effective_role)
+                r_model = primary_model if (r_provider == primary_provider and not (media_base64 and primary_provider != "gemini")) else self._pick_fallback_model(r_provider, effective_role)
+                if media_base64 and r_provider == "gemini" and not r_model:
+                    r_model = "gemini-2.5-flash"
                 if r_model:
                     attempts.append((r_provider, r_model, r_entry))
         if not attempts:
@@ -1352,7 +1358,7 @@ class MultiProviderLLM:
             user_keys = self.store.get_active_keys(provider)
             keys = user_keys if user_keys else [{"id": "no_key_free", "key": "0000000000" if provider == "aihorde" else ""}]
         else:
-            keys = self.store.get_active_keys(provider)
+            keys = key_roles.ordered_provider_keys(self.store.config, provider) or self.store.get_active_keys(provider)
             if not keys:
                 raise NoApiKeyError(
                     f"Chưa có API key nào cho provider '{provider}' (vai trò AI Tạo ảnh). Hãy mở Cài đặt → API Key & Model để thêm key, hoặc chọn Pollinations AI / AI Horde (Miễn phí · Không cần Key)."
@@ -1622,7 +1628,7 @@ class MultiProviderLLM:
                                 caption = "Pollinations đang giới hạn tốc độ miễn phí nên đã tự chuyển sang AI Horde" + (f" ({horde_m})" if horde_m and horde_m != "AI Horde" else "") + " miễn phí cho bạn."
                             except Exception:
                                 # Auto-fallback 2: Gemini image model nếu người dùng đã có Gemini key đang bật
-                                gem_keys = self.store.get_active_keys("gemini")
+                                gem_keys = key_roles.ordered_provider_keys(self.store.config, "gemini") or self.store.get_active_keys("gemini")
                                 gem_ok = False
                                 if gem_keys:
                                     gk = gem_keys[0].get("key") or gem_keys[0].get("api_key") or ""

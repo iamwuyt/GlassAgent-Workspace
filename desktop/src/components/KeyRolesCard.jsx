@@ -48,9 +48,10 @@ export default function KeyRolesCard({ config, onPatch }) {
         <input type="checkbox" checked={enabled} onChange={(e) => toggle(e.target.checked)} />
       </label>
       <div style={{ fontSize: 12, color: 'rgba(255,255,255,.78)' }}>
-        1 key làm Điều phối (lập kế hoạch, chia việc, tổng hợp kết quả). Các key còn lại làm Sub-Agent: mỗi nhánh
-        chạy song song dùng 1 key riêng nên không tranh hạn mức của nhau. Key hết hạn mức thì tự chuyển sang key
-        Sub-Agent khác (khi bật "Tự xoay key").
+        1 key làm Điều phối (lập kế hoạch, chia việc, đổi hướng, tổng hợp kết quả). Các key còn lại làm Sub-Agent:
+        trong Agent, mỗi nhánh chạy song song dùng 1 key riêng; với Trò chuyện, Tìm kiếm, Suy nghĩ, Tạo ảnh, Code và
+        đọc ảnh/video, mỗi lượt gọi lần lượt dùng từng key Sub-Agent để chia đều hạn mức. Key hết hạn mức thì tự
+        chuyển sang key Sub-Agent khác (khi bật "Tự xoay key").
       </div>
 
       {keys.length === 0 && (

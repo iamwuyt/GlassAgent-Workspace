@@ -1402,7 +1402,7 @@ class AgentEngine:
                                 search_q = f"{search_q} {' '.join(ctx_words)}"
                     await emit({"type": "status", "status": "running", "phase": "searching", "message": f"Đang tìm kiếm Google: {search_q[:54]}..."})
                     search_res = ""
-                    gem_keys = self.store.get_active_keys("gemini")
+                    gem_keys = key_roles.ordered_provider_keys(self.store.config, "gemini", "search") or self.store.get_active_keys("gemini")
                     if gem_keys:
                         for gk in gem_keys[:2]:
                             gem_cached = list(self.store.config.get("providers", {}).get("gemini", {}).get("cached_models") or [])
