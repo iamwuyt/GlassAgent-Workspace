@@ -1,137 +1,337 @@
-# Giao thức Mobile Bridge PC ⇄ Android (v1)
+# Giao thức Mobile Bridge PC ⇄ Android (v1, bản chi tiết)
 
-Tài liệu này mô tả kênh WebSocket LAN giữa GlassAgent Desktop (PC) và GlassAgent Android, rút ra từ code Android hiện tại (`bridge/PcLanWebSocketClient.kt`, `bridge/ClipboardSyncManager.kt`, `bridge/RemoteMicCamStreamer.kt`, `data/SkillRepository.kt`) và đối chiếu với spec gốc. Phía PC (GlassAgent-Workspace) **chưa có** server cho giao thức này; tài liệu là hợp đồng để PC làm theo.
+Tài liệu mô tả mọi gói tin trao đổi giữa **GlassAgent Desktop (PC)** và **GlassAgent Android** qua mạng LAN. Nguồn đối chiếu:
 
-## 1. Kết nối
+| Phía | Code | Trạng thái |
+| --- | --- | --- |
+| Android | `bridge/PcLanWebSocketClient.kt`, `bridge/ClipboardSyncManager.kt`, `bridge/RemoteMicCamStreamer.kt`, `data/SkillRepository.kt`, `agent/HybridRunner.kt` | đã có trên nhánh chính |
+| Android | đồng bộ Kĩ Năng hai chiều (`pushSkill`, bước `instruction`) | PR Android #3, chưa merge |
+| PC | `backend/mobile_bridge.py` (server WS, UDP tìm PC, QR) + API `/api/mobile/*` | PR PC #4, chưa merge |
+| PC | `backend/skill_sync.py` (playbook ⇄ Kĩ Năng) | PR PC #3, chưa merge |
+
+Ký hiệu cột "Ai làm": **A** = Android, **P** = PC. Chỗ nào hai bên lệch nhau được đánh dấu ⚠️.
+
+---
+
+## 1. Tổng quan kết nối
 
 | Mục | Giá trị |
 | --- | --- |
-| URL | `ws://<host>:<port>/mobile-bridge` (mặc định cổng `3777`) |
 | Vai trò | PC là **server**, Android là **client** |
-| Mạng | Cùng Wi-Fi LAN, không TLS (`ws://`) |
-| Keep-alive | OkHttp gửi WebSocket ping-frame mỗi 20 giây; ngoài ra có gói `ping` ứng dụng mỗi 4 giây |
-| Đóng | Android đóng với mã `1000`, lý do `"bye"`. Không tự kết nối lại; người dùng bấm "Kết nối lại" (dùng QR đã lưu) |
+| WebSocket | `ws://<IP PC>:<port>/mobile-bridge`, mặc định port `3777`, không TLS |
+| UDP tìm PC | port `<port>+1` (mặc định `3778`), broadcast trong LAN |
+| HTTP kiểm tra | `GET http://<IP PC>:3777/` → `{"ok":true,"service":"glassagent-mobile-bridge"}` |
+| Bind | PC nghe `0.0.0.0` (mọi card mạng). API nội bộ của PC vẫn chỉ ở `127.0.0.1:8765` |
+| Kích thước frame tối đa | PC nhận tối đa 16 MB/frame |
+| Mã hoá văn bản | UTF-8, JSON |
+| Số điện thoại cùng lúc | PC chấp nhận nhiều điện thoại; mỗi máy có `deviceId` riêng |
 
-### 1.1. Mã QR ghép đôi (PC hiển thị, Android quét)
+### 1.1. Vòng đời một kết nối
 
-```json
-{"host":"192.168.1.42","port":3777,"token":"<session-token>","pcName":"DESKTOP-QUYT"}
+```
+Android                                            PC
+  |  (1) quét QR hoặc tìm PC qua UDP                |
+  |---- TCP + WebSocket upgrade /mobile-bridge ---->|  accept()
+  |---- auth_hello {token, deviceName, ...} ------->|  phải đến trong 10 giây
+  |                                                 |  sai/thiếu token:
+  |<--- auth_error {message} -----------------------|  → close 4401
+  |                                                 |  JSON hỏng / quá 10 s:
+  |                                                 |  → close 4400
+  |<--- auth_ok {pcName, deviceId, serverTime} -----|  đúng token
+  |                                                 |
+  |---- ping {ts}  (mỗi 4 s) ---------------------->|
+  |<--- pong {ts} ----------------------------------|
+  |<--- ping {ts}  (mỗi 10 s) ----------------------|
+  |---- pong {ts} --------------------------------->|
+  |                                                 |
+  |<==== clipboard_sync / skill_sync / agent_dispatch / file_push
+  |====> clipboard_sync / skill_sync / remote_voice_cmd / remote_camera_frame
+  |                                                 |
+  |---- close 1000 "bye" -------------------------->|  (Android ngắt)
+  |<--- close 1001 ---------------------------------|  (PC tắt cầu nối)
+  |<--- close 4401 ---------------------------------|  (PC tạo token mới)
 ```
 
-| Trường | Kiểu | Bắt buộc | Ghi chú |
+### 1.2. Mã đóng kết nối
+
+| Mã | Ai gửi | Khi nào | Android nên làm gì |
 | --- | --- | --- | --- |
-| `host` | string | có | IP LAN của PC. Rỗng → QR bị từ chối |
-| `port` | int | không | Mặc định `3777`; ngoài 1–65535 → bị từ chối |
-| `token` | string | không (nên có) | Android gửi lại nguyên văn trong `auth_hello` |
-| `pcName` | string | không | Tên hiển thị; mặc định bằng `host` |
+| `1000` | A | Người dùng bấm Ngắt, hoặc kết nối lại | — |
+| `1001` | P | PC tắt cầu nối hoặc đổi cổng | Báo "PC đã tắt cầu nối" |
+| `4400` | P | Gói đầu tiên không phải JSON, hoặc không có gói nào trong 10 s | Thử lại |
+| `4401` | P | Token sai/thiếu, gói đầu không phải `auth_hello`, hoặc PC vừa tạo token mới | Xoá QR đã lưu, yêu cầu quét lại |
 
-Android lưu nguyên chuỗi QR (`lastPairing`) để kết nối lại. Người dùng cũng có thể dán JSON này bằng tay.
+⚠️ Android hiện không đọc mã đóng: mọi trường hợp đều hiện "Đã ngắt kết nối" hoặc "Mất kết nối".
 
-## 2. Khung gói tin
+### 1.3. Khung gói tin
 
-Mọi gói là **một text frame JSON**:
+Mọi gói là **một text frame** chứa:
 
 ```json
 {"type": "<loại gói>", "payload": { ... }}
 ```
 
-- `type` thiếu → coi như rỗng, bị bỏ qua. `payload` thiếu → coi là `{}`.
-- Loại gói không biết → Android bỏ qua im lặng (bên PC cũng nên làm vậy để dễ nâng cấp).
-- JSON hỏng → Android ghi log "Gói tin lỗi", không ngắt kết nối.
-- Không có `id`, không có xác nhận (ack), không có mã lỗi trả về.
-- Thời gian (`ts`, `timestamp`) là epoch **mili giây**.
+| Quy tắc | Android | PC |
+| --- | --- | --- |
+| `type` thiếu | coi là `""`, bỏ qua | coi là `""`, bỏ qua |
+| `payload` thiếu hoặc không phải object | coi là `{}` | coi là `{}` |
+| JSON hỏng | ghi log "Gói tin lỗi", **không** ngắt | bỏ qua im lặng (trừ gói đầu tiên → `4400`) |
+| `type` lạ | bỏ qua im lặng | bỏ qua im lặng |
+| Binary frame | không hỗ trợ | không hỗ trợ |
+| ID gói, ack, retry | không có | không có |
 
-## 3. Danh sách gói tin
+Thời gian (`ts`, `timestamp`, `serverTime`) luôn là **epoch mili giây** (số nguyên).
 
-| `type` | Hướng | Android gửi? | Android xử lý khi nhận? |
-| --- | --- | --- | --- |
-| `auth_hello` | Android → PC | có | — |
-| `ping` | 2 chiều | có (mỗi 4 s) | có, trả `pong` |
-| `pong` | 2 chiều | có (trả lời `ping` của PC) | có, tính độ trễ |
-| `clipboard_sync` | 2 chiều | có | có |
-| `remote_voice_cmd` | Android → PC | có | — |
-| `remote_camera_frame` | Android → PC | có | — |
-| `skill_sync` | 2 chiều (theo spec) | **chưa** | có |
-| `agent_dispatch` | PC → Android | — | có |
-| `file_push` | PC → Android | — | chỉ ghi log tên tệp |
+---
 
-### 3.1. `auth_hello` (Android → PC)
+## 2. Ghép đôi và tìm PC
 
-Gửi ngay khi socket mở, là gói đầu tiên.
+### 2.1. Mã QR (PC hiển thị trong Cài đặt › Kết nối điện thoại)
 
 ```json
-{"type":"auth_hello","payload":{"token":"<session-token>","deviceName":"SM-S918B","androidVersion":"14","screenRatio":0.4615}}
+{"host":"192.168.1.42","port":3777,"token":"Q2x...24 byte urlsafe","pcName":"DESKTOP-QUYT","hosts":["192.168.1.42","10.0.0.5"]}
+```
+
+| Trường | Kiểu | Bắt buộc | Ý nghĩa | A đọc? |
+| --- | --- | --- | --- | --- |
+| `host` | string | có | IP chính của PC (IP ra mạng mặc định, hoặc IP người dùng chọn) | có; rỗng → từ chối QR |
+| `port` | int | không | Cổng WS, mặc định 3777; ngoài 1–65535 → từ chối | có |
+| `token` | string | có | Mã ghép nối, 32 ký tự urlsafe, lưu trong `mobile_bridge.json` của PC | có |
+| `pcName` | string | không | Tên hiển thị; mặc định = `host` | có |
+| `hosts` | string[] | không | **Mọi** IPv4 LAN của PC (Wi-Fi, dây, hotspot), IP private đứng trước | ⚠️ chưa (dự kiến: thử lần lượt từng IP) |
+
+- QR được nén không khoảng trắng (`separators=(",",":")`).
+- Android lưu **nguyên chuỗi QR** (`lastPairing`) để nút "Kết nối lại" dùng.
+- Người dùng có thể dán chuỗi JSON này bằng tay thay cho quét.
+- Token chỉ đổi khi bấm "Tạo mã mới" trên PC; lúc đó mọi điện thoại đang kết nối bị đóng `4401`.
+
+### 2.2. Tìm PC bằng UDP broadcast (chỉ PC đã làm)
+
+**Android → PC** (UDP tới `255.255.255.255:3778` hoặc broadcast của subnet):
+
+```
+GLASSAGENT_DISCOVER
+```
+
+Byte thô ASCII; PC chỉ kiểm tra **tiền tố** `GLASSAGENT_DISCOVER`, phần sau bỏ qua (có thể dùng để gắn phiên bản).
+
+**PC → Android** (UDP trả về đúng địa chỉ:cổng nguồn):
+
+```json
+{"type":"discover_reply","pcName":"DESKTOP-QUYT","port":3777,"hosts":["192.168.1.42","10.0.0.5"],"needsToken":true}
 ```
 
 | Trường | Kiểu | Ý nghĩa |
 | --- | --- | --- |
-| `token` | string | Token lấy từ QR |
-| `deviceName` | string | `Build.MODEL` |
-| `androidVersion` | string | `Build.VERSION.RELEASE` |
-| `screenRatio` | number | rộng ÷ cao (px) của màn hình lúc kết nối |
+| `type` | `"discover_reply"` | cố định |
+| `pcName` | string | tên PC |
+| `port` | int | cổng WebSocket |
+| `hosts` | string[] | các IP để thử |
+| `needsToken` | bool | luôn `true`: gói UDP **không** chứa token, điện thoại vẫn phải có token từ QR |
 
-PC nên kiểm token; sai thì đóng socket (đề xuất mã `4401`, giống `/ws/agent`). Hiện Android **không chờ phản hồi xác thực**: nó coi là "Đã kết nối" ngay khi socket mở.
+- Không có khung `{type,payload}` ở đây, đây là JSON phẳng.
+- Nếu PC không mở được cổng UDP thì chỉ tắt tính năng này; QR vẫn dùng được.
+- ⚠️ Android chưa gửi gói tìm PC.
 
-### 3.2. `ping` / `pong` (2 chiều)
+---
+
+## 3. Bảng tổng hợp gói tin WebSocket
+
+| `type` | Hướng | Tần suất | A gửi | A nhận | P gửi | P nhận |
+| --- | --- | --- | --- | --- | --- | --- |
+| `auth_hello` | A → P | 1 lần khi mở socket | ✅ | — | — | ✅ |
+| `auth_ok` | P → A | 1 lần sau xác thực | — | ⚠️ bỏ qua | ✅ | — |
+| `auth_error` | P → A | 1 lần, ngay trước `4401` | — | ⚠️ bỏ qua | ✅ | — |
+| `ping` | 2 chiều | A: 4 s; P: 10 s | ✅ | ✅ trả `pong` | ✅ | ✅ trả `pong` |
+| `pong` | 2 chiều | trả lời `ping` | ✅ | ✅ đo trễ | ✅ | ✅ đo trễ |
+| `clipboard_sync` | 2 chiều | khi clipboard đổi | ✅ | ✅ | ✅ | ✅ |
+| `remote_voice_cmd` | A → P | mỗi câu nói | ✅ | — | — | ✅ |
+| `remote_camera_frame` | A → P | ≤ 5 khung/s | ✅ | — | — | ✅ |
+| `skill_sync` | 2 chiều | theo thao tác người dùng | PR A#3 | ✅ | ✅ | ✅ |
+| `agent_dispatch` | P → A | theo thao tác người dùng | — | ✅ | ✅ | — |
+| `file_push` | P → A | theo thao tác người dùng | — | ⚠️ chỉ log tên | qua API (chưa có UI) | — |
+
+---
+
+## 4. Chi tiết từng gói
+
+### 4.1. `auth_hello` — Android → PC
+
+**Khi nào:** ngay trong `onOpen` của WebSocket, là gói đầu tiên. PC đợi tối đa **10 giây**.
+
+```json
+{"type":"auth_hello","payload":{"token":"Q2x...","deviceName":"SM-S918B","androidVersion":"14","screenRatio":0.4615384615}}
+```
+
+| Trường | Kiểu | Bắt buộc | Nguồn trên Android | PC xử lý |
+| --- | --- | --- | --- | --- |
+| `token` | string | có | `token` trong QR | so sánh hằng thời gian (`compare_digest`); rỗng hoặc sai → `auth_error` + `4401` |
+| `deviceName` | string | không | `Build.MODEL` | cắt 80 ký tự; mặc định `"Android"` |
+| `androidVersion` | string | không | `Build.VERSION.RELEASE` | cắt 20 ký tự |
+| `screenRatio` | number | không | rộng ÷ cao (px) lúc kết nối, dọc ≈ 0.45 | chỉ lưu và hiển thị |
+
+**Sau đó:** PC tạo `deviceId` (10 ký tự hex), gửi `auth_ok`, phát sự kiện `mobile_status` lên giao diện PC.
+
+Gửi `auth_hello` lần nữa trong cùng kết nối: PC trả lại `auth_ok` (không có `serverTime`), không kiểm tra lại token.
+
+⚠️ Android đặt trạng thái "Đã kết nối" và bật đồng bộ clipboard **ngay khi socket mở**, chưa đợi `auth_ok`. Đề xuất: chỉ coi là đã kết nối khi nhận `auth_ok`.
+
+### 4.2. `auth_ok` — PC → Android
+
+```json
+{"type":"auth_ok","payload":{"pcName":"DESKTOP-QUYT","deviceId":"3f9a1c2b7e","serverTime":1766030000123}}
+```
+
+| Trường | Kiểu | Ý nghĩa |
+| --- | --- | --- |
+| `pcName` | string | tên PC hiện tại (có thể khác `pcName` trong QR nếu người dùng đổi tên) |
+| `deviceId` | string | id PC gán cho điện thoại này trong phiên; đổi mỗi lần kết nối |
+| `serverTime` | int | đồng hồ PC, dùng để ước lượng lệch giờ; vắng mặt nếu là phản hồi `auth_hello` lặp |
+
+### 4.3. `auth_error` — PC → Android
+
+```json
+{"type":"auth_error","payload":{"message":"Sai mã ghép nối. Hãy quét lại mã QR trên PC."}}
+```
+
+| Trường | Kiểu | Ý nghĩa |
+| --- | --- | --- |
+| `message` | string | câu tiếng Việt có thể hiện thẳng cho người dùng |
+
+Luôn đi kèm đóng `4401` ngay sau đó.
+
+### 4.4. `ping` / `pong` — hai chiều
 
 ```json
 {"type":"ping","payload":{"ts":1766030000000}}
 {"type":"pong","payload":{"ts":1766030000000}}
 ```
 
-- Bên nhận `ping` trả `pong` với **nguyên `ts`** đã nhận.
-- Android gửi `ping` mỗi 4 giây; khi nhận `pong` tính `độ trễ = now − ts` (tối thiểu 1 ms) và hiện "LAN · X ms".
-- PC bắt buộc phải trả `pong`, nếu không Android không hiện độ trễ.
-
-### 3.3. `clipboard_sync` (2 chiều)
-
-```json
-{"type":"clipboard_sync","payload":{"text":"nội dung","timestamp":1766030000000,"source":"android"}}
-```
-
-| Trường | Kiểu | Ý nghĩa |
+| Trường | Kiểu | Quy tắc |
 | --- | --- | --- |
-| `text` | string | Văn bản thuần |
-| `timestamp` | int | Thời điểm sao chép |
-| `source` | `"android"` \| `"pc"` | Nguồn gốc, dùng chống vòng lặp |
+| `ts` | int | Bên gửi `ping` đặt giờ của mình; bên trả `pong` **chép nguyên** `ts` (thiếu thì dùng giờ hiện tại) |
 
-- Android gửi khi clipboard máy thay đổi (công tắc "Đồng bộ clipboard" bật, chữ khác lần nhận từ PC và lần gửi trước) hoặc khi bấm nút gửi tay.
-- Android chỉ nhận gói có `source == "pc"` (thiếu `source` cũng coi là `pc`). Nội dung nhận được lưu vào ô "Clipboard PC" trong app, **không** tự ghi vào clipboard hệ thống.
-- PC nên làm tương tự: bỏ qua gói có `source == "pc"`, và không gửi ngược lại chữ vừa nhận từ Android.
-
-### 3.4. `remote_voice_cmd` (Android → PC)
-
-```json
-{"type":"remote_voice_cmd","payload":{"transcript":"mở Chrome và tìm thời tiết","target":"agent"}}
-```
-
-| Trường | Kiểu | Ý nghĩa |
+| | Android | PC |
 | --- | --- | --- |
-| `transcript` | string | Kết quả nhận diện giọng nói (vi-VN) |
-| `target` | `"agent"` \| `"input"` | Code hiện luôn gửi `"agent"` (đưa lệnh cho Agent PC). Spec có `"input"` = gõ chữ vào ô đang chọn trên PC |
+| Chu kỳ gửi `ping` | 4 giây (sau khi socket mở) | 10 giây (sau `auth_ok`) |
+| Tính độ trễ khi nhận `pong` | `max(1, now − ts)` → hiện "LAN · X ms" | `max(1, now − ts)` → `latency_ms` của thiết bị |
+| Phát hiện mất kết nối | OkHttp ping-frame 20 s, `readTimeout = 0` | gửi `ping` lỗi → dừng vòng ping |
 
-Gửi mỗi lần nhận diện xong một câu, khi bật "Micro cho PC".
+Độ trễ là thời gian **khứ hồi** (RTT), chỉ dùng đồng hồ của bên gửi nên không bị lệch giờ.
 
-### 3.5. `remote_camera_frame` (Android → PC)
+### 4.5. `clipboard_sync` — hai chiều
 
 ```json
-{"type":"remote_camera_frame","payload":{"jpegBase64":"/9j/4AAQ..."}}
+{"type":"clipboard_sync","payload":{"text":"Mã đơn: SPX123","timestamp":1766030000000,"source":"android"}}
 ```
 
-- Ảnh JPEG chất lượng 55, camera sau, đã xoay đúng chiều, độ phân giải mục tiêu 1280×720, Base64 không xuống dòng.
-- Tối đa ~5 khung/giây (cách nhau ≥ 200 ms). Mỗi khung khoảng 40–120 KB sau Base64, nên PC cần đặt giới hạn kích thước frame ≥ 1 MB.
-- Không có số thứ tự hay timestamp; PC chỉ nên giữ khung mới nhất.
+| Trường | Kiểu | Bắt buộc | Giới hạn | Ý nghĩa |
+| --- | --- | --- | --- | --- |
+| `text` | string | có | PC bỏ qua nếu rỗng hoặc > 100 000 ký tự | văn bản thuần |
+| `timestamp` | int | không | — | thời điểm sao chép (chưa bên nào dùng) |
+| `source` | `"android"` \| `"pc"` | nên có | — | chống dội ngược |
 
-### 3.6. `skill_sync` (2 chiều theo spec; hiện chỉ PC → Android)
+**Android gửi** khi: công tắc "Đồng bộ clipboard" bật **và** clipboard hệ thống đổi **và** nội dung khác lần nhận từ PC gần nhất **và** khác lần gửi gần nhất. Hoặc khi người dùng bấm gửi tay.
+**Android nhận:** chỉ chấp nhận `source == "pc"` (thiếu `source` cũng coi là `pc`); lưu vào ô "Clipboard PC" trong app, **không** ghi vào clipboard hệ thống.
 
-Payload là object Kĩ Năng, **có thể** bọc trong `skill`:
+**PC gửi:** vòng lặp đọc clipboard Windows mỗi **1 giây** khi có điện thoại kết nối và `sync_clipboard` bật. Lần đọc đầu chỉ ghi nhớ (không đẩy nội dung cũ). Bỏ qua chuỗi toàn khoảng trắng, chuỗi trùng lần trước, chuỗi > 100 000 ký tự. Gửi tới **mọi** điện thoại đang kết nối, `source` luôn là `"pc"`.
+**PC nhận:** bỏ qua nếu `source == "pc"` (thiếu `source` coi là `android`). Nếu `sync_clipboard` bật thì ghi vào clipboard Windows và nhớ để không đẩy ngược lại. Phát sự kiện `mobile_clipboard` (chữ cắt 2000 ký tự) lên giao diện PC.
+
+### 4.6. `remote_voice_cmd` — Android → PC
 
 ```json
-{"type":"skill_sync","payload":{"skill":{
-  "id":"sk_1766030000000","name":"Điểm danh Shopee","trigger":"điểm danh shopee",
-  "mode":"hybrid","humanize":true,
+{"type":"remote_voice_cmd","payload":{"transcript":"mở Chrome tìm giá vàng hôm nay","target":"agent"}}
+```
+
+| Trường | Kiểu | Bắt buộc | Ý nghĩa |
+| --- | --- | --- | --- |
+| `transcript` | string | có | câu nhận diện được (Google SpeechRecognizer, `vi-VN`, lấy kết quả đầu tiên) |
+| `target` | `"agent"` \| `"input"` | không (mặc định `agent`) | `agent` = giao lệnh cho Agent PC; `input` = gõ chữ vào ô đang chọn trên PC |
+
+**Android gửi:** khi bật "Micro cho PC"; nghe liên tục, gửi mỗi câu xong, nghỉ 300 ms rồi nghe tiếp (lỗi thì nghỉ 600 ms). Hiện luôn gửi `target: "agent"`.
+**PC nhận:** bỏ qua chuỗi rỗng. Nếu `target == "agent"` và `accept_voice_agent` bật: tạo phiên mới "Lệnh giọng nói từ điện thoại" và chạy Agent; Agent đang bận thì từ chối. Kết quả (`{ok, session_id}` hoặc `{ok:false, reason}`) chỉ hiện trên PC qua sự kiện `mobile_voice`, **không** gửi về điện thoại.
+⚠️ `target: "input"` chưa bên nào làm.
+
+### 4.7. `remote_camera_frame` — Android → PC
+
+```json
+{"type":"remote_camera_frame","payload":{"jpegBase64":"/9j/4AAQSkZJRgABAQ..."}}
+```
+
+| Trường | Kiểu | Giới hạn | Ý nghĩa |
+| --- | --- | --- | --- |
+| `jpegBase64` | string | PC bỏ nếu rỗng hoặc > 4 MB | ảnh JPEG mã hoá Base64 chuẩn, **không** xuống dòng, **không** có tiền tố `data:` |
+
+**Thông số ảnh từ Android:** camera sau; độ phân giải mục tiêu 1280×720; đã xoay đúng chiều theo `rotationDegrees`; JPEG chất lượng 55; tối thiểu 200 ms giữa hai khung (≤ 5 fps); chỉ gửi khi đã kết nối. Ước lượng 40–120 KB/khung sau Base64, tức khoảng 0,2–0,6 MB/s.
+**PC nhận:** chỉ giữ **khung mới nhất** (kèm `ts`, `device_id`); báo giao diện tối đa 1 lần/giây qua `mobile_camera_frame`; giao diện lấy ảnh qua `GET /api/mobile/camera/latest`.
+Gói không có số thứ tự hay timestamp.
+
+### 4.8. `skill_sync` — hai chiều
+
+**Khung chung:**
+
+```json
+{"type":"skill_sync","payload":{"source":"pc","skill":{ ...object Kĩ Năng... }}}
+```
+
+| Trường payload | Kiểu | Ý nghĩa |
+| --- | --- | --- |
+| `source` | `"pc"` \| `"android"` | chống dội ngược. A chỉ nhận `pc` (thiếu = `pc`); P bỏ qua `pc` |
+| `skill` | object | Kĩ Năng. Nếu không có `skill`, cả `payload` được coi là Kĩ Năng |
+
+**Object Kĩ Năng (schema 1.0):**
+
+| Trường | Kiểu | Mặc định khi thiếu | Ghi chú |
+| --- | --- | --- | --- |
+| `id` | string | `sk_<epoch ms>` | khoá để ghi đè. Kĩ Năng sinh từ playbook PC có id `pb_<id playbook>` |
+| `name` | string | `"Kĩ Năng mới"` | PC cắt 80 ký tự |
+| `trigger` | string | `""` | từ khoá kích hoạt |
+| `mode` | `"hybrid"` \| `"ai"` \| ... | `"hybrid"` | `ai` = chạy bằng AI, không chạy toạ độ |
+| `humanize` | bool | `true` | thêm độ trễ ngẫu nhiên |
+| `steps` | Bước[] | **bắt buộc** | thiếu → A bỏ qua gói; P báo lỗi |
+| `memories` | `{tag, text}`[] | `[]` | `tag` mặc định `"Tự học"`; từ PC dùng `tag: "PC"` |
+
+Các trường chỉ có trên Android (`enabled`, `successRate`, `runs`) **không** gửi đi; khi nhận Kĩ Năng trùng id, Android giữ nguyên ba giá trị cũ (PR A#3).
+
+**Bước (`steps[]`):**
+
+| `type` | Trường riêng | Ý nghĩa |
+| --- | --- | --- |
+| `tap` | `xRatio`, `yRatio` (0.0–1.0, làm tròn 3 số), `targetText`?, `resourceId`? | chạm |
+| `swipe` | `fromRatio: [x,y]`, `toRatio: [x,y]`, `durationMs` (mặc định 400) | vuốt |
+| `input` | `text` | gõ chữ vào ô đang chọn |
+| `wait` | `durationMs` | chờ |
+| `back` | — | nút Quay lại |
+| `home` | — | về màn hình chính |
+| `instruction` | `text` | lời dặn bằng chữ cho AI (PR A#3, sinh từ playbook PC) |
+
+Trường chung mọi bước: `order` (int, mặc định = vị trí từ 1), `delayRangeSec: [min,max]` giây (mặc định `[0.8,1.8]`), `riskTier`: `green` \| `yellow` \| `red` (mặc định `green`).
+
+Kĩ Năng có `mode: "ai"` hoặc có bước `instruction` sẽ được Android chạy bằng AI, các bước thành gợi ý (PR A#3).
+
+**PC → Android** (`POST /api/mobile/push-playbooks` hoặc nút trên PC): mỗi playbook PC thành một gói. Chuyển đổi:
+
+| Playbook PC | Kĩ Năng gửi xuống |
+| --- | --- |
+| `id` | `"pb_" + id` |
+| `title` | `name` |
+| `keywords[0]` | `trigger` |
+| mỗi chuỗi trong `steps` | bước `instruction` với `text` đó |
+| `fallback_notes` | `memories: [{tag:"PC", text}]` |
+| — | `mode: "ai"`, `humanize: true` |
+| playbook gốc từ Android (`platform: "android"`) | trả lại nguyên `android_skill` đã lưu, không mất toạ độ |
+
+**Android → PC** (nút "Gửi PC" trong thư viện Kĩ Năng, PR A#3): PC lưu thành playbook:
+- Kĩ Năng chỉ gồm bước `instruction` và id `pb_x` → cập nhật lại playbook `x` (sửa trên điện thoại rồi gửi về).
+- Ngược lại → playbook `and_<id>` với `platform: "android"`, mỗi bước được mô tả bằng câu tiếng Việt (ví dụ `Chạm "Điểm danh" (50%, 82%)`, `Vuốt lên`), giữ nguyên Kĩ Năng gốc trong `android_skill`. Agent PC không tự chạy loại này.
+
+Ví dụ đầy đủ:
+
+```json
+{"type":"skill_sync","payload":{"source":"android","skill":{
+  "id":"sk_1766030000000","name":"Điểm danh Shopee","trigger":"điểm danh shopee","mode":"hybrid","humanize":true,
   "steps":[
-    {"order":1,"type":"tap","xRatio":0.5,"yRatio":0.82,"targetText":"Điểm danh","resourceId":"com.shopee:id/btn","delayRangeSec":[0.8,1.8],"riskTier":"green"},
+    {"order":1,"type":"tap","xRatio":0.5,"yRatio":0.82,"targetText":"Điểm danh","resourceId":"com.shopee.vn:id/btn","delayRangeSec":[0.8,1.8],"riskTier":"green"},
     {"order":2,"type":"swipe","fromRatio":[0.5,0.8],"toRatio":[0.5,0.3],"durationMs":400,"delayRangeSec":[0.8,1.8],"riskTier":"green"},
     {"order":3,"type":"input","text":"xin chào","delayRangeSec":[0.8,1.8],"riskTier":"yellow"},
     {"order":4,"type":"wait","durationMs":1500,"delayRangeSec":[0.8,1.8],"riskTier":"green"},
@@ -141,35 +341,9 @@ Payload là object Kĩ Năng, **có thể** bọc trong `skill`:
 }}}
 ```
 
-**Object Kĩ Năng**
+Tệp `.json` xuất/nhập tay có thêm vỏ ngoài `{"schemaVersion":"1.0","exportedAt":"2026-12-18T03:00:00Z","sourceDevice":"GlassAgent-Android|GlassAgent-Desktop","skill":{...}}`. Qua WebSocket, vỏ này không cần.
 
-| Trường | Kiểu | Mặc định khi thiếu |
-| --- | --- | --- |
-| `id` | string | `sk_<epoch ms>` (thiếu id thì mỗi lần gửi tạo Kĩ Năng mới, nên luôn gửi id) |
-| `name` | string | `"Kĩ Năng mới"` |
-| `trigger` | string | `""` |
-| `mode` | string | `"hybrid"` |
-| `humanize` | bool | `true` |
-| `steps` | mảng bước | **bắt buộc**: thiếu `steps` thì Android bỏ qua cả gói |
-| `memories` | mảng `{tag, text}` | `[]` (`tag` mặc định `"Tự học"`) |
-
-**Bước (`steps[]`)**
-
-| Trường | Dùng cho `type` | Kiểu | Mặc định |
-| --- | --- | --- | --- |
-| `order` | mọi loại | int | vị trí trong mảng (từ 1) |
-| `type` | — | `tap` \| `swipe` \| `input` \| `wait` \| `back` \| `home` | `tap` |
-| `xRatio`, `yRatio` | `tap` | số 0.0–1.0 | 0.0 |
-| `targetText`, `resourceId` | `tap` (tuỳ chọn) | string | `""` |
-| `fromRatio`, `toRatio` | `swipe` | `[x, y]` tỷ lệ 0.0–1.0 | `[0,0]` |
-| `durationMs` | `swipe`, `wait` | int | 400 |
-| `text` | `input` | string | `""` |
-| `delayRangeSec` | mọi loại | `[min, max]` giây | `[0.8, 1.8]` |
-| `riskTier` | mọi loại | `green` \| `yellow` \| `red` | `green` |
-
-Toạ độ luôn là tỷ lệ chuẩn hoá theo màn hình, nên PC không cần biết độ phân giải điện thoại. Android lưu Kĩ Năng theo `id` (ghi đè nếu trùng). Đây cũng là định dạng tệp xuất `.json` (bản tệp có thêm vỏ `schemaVersion: "1.0"`, `exportedAt`, `sourceDevice`; khi nhận qua WS, vỏ này không bắt buộc).
-
-### 3.7. `agent_dispatch` (PC → Android)
+### 4.9. `agent_dispatch` — PC → Android
 
 ```json
 {"type":"agent_dispatch","payload":{
@@ -180,51 +354,67 @@ Toạ độ luôn là tỷ lệ chuẩn hoá theo màn hình, nên PC không c�
 }}
 ```
 
-| Trường | Kiểu | Ý nghĩa |
-| --- | --- | --- |
-| `prompt` | string | Lệnh ngôn ngữ tự nhiên cho Agent Android |
-| `skillId` | string | Nếu trùng id một Kĩ Năng đã có trên máy thì chạy Kĩ Năng đó, bỏ qua `prompt`. Không tìm thấy thì chạy theo `prompt` |
-| `loopConfig.infinite` | bool | Chạy không giới hạn thời gian |
-| `loopConfig.durationSec` | int | Thời lượng chạy (giây), chỉ áp dụng khi > 0 |
-| `smartStop.lowBattery` / `wifiLost` / `captchaDetect` | bool | Bật/tắt điều kiện tự dừng |
-| `smartStop.targetLimit` | int | Số mục tiêu tối đa, chỉ áp dụng khi > 0 |
+| Trường | Kiểu | Bắt buộc | Android xử lý |
+| --- | --- | --- | --- |
+| `prompt` | string | khi không có `skillId` | lệnh tự nhiên cho Agent điện thoại |
+| `skillId` | string | không | trùng id Kĩ Năng trên máy → chạy Kĩ Năng, bỏ `prompt`; không thấy → chạy `prompt`; cả hai rỗng → không làm gì |
+| `loopConfig.infinite` | bool | không | chạy không giới hạn |
+| `loopConfig.durationSec` | int | không | chỉ áp dụng khi > 0 |
+| `smartStop.lowBattery` | bool | không | dừng khi pin yếu |
+| `smartStop.wifiLost` | bool | không | dừng khi mất Wi-Fi |
+| `smartStop.captchaDetect` | bool | không | dừng khi thấy captcha |
+| `smartStop.targetLimit` | int | không | chỉ áp dụng khi > 0 |
 
-- `loopConfig` và `smartStop` là tuỳ chọn; khi có, chúng **ghi đè vĩnh viễn** cài đặt trên điện thoại (không chỉ cho lần chạy này).
-- Android bỏ qua gói nếu người dùng tắt "Điều khiển LAN" hoặc "Nhận lệnh Agent" (mặc định cả hai đang bật).
-- Không có gói báo trạng thái/kết quả chạy về PC.
+- Android bỏ qua gói nếu tắt "Điều khiển LAN" hoặc "Nhận lệnh Agent" (mặc định cả hai bật).
+- `loopConfig` / `smartStop` **ghi đè vĩnh viễn** cài đặt trên điện thoại, không chỉ cho lần chạy này.
+- Lệnh mới dừng lệnh đang chạy rồi chạy lệnh mới.
+- Không có gói trả kết quả về PC.
+- PC hiện có ô nhập trên giao diện, gửi chỉ `{"prompt": "..."}`; các trường khác gửi được qua `POST /api/mobile/send`.
 
-### 3.8. `file_push` (PC → Android)
+### 4.10. `file_push` — PC → Android (chưa hoàn thiện)
 
 ```json
 {"type":"file_push","payload":{"name":"bao-cao.pdf"}}
 ```
 
-Hiện Android chỉ đọc `name` để ghi log; chưa lưu tệp. Nội dung tệp (ví dụ `mime`, `size`, `dataBase64` hoặc chia khúc) **chưa được định nghĩa**.
+| Trường | Kiểu | Trạng thái |
+| --- | --- | --- |
+| `name` | string | Android chỉ ghi log "Nhận tệp <name> từ PC" |
+| nội dung tệp | — | ⚠️ chưa định nghĩa |
 
-## 4. Trình tự điển hình
+Đề xuất cho bản sau: `{"name","mime","size","sha256","dataBase64"}` cho tệp < 8 MB; tệp lớn hơn chia khúc `{"fileId","index","total","chunkBase64"}` hoặc để điện thoại tải qua HTTP từ PC.
 
-```
-Android                                   PC (server :3777)
-   | --- WebSocket upgrade /mobile-bridge --> |
-   | --- auth_hello {token,...} ------------> |  kiểm token, sai → close 4401
-   | --- ping {ts} (mỗi 4 s) ---------------> |
-   | <-- pong {ts} -------------------------- |
-   | --- clipboard_sync {source:"android"} -> |
-   | <-- clipboard_sync {source:"pc"} ------- |
-   | <-- skill_sync {skill} ----------------- |
-   | <-- agent_dispatch {prompt,...} -------- |
-   | --- remote_voice_cmd / camera_frame ---> |
-   | --- close 1000 "bye" ------------------> |
-```
+---
 
-## 5. Khoảng trống và rủi ro cần xử lý
+## 5. Phía PC: cài đặt, API nội bộ và sự kiện giao diện (PR PC #4)
 
-1. **PC chưa có server** `/mobile-bridge`, cổng 3777 và màn hình mã QR. Backend PC hiện chỉ nghe `127.0.0.1:8765`, nên server mới phải nghe trên IP LAN (`0.0.0.0`) và được mở trong Windows Firewall.
-2. **Android có thể không kết nối được `ws://` trên Android 9+**: app nhắm `targetSdk 35` nhưng Manifest không khai báo `usesCleartextTraffic` hay `networkSecurityConfig`, nên OkHttp sẽ từ chối kết nối không mã hoá ("CLEARTEXT communication not permitted"). Cần thêm network security config cho phép cleartext tới IP LAN, hoặc chuyển sang `wss://`.
-3. **Xác thực một chiều**: Android báo "Đã kết nối" trước khi PC chấp nhận token. Đề xuất thêm gói `auth_ok {pcName}` / đóng `4401` khi sai.
-4. **Token đi dạng rõ** trong mạng LAN (không TLS).
-5. `skill_sync` Android → PC chưa được gửi; nút "Đồng bộ ngay" chưa gửi gói nào.
-6. `file_push` chưa có định dạng nội dung.
-7. `remote_voice_cmd.target = "input"` có trong spec nhưng code chưa dùng.
-8. Không tự kết nối lại khi mất mạng; không có gói báo trạng thái Agent từ Android về PC.
-9. Đồng bộ API Key (spec có nhắc) chưa có gói tin nào.
+Không đi qua mạng LAN, chỉ để giao diện PC điều khiển cầu nối.
+
+**Cài đặt** (`<data_dir>/mobile_bridge.json`): `enabled` (true), `port` (3777, chỉ 1024–65535, cấm 8764–8765), `host` (IP in vào QR, trống = tự chọn), `pc_name`, `sync_clipboard` (true), `accept_voice_agent` (true), `token`.
+
+| API (127.0.0.1:8765) | Việc |
+| --- | --- |
+| `GET /api/mobile/status` | trạng thái, danh sách điện thoại, QR (`qr_json`, `qr_svg`), `discovery_port` |
+| `PUT /api/mobile/settings` | đổi cài đặt; đổi cổng/bật tắt thì khởi động lại server |
+| `POST /api/mobile/token/regenerate` | tạo token mới, đóng mọi điện thoại bằng `4401` |
+| `POST /api/mobile/send` `{type,payload,device_id?}` | gửi gói `clipboard_sync` / `skill_sync` / `agent_dispatch` / `file_push`; không có điện thoại → 409 |
+| `POST /api/mobile/push-playbooks` | gửi mọi playbook thành `skill_sync` |
+| `GET /api/mobile/camera/latest` | khung camera mới nhất |
+
+**Sự kiện PC đẩy lên giao diện** qua `/ws/agent`: `mobile_status`, `mobile_log`, `mobile_clipboard`, `mobile_voice`, `mobile_camera_frame`, `mobile_skill`.
+
+---
+
+## 6. Khoảng trống và rủi ro
+
+| # | Vấn đề | Ảnh hưởng | Đề xuất |
+| --- | --- | --- | --- |
+| 1 | Android `targetSdk 35` chưa cho phép cleartext (`usesCleartextTraffic` / `networkSecurityConfig`) | OkHttp chặn `ws://`, **không kết nối được** | thêm network security config cho phép cleartext |
+| 2 | Android coi là đã kết nối trước `auth_ok`, bỏ qua `auth_error` và mã `4401` | token sai vẫn hiện "Đã kết nối" một lúc | đợi `auth_ok`; xử lý `auth_error` |
+| 3 | Android chưa đọc `hosts` trong QR, chưa tìm PC qua UDP | PC nhiều card mạng có thể sai IP | thử lần lượt `hosts`, thêm nút "Tìm PC" |
+| 4 | Không tự kết nối lại | rớt Wi-Fi là mất kết nối | thử lại có giãn cách (1, 2, 4… tối đa 30 s) |
+| 5 | Token đi dạng rõ trong LAN | ai nghe lén LAN lấy được token | chấp nhận cho LAN gia đình; về sau dùng `wss://` |
+| 6 | `file_push` chưa có nội dung | không gửi được tệp | xem 4.10 |
+| 7 | `remote_voice_cmd target:"input"` chưa làm | — | — |
+| 8 | Không có gói báo trạng thái Agent điện thoại về PC | PC không biết lệnh chạy xong chưa | thêm `agent_status {state, title, roundsDone}` |
+| 9 | Đồng bộ API Key (có trong spec) chưa có gói | — | cần thiết kế mã hoá trước khi làm |
