@@ -135,7 +135,7 @@ async def lifespan(_app: FastAPI):
     scheduler.start()
     _media_cache_task = asyncio.create_task(_cache_theme_media_bg())
     global mobile_bridge
-    mobile_bridge = MobileBridge(store.data_dir, broadcast, _start_agent_from_mobile, _apply_mobile_skill, _mobile_welcome_frames)
+    mobile_bridge = MobileBridge(store.data_dir, broadcast, _start_agent_from_mobile, _apply_mobile_skill)
     try:
         await mobile_bridge.start()
     except Exception as exc:
@@ -632,7 +632,6 @@ async def save_playbook(body: PlaybookBody) -> Dict[str, Any]:
         prompt_template=body.prompt_template,
         source=body.source or "imported",
     )
-    await _push_playbook_list()
     return {"ok": True, "playbook": pb, "playbooks": store.list_playbooks()}
 
 
@@ -661,7 +660,6 @@ async def import_android_skill(payload: Dict[str, Any]) -> Dict[str, Any]:
 @app.delete("/api/playbooks/{playbook_id}")
 async def delete_playbook(playbook_id: str) -> Dict[str, Any]:
     store.delete_playbook(playbook_id)
-    await _push_playbook_list()
     return {"ok": True, "playbooks": store.list_playbooks()}
 
 
@@ -986,22 +984,11 @@ async def _start_agent_from_mobile(prompt: str) -> Dict[str, Any]:
 
 def _apply_mobile_skill(payload: Dict[str, Any]) -> Any:
     """Kĩ Năng gửi từ điện thoại. Dùng skill_sync.py nếu bản dựng có module này."""
+    try:
+        import skill_sync  # type: ignore
+    except ImportError:
+        return None
     return skill_sync.apply_incoming_skill(store, payload)
-
-
-def _mobile_welcome_frames() -> List[Dict[str, Any]]:
-    """Gửi danh sách quy trình PC ngay khi điện thoại ghép nối."""
-    return [skill_sync.playbook_list_frame(store)]
-
-
-async def _push_playbook_list() -> None:
-    """Cập nhật danh sách quy trình trên điện thoại sau khi thêm/xoá (bỏ qua nếu chưa kết nối)."""
-    if mobile_bridge is not None and mobile_bridge.clients:
-        frame = skill_sync.playbook_list_frame(store)
-        try:
-            await mobile_bridge.send(frame["type"], frame["payload"])
-        except Exception:
-            pass
 
 
 def _require_bridge() -> MobileBridge:
@@ -1057,35 +1044,20 @@ async def api_mobile_send(body: MobileSendBody) -> Dict[str, Any]:
 
 @app.post("/api/mobile/push-playbooks")
 async def api_mobile_push_playbooks() -> Dict[str, Any]:
-    """Gửi danh sách quy trình PC và trả lại bản sao Kĩ Năng điện thoại đã lưu."""
+    """Đẩy toàn bộ Skill/Quy trình của PC xuống điện thoại (cần skill_sync.py)."""
     bridge = _require_bridge()
+    try:
+        import skill_sync  # type: ignore
+    except ImportError:
+        raise HTTPException(status_code=501, detail="Bản này chưa có bộ chuyển đổi Skill PC sang Kĩ Năng Android.")
     if not bridge.clients:
         raise HTTPException(status_code=409, detail="Chưa có điện thoại nào kết nối.")
-    lst = skill_sync.playbook_list_frame(store)
-    await bridge.send(lst["type"], lst["payload"])
     count = 0
     for frame in skill_sync.outgoing_skill_frames(store):
         payload = frame.get("payload", frame) if isinstance(frame, dict) else {}
         if await bridge.send("skill_sync", payload):
             count += 1
-    return {"ok": True, "skills": count, "playbooks": len(lst["payload"]["playbooks"])}
-
-
-@app.post("/api/playbooks/{playbook_id}/run-on-phone")
-async def run_playbook_on_phone(playbook_id: str) -> Dict[str, Any]:
-    """Ra lệnh điện thoại chạy Kĩ Năng của nó (chỉ playbook đến từ điện thoại)."""
-    bridge = _require_bridge()
-    pb = next((p for p in store.list_playbooks() if p.get("id") == playbook_id), None)
-    if pb is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy playbook")
-    try:
-        frame = skill_sync.run_on_phone_frame(pb)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    sent = await bridge.send(frame["type"], frame["payload"])
-    if not sent:
-        raise HTTPException(status_code=409, detail="Chưa có điện thoại nào kết nối.")
-    return {"ok": True, "sent": sent}
+    return {"ok": count > 0, "skills": count}
 
 
 @app.get("/api/mobile/camera/latest")

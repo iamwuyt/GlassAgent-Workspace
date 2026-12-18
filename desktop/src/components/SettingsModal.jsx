@@ -480,7 +480,7 @@ export default function SettingsModal({
 
   async function handleRunOnPhone(pb) {
     try {
-      await api.runPlaybookOnPhone(pb.id);
+      await api.mobileRunOnPhone(pb.id); // có từ PR #5 (cầu nối)
       setFeedback({ ok: true, text: `Đã nhờ điện thoại chạy: ${pb.title}` });
     } catch (err) {
       setFeedback({ ok: false, text: err.message });

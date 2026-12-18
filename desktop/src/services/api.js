@@ -201,8 +201,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ type, payload, device_id: deviceId }),
     }),
-  runPlaybookOnPhone: (playbookId) =>
-    request(`/api/playbooks/${playbookId}/run-on-phone`, { method: 'POST' }),
   mobilePushPlaybooks: () => request('/api/mobile/push-playbooks', { method: 'POST' }),
   mobileCameraLatest: () => request('/api/mobile/camera/latest'),
 };
