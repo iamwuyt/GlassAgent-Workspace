@@ -479,6 +479,8 @@ export default function App() {
             ...prev,
             [evt.key]: buildMediaUrl(evt.local_path),
           }));
+        } else if (typeof evt.type === 'string' && evt.type.startsWith('mobile_')) {
+          window.dispatchEvent(new CustomEvent('glass-mobile', { detail: evt }));
         } else if (evt.type === 'error') {
           setAgentStatus('idle');
           setActivePhase('');

@@ -25,6 +25,7 @@ from folder_agent import export_result_file, inspect_folder
 from config_store import ConfigStore
 from llm_providers import MultiProviderLLM, fetch_provider_models_detailed, test_api_connection
 from mcp_manager import MCPManager
+from mobile_bridge import OUTBOUND_TYPES, MobileBridge
 from scheduler import AgentScheduler
 
 # Child processes of the windowless backend.exe would each flash a black console on Windows
@@ -36,6 +37,7 @@ mcp_manager = MCPManager()
 engine = AgentEngine(store, llm, mcp_manager)
 active_sockets: Set[WebSocket] = set()
 scheduler: Optional[AgentScheduler] = None
+mobile_bridge: Optional[MobileBridge] = None
 
 
 THEME_MEDIA_MANIFEST: Dict[str, Dict[str, str]] = {
@@ -131,7 +133,15 @@ async def lifespan(_app: FastAPI):
     scheduler = AgentScheduler(store, engine, broadcast)
     scheduler.start()
     _media_cache_task = asyncio.create_task(_cache_theme_media_bg())
+    global mobile_bridge
+    mobile_bridge = MobileBridge(store.data_dir, broadcast, _start_agent_from_mobile, _apply_mobile_skill)
+    try:
+        await mobile_bridge.start()
+    except Exception as exc:
+        mobile_bridge.error = f"Không khởi động được cầu nối điện thoại: {exc}"
     yield
+    if mobile_bridge:
+        await mobile_bridge.stop()
     if _media_cache_task and not _media_cache_task.done():
         _media_cache_task.cancel()
     if scheduler:
@@ -938,6 +948,99 @@ async def resume_agent() -> Dict[str, Any]:
     else:
         engine.resume_after_quota()
     return {"ok": True, "state": engine.get_state()}
+
+
+async def _start_agent_from_mobile(prompt: str) -> Dict[str, Any]:
+    """Lệnh giọng nói từ điện thoại -> chạy Agent trên PC trong một phiên mới."""
+    if engine.status != "idle":
+        return {"ok": False, "reason": "Agent trên PC đang bận"}
+    session = store.create_session("Lệnh giọng nói từ điện thoại")
+    await engine.start_run(session_id=session["id"], user_prompt=prompt, emit=broadcast)
+    return {"ok": True, "session_id": session["id"]}
+
+
+def _apply_mobile_skill(payload: Dict[str, Any]) -> Any:
+    """Kĩ Năng gửi từ điện thoại. Dùng skill_sync.py nếu bản dựng có module này."""
+    try:
+        import skill_sync  # type: ignore
+    except ImportError:
+        return None
+    return skill_sync.apply_incoming_skill(store, payload)
+
+
+def _require_bridge() -> MobileBridge:
+    if mobile_bridge is None:
+        raise HTTPException(status_code=503, detail="Cầu nối điện thoại chưa sẵn sàng.")
+    return mobile_bridge
+
+
+class MobileSettingsBody(BaseModel):
+    enabled: Optional[bool] = None
+    port: Optional[int] = None
+    host: Optional[str] = None
+    pc_name: Optional[str] = None
+    sync_clipboard: Optional[bool] = None
+    accept_voice_agent: Optional[bool] = None
+
+
+class MobileSendBody(BaseModel):
+    type: str
+    payload: Dict[str, Any] = {}
+    device_id: Optional[str] = None
+
+
+@app.get("/api/mobile/status")
+async def api_mobile_status() -> Dict[str, Any]:
+    return _require_bridge().status()
+
+
+@app.put("/api/mobile/settings")
+async def api_mobile_settings(body: MobileSettingsBody) -> Dict[str, Any]:
+    if body.port is not None and not (1024 <= body.port <= 65535):
+        raise HTTPException(status_code=400, detail="Cổng phải trong khoảng 1024-65535.")
+    if body.port is not None and 8764 <= body.port <= 8765:
+        raise HTTPException(status_code=400, detail="Cổng 8765 (và 8764, vì cổng tìm PC là cổng+1) đã dành cho backend nội bộ.")
+    return await _require_bridge().update_settings(body.model_dump(exclude_none=True))
+
+
+@app.post("/api/mobile/token/regenerate")
+async def api_mobile_regenerate_token() -> Dict[str, Any]:
+    return await _require_bridge().regenerate_token()
+
+
+@app.post("/api/mobile/send")
+async def api_mobile_send(body: MobileSendBody) -> Dict[str, Any]:
+    bridge = _require_bridge()
+    if body.type not in OUTBOUND_TYPES:
+        raise HTTPException(status_code=400, detail=f"Loại gói tin không hỗ trợ: {body.type}")
+    if not bridge.clients:
+        raise HTTPException(status_code=409, detail="Chưa có điện thoại nào kết nối.")
+    sent = await bridge.send(body.type, body.payload, body.device_id)
+    return {"ok": sent > 0, "sent": sent}
+
+
+@app.post("/api/mobile/push-playbooks")
+async def api_mobile_push_playbooks() -> Dict[str, Any]:
+    """Đẩy toàn bộ Skill/Quy trình của PC xuống điện thoại (cần skill_sync.py)."""
+    bridge = _require_bridge()
+    try:
+        import skill_sync  # type: ignore
+    except ImportError:
+        raise HTTPException(status_code=501, detail="Bản này chưa có bộ chuyển đổi Skill PC sang Kĩ Năng Android.")
+    if not bridge.clients:
+        raise HTTPException(status_code=409, detail="Chưa có điện thoại nào kết nối.")
+    count = 0
+    for frame in skill_sync.outgoing_skill_frames(store):
+        payload = frame.get("payload", frame) if isinstance(frame, dict) else {}
+        if await bridge.send("skill_sync", payload):
+            count += 1
+    return {"ok": count > 0, "skills": count}
+
+
+@app.get("/api/mobile/camera/latest")
+async def api_mobile_camera_latest() -> Dict[str, Any]:
+    cam = _require_bridge().latest_camera
+    return {"frame": cam}
 
 
 @app.websocket("/ws/agent")
