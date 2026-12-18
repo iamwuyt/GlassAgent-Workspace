@@ -23,6 +23,7 @@ from agent_engine import AgentEngine
 from computer_use import capture_screen_base64
 from folder_agent import export_result_file, inspect_folder
 from config_store import ConfigStore
+import key_roles
 from llm_providers import MultiProviderLLM, fetch_provider_models_detailed, test_api_connection
 from mcp_manager import MCPManager
 from mobile_bridge import OUTBOUND_TYPES, MobileBridge
@@ -274,6 +275,8 @@ class SettingsBody(BaseModel):
     glass_prismatic_rim: Optional[bool] = None
     glass_always_on_top: Optional[bool] = None
     glass_sound: Optional[bool] = None
+    key_roles_enabled: Optional[bool] = None
+    coordinator_key: Optional[str] = None
 
 
 class ApprovalBody(BaseModel):
@@ -586,6 +589,12 @@ async def update_settings(body: SettingsBody) -> Dict[str, Any]:
     payload = {k: v for k, v in body.model_dump().items() if v is not None}
     store.update_settings(payload)
     return {"ok": True, "config": store.get_public_config()}
+
+
+@app.get("/api/key-roles")
+async def get_key_roles() -> Dict[str, Any]:
+    """Tóm tắt Phân vai theo API key: key Điều phối và danh sách key Sub-Agent."""
+    return key_roles.describe(store.config)
 
 
 @app.delete("/api/always-allowed/{action_type}")

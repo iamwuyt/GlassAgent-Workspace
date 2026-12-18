@@ -14,6 +14,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 import httpx
 
 from config_store import ConfigStore
+import key_roles
 
 ANTHROPIC_FALLBACK_MODELS = [
     "claude-sonnet-4-5",
@@ -1147,7 +1148,25 @@ class MultiProviderLLM:
                     if fb_model:
                         targets.append((fb_prov, fb_model))
 
-        has_any_key = any(self.store.get_active_keys(p) for p, _ in targets)
+        # Phân vai theo API key (key Điều phối / key Sub-Agent) — xem key_roles.py
+        routed = None if media_base64 else key_roles.route_keys(self.store.config, role, auto_rotate)
+        attempts: List[Tuple[str, str, Dict[str, Any]]] = []
+        if routed:
+            routed = [x for x in routed if x[1].get("status") != "invalid"] or routed
+            for r_provider, r_entry in routed:
+                r_model = primary_model if r_provider == primary_provider else self._pick_fallback_model(r_provider, effective_role)
+                if r_model:
+                    attempts.append((r_provider, r_model, r_entry))
+        if not attempts:
+            for provider, model in targets:
+                keys = self.store.get_active_keys(provider)
+                usable_keys = [k for k in keys if k.get("status") != "invalid"] or keys
+                for key_entry in usable_keys:
+                    attempts.append((provider, model, key_entry))
+        coord_ref = key_roles.coordinator_key(self.store.config) if routed else None
+        sub_slot = key_roles.current_subagent_slot()
+
+        has_any_key = bool(attempts)
         if not has_any_key:
             raise NoApiKeyError(
                 f"Chưa có API key đang bật cho {primary_provider.upper()}. Vui lòng mở Cài đặt → API Keys để thêm hoặc bật key."
@@ -1212,8 +1231,17 @@ class MultiProviderLLM:
                 "key_label": key_entry.get("label", key_entry["id"]),
                 "latency_ms": latency_ms,
             }
+            if routed:
+                is_coord_key = bool(coord_ref and coord_ref[0] == provider and coord_ref[1].get("id") == key_entry["id"])
+                meta["key_role"] = "coordinator" if is_coord_key else "subagent"
+                if sub_slot is not None:
+                    meta["subagent_slot"] = sub_slot
             if rotated_from:
                 meta["rotated_from"] = rotated_from
+            elif routed:
+                assigned = attempts[0]
+                if assigned[0] != provider or assigned[2].get("id") != key_entry["id"]:
+                    meta["rotated_from"] = f"{assigned[0]} key {assigned[2].get('label') or assigned[2].get('id')}"
             elif provider != primary_provider or model != primary_model:
                 meta["rotated_from"] = f"{primary_provider}/{primary_model}"
             return meta
@@ -1226,80 +1254,80 @@ class MultiProviderLLM:
             if round_idx > 0:
                 await asyncio.sleep(10.0)
 
-            for provider, model in targets:
-                keys = self.store.get_active_keys(provider)
-                if not keys:
+            skipped_providers: set = set()
+            for provider, model, key_entry in attempts:
+                if provider in skipped_providers:
                     continue
-                usable_keys = [k for k in keys if k.get("status") != "invalid"] or keys
-
-                for key_entry in usable_keys:
-                    key_id = key_entry["id"]
-                    api_key = key_entry["key"]
-                    started = time.perf_counter()
-                    try:
-                        text = ""
-                        for rpm_attempt in range(3):
-                            await self._pace_key(provider, key_id, min_interval=1.6)
-                            try:
-                                text = await _attempt(provider, api_key, model)
-                                break
-                            except QuotaLimitError as qerr:
-                                if rpm_attempt < 2 and not _is_hard_quota_error(str(qerr)):
-                                    wait_s = _extract_retry_after_sec(str(qerr), 4.0 * (rpm_attempt + 1))
-                                    await asyncio.sleep(wait_s)
-                                    continue
-                                raise
-                        return text, _success(provider, key_entry, model, started)
-                    except QuotaLimitError as qerr:
-                        if _is_hard_quota_error(str(qerr)):
-                            self.store.update_api_key(
-                                provider,
-                                key_id,
-                                status="quota_exceeded",
-                                last_error=str(qerr)[:200],
-                            )
-                        else:
-                            self.store.update_api_key(
-                                provider,
-                                key_id,
-                                last_error=f"Rate limit tạm thời: {str(qerr)[:160]}",
-                            )
-                        last_quota_err = QuotaLimitError(provider, str(qerr), key_id=key_id)
-                        continue
-                    except TransientServerError as terr:
-                        last_err = terr
-                        # Model 503/high-demand: keep key healthy and slide to an alternate model on same provider immediately
-                        for alt_model in self._same_provider_backup_models(provider, model, effective_role):
-                            try:
-                                text = await _attempt(provider, api_key, alt_model)
-                                return text, _success(provider, key_entry, alt_model, started, rotated_from=f"{provider}/{model} (503)")
-                            except Exception as alt_exc:
-                                last_err = alt_exc
+                key_id = key_entry["id"]
+                api_key = key_entry["key"]
+                started = time.perf_counter()
+                try:
+                    text = ""
+                    for rpm_attempt in range(3):
+                        await self._pace_key(provider, key_id, min_interval=1.6)
+                        try:
+                            text = await _attempt(provider, api_key, model)
+                            break
+                        except QuotaLimitError as qerr:
+                            if rpm_attempt < 2 and not _is_hard_quota_error(str(qerr)):
+                                wait_s = _extract_retry_after_sec(str(qerr), 4.0 * (rpm_attempt + 1))
+                                await asyncio.sleep(wait_s)
                                 continue
-                        break
-                    except ProviderAuthError as aerr:
+                            raise
+                    return text, _success(provider, key_entry, model, started)
+                except QuotaLimitError as qerr:
+                    if _is_hard_quota_error(str(qerr)):
                         self.store.update_api_key(
                             provider,
                             key_id,
-                            status="invalid",
-                            last_error=str(aerr)[:200],
+                            status="quota_exceeded",
+                            last_error=str(qerr)[:200],
                         )
-                        last_err = aerr
-                        continue
-                    except ProviderQuirkError as qkerr:
-                        last_err = qkerr
-                        if provider == "groq" and model != "llama-3.3-70b-versatile":
-                            try:
-                                text = await _attempt(provider, api_key, "llama-3.3-70b-versatile")
-                                return text, _success(provider, key_entry, "llama-3.3-70b-versatile", started, rotated_from=f"{provider}/{model}")
-                            except Exception:
-                                pass
-                        break
-                    except Exception as exc:
-                        last_err = exc
-                        if auto_rotate:
+                    else:
+                        self.store.update_api_key(
+                            provider,
+                            key_id,
+                            last_error=f"Rate limit tạm thời: {str(qerr)[:160]}",
+                        )
+                    last_quota_err = QuotaLimitError(provider, str(qerr), key_id=key_id)
+                    continue
+                except TransientServerError as terr:
+                    last_err = terr
+                    # Model 503/high-demand: keep key healthy and slide to an alternate model on same provider immediately
+                    for alt_model in self._same_provider_backup_models(provider, model, effective_role):
+                        try:
+                            text = await _attempt(provider, api_key, alt_model)
+                            return text, _success(provider, key_entry, alt_model, started, rotated_from=f"{provider}/{model} (503)")
+                        except Exception as alt_exc:
+                            last_err = alt_exc
                             continue
-                        break
+                    skipped_providers.add(provider)
+                    continue
+                except ProviderAuthError as aerr:
+                    self.store.update_api_key(
+                        provider,
+                        key_id,
+                        status="invalid",
+                        last_error=str(aerr)[:200],
+                    )
+                    last_err = aerr
+                    continue
+                except ProviderQuirkError as qkerr:
+                    last_err = qkerr
+                    if provider == "groq" and model != "llama-3.3-70b-versatile":
+                        try:
+                            text = await _attempt(provider, api_key, "llama-3.3-70b-versatile")
+                            return text, _success(provider, key_entry, "llama-3.3-70b-versatile", started, rotated_from=f"{provider}/{model}")
+                        except Exception:
+                            pass
+                    skipped_providers.add(provider)
+                    continue
+                except Exception as exc:
+                    last_err = exc
+                    if auto_rotate:
+                        continue
+                    skipped_providers.add(provider)
+                    continue
 
         if last_quota_err:
             raise last_quota_err
