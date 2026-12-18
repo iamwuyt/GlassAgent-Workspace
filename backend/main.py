@@ -627,10 +627,13 @@ async def save_playbook(body: PlaybookBody) -> Dict[str, Any]:
 
 @app.get("/api/playbooks/{playbook_id}/android-skill")
 async def playbook_as_android_skill(playbook_id: str) -> Dict[str, Any]:
-    """Xuất playbook thành tệp Kĩ Năng .json để nhập trên điện thoại."""
+    """Xuất lại Kĩ Năng điện thoại đã lưu trên PC thành tệp .json (khôi phục)."""
     for pb in store.list_playbooks():
         if pb.get("id") == playbook_id:
-            return skill_sync.export_skill_json(skill_sync.playbook_to_skill(pb))
+            try:
+                return skill_sync.export_skill_json(pb)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
     raise HTTPException(status_code=404, detail="Không tìm thấy playbook")
 
 

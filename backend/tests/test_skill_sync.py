@@ -50,21 +50,24 @@ class FakeStore:
         return pb
 
 
-class PlaybookToSkill(unittest.TestCase):
-    def test_steps_become_instructions(self):
-        sk = skill_sync.playbook_to_skill(PLAYBOOK)
-        self.assertEqual(sk["id"], "pb_a1b2c3d4")
-        self.assertEqual(sk["mode"], "ai")
-        self.assertEqual(sk["trigger"], "tin tức")
-        self.assertEqual([s["type"] for s in sk["steps"]], ["instruction"] * 3)
-        self.assertEqual(sk["steps"][1]["text"], "Đọc 5 tin đầu")
-        self.assertEqual(sk["steps"][2]["order"], 3)
-        self.assertEqual(sk["memories"], [{"tag": "PC", "text": PLAYBOOK["fallback_notes"]}])
+class PcToPhone(unittest.TestCase):
+    def test_pc_playbook_never_sent_to_phone(self):
+        with self.assertRaises(ValueError):
+            skill_sync.export_skill_json(PLAYBOOK)
+        with self.assertRaises(ValueError):
+            skill_sync.run_on_phone_frame(PLAYBOOK)
 
-    def test_export_wrapper(self):
-        out = skill_sync.export_skill_json({"id": "x"}, exported_at="2026-12-18T00:00:00Z")
+    def test_run_on_phone_dispatch(self):
+        pb = skill_sync.skill_to_playbook(ANDROID_SKILL)
+        frame = skill_sync.run_on_phone_frame(pb)
+        self.assertEqual(frame["type"], "agent_dispatch")
+        self.assertEqual(frame["payload"]["skillId"], "sk_custom_01")
+
+    def test_export_wrapper_restores_original(self):
+        pb = skill_sync.skill_to_playbook(ANDROID_SKILL)
+        out = skill_sync.export_skill_json(pb, exported_at="2026-12-18T00:00:00Z")
         self.assertEqual(out["schemaVersion"], "1.0")
-        self.assertEqual(out["skill"], {"id": "x"})
+        self.assertEqual(out["skill"], ANDROID_SKILL)
 
 
 class SkillToPlaybook(unittest.TestCase):
@@ -76,17 +79,7 @@ class SkillToPlaybook(unittest.TestCase):
         self.assertEqual(pb["steps"][1], "Vuốt lên")
         self.assertEqual(pb["steps"][2], "Nhập chữ: xin chào")
         self.assertIn("tiktok", pb["keywords"])
-        # Gửi ngược xuống điện thoại phải ra đúng Kĩ Năng gốc.
-        self.assertEqual(skill_sync.playbook_to_skill(pb), ANDROID_SKILL)
-
-    def test_playbook_round_trip_through_phone(self):
-        sk = skill_sync.playbook_to_skill(PLAYBOOK)
-        sk["steps"][0]["text"] = "Mở vnexpress.net/thoi-su"
-        back = skill_sync.skill_to_playbook(sk)
-        self.assertEqual(back["id"], "a1b2c3d4")
-        self.assertNotIn("platform", back)
-        self.assertEqual(back["steps"][0], "Mở vnexpress.net/thoi-su")
-        self.assertEqual(back["fallback_notes"], PLAYBOOK["fallback_notes"])
+        self.assertEqual(pb["android_skill"], ANDROID_SKILL)
 
 
 class StoreHelpers(unittest.TestCase):
@@ -105,11 +98,12 @@ class StoreHelpers(unittest.TestCase):
 
     def test_outgoing_frames(self):
         store = FakeStore()
-        store.items = [PLAYBOOK, {"id": "empty", "title": "Rỗng", "steps": []}]
+        store.items = [PLAYBOOK, skill_sync.skill_to_playbook(ANDROID_SKILL)]
         frames = skill_sync.outgoing_skill_frames(store)
-        self.assertEqual(len(frames), 1)
+        self.assertEqual(len(frames), 1)  # playbook PC bị bỏ qua
         self.assertEqual(frames[0]["type"], "skill_sync")
-        self.assertEqual(frames[0]["payload"]["skill"]["id"], "pb_a1b2c3d4")
+        self.assertEqual(frames[0]["payload"]["source"], "pc")
+        self.assertEqual(frames[0]["payload"]["skill"]["id"], "sk_custom_01")
 
 
 class RealConfigStore(unittest.TestCase):
