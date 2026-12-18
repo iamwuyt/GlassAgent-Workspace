@@ -33,6 +33,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
 StartAgentFn = Callable[[str], Awaitable[Dict[str, Any]]]
 SkillHandlerFn = Callable[[Dict[str, Any]], Any]
+HelloFramesFn = Callable[[], List[Dict[str, Any]]]
 
 DEFAULT_PORT = 3777
 AUTH_TIMEOUT_SEC = 10.0
@@ -42,7 +43,7 @@ MAX_CLIPBOARD_CHARS = 100_000
 MAX_CAMERA_B64 = 4 * 1024 * 1024
 
 # Loại gói tin PC được phép chủ động gửi xuống điện thoại qua API nội bộ.
-OUTBOUND_TYPES = {"clipboard_sync", "skill_sync", "agent_dispatch", "file_push"}
+OUTBOUND_TYPES = {"clipboard_sync", "skill_sync", "agent_dispatch", "file_push", "playbook_list"}
 
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "enabled": True,
@@ -205,11 +206,13 @@ class MobileBridge:
         emit: EmitFn,
         start_agent: Optional[StartAgentFn] = None,
         skill_handler: Optional[SkillHandlerFn] = None,
+        hello_frames: Optional[HelloFramesFn] = None,
     ) -> None:
         self.data_dir = Path(data_dir)
         self.emit = emit
         self.start_agent = start_agent
         self.skill_handler = skill_handler
+        self.hello_frames = hello_frames
         self.settings_file = self.data_dir / "mobile_bridge.json"
         self.settings: Dict[str, Any] = dict(DEFAULT_SETTINGS)
         self.token = ""
@@ -376,7 +379,7 @@ class MobileBridge:
         targets = [self.clients[device_id]] if device_id and device_id in self.clients else list(self.clients.values())
         if device_id and device_id not in self.clients:
             return 0
-        if msg_type in ("clipboard_sync", "skill_sync"):
+        if msg_type in ("clipboard_sync", "skill_sync", "playbook_list"):
             payload = {**payload, "source": payload.get("source") or "pc"}
         sent = 0
         for c in targets:
@@ -466,6 +469,15 @@ class MobileBridge:
         client = MobileClient(ws, payload, remote)
         self.clients[client.id] = client
         await client.send("auth_ok", {"pcName": self.pc_name(), "deviceId": client.id, "serverTime": int(time.time() * 1000)})
+        if self.hello_frames:
+            # Gói gửi ngay sau khi ghép nối, ví dụ danh sách quy trình PC (playbook_list).
+            try:
+                frames = await asyncio.to_thread(self.hello_frames)
+            except Exception:
+                frames = []
+            for f in frames or []:
+                if isinstance(f, dict) and f.get("type") in OUTBOUND_TYPES:
+                    await client.send(str(f["type"]), f.get("payload") or {})
         await self._emit_log(f"Đã ghép nối {client.device_name} ({remote})")
         await self._emit_status()
         ping_task = asyncio.create_task(self._server_ping(client))
