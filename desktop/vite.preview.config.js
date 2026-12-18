@@ -14,6 +14,7 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist-preview',
+    assetsInlineLimit: 300000,
     emptyOutDir: true,
     rollupOptions: { input: { preview: resolve(__dirname, 'preview.html') } },
   },
