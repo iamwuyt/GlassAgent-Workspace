@@ -205,6 +205,8 @@ export const api = {
   mobileRunOnPhone: (playbookId) =>
     request(`/api/mobile/run-on-phone/${encodeURIComponent(playbookId)}`, { method: 'POST' }),
   mobileCameraLatest: () => request('/api/mobile/camera/latest'),
+  mobileSyncKeys: (deviceId = null) =>
+    request('/api/mobile/sync-keys', { method: 'POST', body: JSON.stringify({ device_id: deviceId }) }),
 };
 
 export function createAgentSocket(onMessage, onStatusChange) {

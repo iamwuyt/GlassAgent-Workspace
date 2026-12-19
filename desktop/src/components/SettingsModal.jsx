@@ -1208,7 +1208,7 @@ export default function SettingsModal({
             </>
           )}
 
-          {tab === 'mobile' && <MobileBridgeCard playbooks={playbooks} />}
+          {tab === 'mobile' && <MobileBridgeCard playbooks={playbooks} onConfigChange={onConfigChange} />}
 
           {tab === 'keyroles' && <KeyRolesCard config={config} onPatch={handleSettingPatch} />}
           {tab === 'update' && <UpdateCard />}

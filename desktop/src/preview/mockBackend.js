@@ -311,6 +311,16 @@ const routes = [
     setTimeout(() => emit({ type: 'mobile_log', message: `Điện thoại (demo) đang chạy Kĩ Năng: ${pb?.title || m[1]}` }), 400);
     return { ok: true, sent: db.mobile.clients.length };
   }],
+  ['POST', /^\/api\/mobile\/sync-keys$/, () => {
+    // Điện thoại demo có 1 key Groq mới và 1 key trùng với PC
+    const p = db.config.providers.groq;
+    let added = 0;
+    if (p && !p.keys.some((k) => k.masked_key === 'gsk_de...3456')) {
+      p.keys.push({ id: uid(), label: 'Từ Pixel 8 (demo)', masked_key: 'gsk_de...3456', enabled: true, status: 'untested', billing_tier: 'auto' });
+      added = 1;
+    }
+    return { ok: true, added, skipped: 2 - added, unsupported: [], device: 'Pixel 8 (demo)', config: clone(db.config) };
+  }],
   ['GET', /^\/api\/mobile\/camera\/latest$/, () => ({ ok: true, frame: null })],
 ];
 

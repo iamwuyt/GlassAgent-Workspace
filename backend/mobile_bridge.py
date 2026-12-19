@@ -6,9 +6,9 @@ App Android (bridge/PcLanWebSocketClient.kt) quét mã QR chứa
 Mọi gói tin là JSON {"type": ..., "payload": {...}}.
 
 Android -> PC: auth_hello, ping, pong, clipboard_sync, remote_voice_cmd,
-               remote_camera_frame, skill_sync
+               remote_camera_frame, skill_sync, key_sync_request, key_sync
 PC -> Android: auth_ok, auth_error, ping, pong, clipboard_sync, skill_sync,
-               agent_dispatch, file_push
+               agent_dispatch, file_push, key_sync_request, key_sync
 
 Server này chạy riêng trên 0.0.0.0:3777 (mặc định) để điện thoại trong
 cùng mạng Wi-Fi gọi được. API nội bộ ở 127.0.0.1:8765 vẫn chỉ nghe localhost.
@@ -34,6 +34,8 @@ EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
 StartAgentFn = Callable[[str], Awaitable[Dict[str, Any]]]
 SkillHandlerFn = Callable[[Dict[str, Any]], Any]
 HelloFramesFn = Callable[[], List[Dict[str, Any]]]
+KeyExportFn = Callable[[], List[Dict[str, Any]]]
+KeyImportFn = Callable[[List[Dict[str, Any]], str], Dict[str, Any]]
 
 DEFAULT_PORT = 3777
 AUTH_TIMEOUT_SEC = 10.0
@@ -41,6 +43,7 @@ SERVER_PING_SEC = 10.0
 CLIPBOARD_POLL_SEC = 1.0
 MAX_CLIPBOARD_CHARS = 100_000
 MAX_CAMERA_B64 = 4 * 1024 * 1024
+KEY_SYNC_TIMEOUT_SEC = 15.0
 
 # Loại gói tin PC được phép chủ động gửi xuống điện thoại qua API nội bộ.
 OUTBOUND_TYPES = {"clipboard_sync", "skill_sync", "agent_dispatch", "file_push", "playbook_list"}
@@ -207,12 +210,18 @@ class MobileBridge:
         start_agent: Optional[StartAgentFn] = None,
         skill_handler: Optional[SkillHandlerFn] = None,
         hello_frames: Optional[HelloFramesFn] = None,
+        key_export: Optional[KeyExportFn] = None,
+        key_import: Optional[KeyImportFn] = None,
     ) -> None:
         self.data_dir = Path(data_dir)
         self.emit = emit
         self.start_agent = start_agent
         self.skill_handler = skill_handler
         self.hello_frames = hello_frames
+        self.key_export = key_export
+        self.key_import = key_import
+        # Yêu cầu lấy key đang chờ điện thoại trả lời (theo id điện thoại).
+        self._key_waiters: Dict[str, asyncio.Future] = {}
         self.settings_file = self.data_dir / "mobile_bridge.json"
         self.settings: Dict[str, Any] = dict(DEFAULT_SETTINGS)
         self.token = ""
@@ -387,6 +396,45 @@ class MobileBridge:
                 sent += 1
         return sent
 
+    # ---------- đồng bộ API key ----------
+    async def request_keys(self, device_id: Optional[str] = None, timeout: float = KEY_SYNC_TIMEOUT_SEC) -> Dict[str, Any]:
+        """PC bấm đồng bộ: lấy key của điện thoại, chỉ thêm key chưa có."""
+        if not self.key_import:
+            return {"ok": False, "error": "Bản này chưa hỗ trợ đồng bộ key."}
+        if device_id:
+            client = self.clients.get(device_id)
+        else:
+            client = next(iter(self.clients.values()), None)
+        if client is None:
+            return {"ok": False, "error": "Chưa có điện thoại nào kết nối."}
+        old = self._key_waiters.pop(client.id, None)
+        if old and not old.done():
+            old.cancel()
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._key_waiters[client.id] = fut
+        try:
+            if not await client.send("key_sync_request", {"from": "pc"}):
+                return {"ok": False, "error": "Không gửi được yêu cầu tới điện thoại."}
+            try:
+                payload = await asyncio.wait_for(fut, timeout=timeout)
+            except asyncio.TimeoutError:
+                return {"ok": False, "error": "Điện thoại không trả lời. Hãy cập nhật app GlassAgent trên điện thoại lên bản mới nhất."}
+        finally:
+            if self._key_waiters.get(client.id) is fut:
+                self._key_waiters.pop(client.id, None)
+        if payload.get("refused"):
+            return {"ok": False, "error": str(payload.get("message") or "Điện thoại đang tắt đồng bộ API Key.")}
+        try:
+            result = self.key_import(payload.get("keys") or [], client.device_name)
+        except Exception as exc:
+            return {"ok": False, "error": f"Lỗi khi lưu key: {str(exc)[:200]}"}
+        result = dict(result or {})
+        result["device"] = client.device_name
+        await self._emit_log(f"Lấy key từ {client.device_name}: thêm {result.get('added', 0)}, bỏ qua {result.get('skipped', 0)} key trùng")
+        with contextlib.suppress(Exception):
+            await self.emit({"type": "mobile_keys", "device": client.device_name, "direction": "phone_to_pc", "result": {k: v for k, v in result.items() if k != "added_keys"}})
+        return result
+
     async def _emit_status(self) -> None:
         with contextlib.suppress(Exception):
             await self.emit({"type": "mobile_status", "clients": [c.public() for c in self.clients.values()], "running": self.running})
@@ -500,6 +548,9 @@ class MobileBridge:
         finally:
             ping_task.cancel()
             self.clients.pop(client.id, None)
+            waiter = self._key_waiters.pop(client.id, None)
+            if waiter is not None and not waiter.done():
+                waiter.set_result({"refused": True, "message": "Điện thoại đã ngắt kết nối giữa chừng."})
             await self._emit_log(f"{client.device_name} đã ngắt kết nối")
             await self._emit_status()
 
@@ -565,5 +616,23 @@ class MobileBridge:
                 except Exception as exc:
                     result = {"ok": False, "error": str(exc)[:200]}
             await self.emit({"type": "mobile_skill", "device": client.device_name, "skill": skill, "result": result})
+        elif msg_type == "key_sync_request":
+            # Điện thoại bấm đồng bộ: gửi key của PC xuống, điện thoại tự thêm key chưa có.
+            if not self.key_export:
+                await client.send("key_sync", {"source": "pc", "refused": True, "message": "PC chưa hỗ trợ đồng bộ key."})
+                return
+            try:
+                keys = self.key_export()
+            except Exception:
+                keys = []
+            await client.send("key_sync", {"source": "pc", "keys": keys})
+            await self._emit_log(f"{client.device_name} lấy {len(keys)} key API từ PC")
+            with contextlib.suppress(Exception):
+                await self.emit({"type": "mobile_keys", "device": client.device_name, "direction": "pc_to_phone", "result": {"sent": len(keys)}})
+        elif msg_type == "key_sync":
+            # Chỉ nhận key khi PC đã hỏi (bấm đồng bộ); gói tự gửi đến bị bỏ qua.
+            fut = self._key_waiters.get(client.id)
+            if fut is not None and not fut.done():
+                fut.set_result(p)
         elif msg_type == "auth_hello":
             await client.send("auth_ok", {"pcName": self.pc_name(), "deviceId": client.id})

@@ -26,6 +26,7 @@ from config_store import ConfigStore
 import key_roles
 from llm_providers import MultiProviderLLM, fetch_provider_models_detailed, test_api_connection
 from mcp_manager import MCPManager
+import key_sync
 from mobile_bridge import OUTBOUND_TYPES, MobileBridge
 from scheduler import AgentScheduler
 import skill_sync
@@ -136,7 +137,15 @@ async def lifespan(_app: FastAPI):
     scheduler.start()
     _media_cache_task = asyncio.create_task(_cache_theme_media_bg())
     global mobile_bridge
-    mobile_bridge = MobileBridge(store.data_dir, broadcast, _start_agent_from_mobile, _apply_mobile_skill, _mobile_hello_frames)
+    mobile_bridge = MobileBridge(
+        store.data_dir,
+        broadcast,
+        _start_agent_from_mobile,
+        _apply_mobile_skill,
+        _mobile_hello_frames,
+        key_export=lambda: key_sync.export_keys(store),
+        key_import=lambda keys, device: key_sync.import_keys(store, keys, device),
+    )
     try:
         await mobile_bridge.start()
     except Exception as exc:
@@ -1125,6 +1134,19 @@ async def api_mobile_run_on_phone(playbook_id: str) -> Dict[str, Any]:
         raise HTTPException(status_code=409, detail="Chưa có điện thoại nào kết nối.")
     sent = await bridge.send(str(frame["type"]), frame.get("payload") or {})
     return {"ok": sent > 0, "sent": sent}
+
+
+class MobileKeySyncBody(BaseModel):
+    device_id: Optional[str] = None
+
+
+@app.post("/api/mobile/sync-keys")
+async def api_mobile_sync_keys(body: MobileKeySyncBody) -> Dict[str, Any]:
+    """PC bấm đồng bộ: lấy API key của điện thoại, chỉ thêm key chưa có, key trùng bỏ qua."""
+    result = await _require_bridge().request_keys(body.device_id)
+    if result.get("ok"):
+        result["config"] = store.get_public_config()
+    return result
 
 
 @app.get("/api/mobile/camera/latest")
