@@ -6,7 +6,6 @@ const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
-const { execFileSync } = require('child_process');
 const { Updater, parseTar, stripTopDir, applyEntries, isProtectedPath, URLS } = require('./updater');
 
 const SHA_OLD = 'a'.repeat(40);
@@ -16,18 +15,49 @@ function tmpdir(name) {
   return fs.mkdtempSync(path.join(os.tmpdir(), `glass-upd-${name}-`));
 }
 
-/** Tạo tarball giống GitHub: thư mục gốc "owner-repo-sha/", pax header, đường dẫn dài. */
+function tarHeader(name, size, type) {
+  const h = Buffer.alloc(512);
+  h.write(name.slice(0, 100), 0, 'utf8');
+  h.write('0000644\0', 100);
+  h.write('0000000\0', 108);
+  h.write('0000000\0', 116);
+  h.write(size.toString(8).padStart(11, '0') + '\0', 124);
+  h.write('00000000000\0', 136);
+  h.write('        ', 148);
+  h.write(type, 156);
+  h.write('ustar\0', 257);
+  h.write('00', 263);
+  let sum = 0;
+  for (const b of h) sum += b;
+  h.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
+  return h;
+}
+
+function paxRecord(key, value) {
+  const body = ` ${key}=${value}\n`;
+  let len = Buffer.byteLength(body) + 1;
+  while (String(len).length + Buffer.byteLength(body) !== len) len = String(len).length + Buffer.byteLength(body);
+  return Buffer.from(`${len}${body}`);
+}
+
+function tarEntry(name, data, type = '0') {
+  const pad = Buffer.alloc((512 - (data.length % 512)) % 512);
+  return Buffer.concat([tarHeader(name, data.length, type), data, pad]);
+}
+
+/** Tạo tarball giống GitHub (viết bằng JS, chạy được cả Windows): pax global header chứa commit,
+ *  thư mục gốc "owner-repo-sha/", pax header cho đường dẫn dài. */
 function makeTarball(files, commit) {
-  const src = tmpdir('src');
   const top = `iamwuyt-GlassAgent-Workspace-${commit.slice(0, 7)}`;
+  const parts = [tarEntry('pax_global_header', paxRecord('comment', commit), 'g'), tarEntry(`${top}/`, Buffer.alloc(0), '5')];
   for (const [rel, content] of Object.entries(files)) {
-    const f = path.join(src, top, ...rel.split('/'));
-    fs.mkdirSync(path.dirname(f), { recursive: true });
-    fs.writeFileSync(f, content);
+    const full = `${top}/${rel}`;
+    const data = Buffer.from(content);
+    if (Buffer.byteLength(full) > 100) parts.push(tarEntry('PaxHeader', paxRecord('path', full), 'x'));
+    parts.push(tarEntry(full, data));
   }
-  const out = path.join(tmpdir('tar'), 'src.tar');
-  execFileSync('tar', ['--format=pax', '--pax-option', `globexthdr.name=pax_global_header,comment=${commit}`, '-cf', out, '-C', src, top]);
-  return zlib.gzipSync(fs.readFileSync(out));
+  parts.push(Buffer.alloc(1024));
+  return zlib.gzipSync(Buffer.concat(parts));
 }
 
 function fakeResponse(body, { status = 200, json = false } = {}) {
