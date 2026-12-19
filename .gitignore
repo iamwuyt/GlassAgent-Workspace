@@ -10,3 +10,5 @@ build/
 *.spec
 .env
 .pytest_cache/
+.glass-update.json
+desktop/electron/build-info.json

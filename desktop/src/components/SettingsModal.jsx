@@ -26,10 +26,12 @@ import {
   Sparkles,
   Smartphone,
   Users,
+  Download,
 } from 'lucide-react';
 import { api } from '../services/api';
 import BackupRestoreCard from './BackupRestoreCard';
 import MobileBridgeCard from './MobileBridgeCard';
+import UpdateCard from './UpdateCard';
 import KeyRolesCard from './KeyRolesCard';
 import { effectiveMaterial, getSystemInfo, supportsSeeThroughGlass } from '../utils/system';
 
@@ -554,6 +556,9 @@ export default function SettingsModal({
             <button className={`settings-nav-btn ${tab === 'mobile' ? 'active' : ''}`} onClick={() => setTab('mobile')}>
               <span className="settings-nav-label"><Smartphone size={14} /> Kết nối điện thoại</span>
             </button>
+            <button className={`settings-nav-btn ${tab === 'update' ? 'active' : ''}`} onClick={() => setTab('update')}>
+              <span className="settings-nav-label"><Download size={14} /> Cập nhật</span>
+            </button>
           </aside>
 
           <div className="settings-pane">
@@ -570,6 +575,7 @@ export default function SettingsModal({
                 {tab === 'mcp' && 'MCP Servers'}
                 {tab === 'mobile' && 'Kết nối điện thoại'}
                 {tab === 'keyroles' && 'Chế độ Key API'}
+                {tab === 'update' && 'Cập nhật'}
               </div>
               <div className="settings-pane-sub">
                 {tab === 'keys' && 'Kết nối nhà cung cấp AI, kiểm tra key và xem danh sách model sẵn có.'}
@@ -583,6 +589,7 @@ export default function SettingsModal({
                 {tab === 'mcp' && 'Kết nối thêm công cụ ngoài chuẩn Model Context Protocol.'}
                 {tab === 'mobile' && 'Quét mã QR bằng app GlassAgent Android để đồng bộ clipboard, Kĩ Năng và lệnh Agent qua Wi-Fi.'}
                 {tab === 'keyroles' && '1 key làm Điều phối cho mọi chế độ, các key còn lại làm Sub-Agent và chỉ được gọi khi cần.'}
+                {tab === 'update' && 'Tải bản mới nhất từ GitHub. Cập nhật xong, tắt và mở lại app là dùng bản mới.'}
               </div>
             </div>
 
@@ -1204,6 +1211,7 @@ export default function SettingsModal({
           {tab === 'mobile' && <MobileBridgeCard playbooks={playbooks} />}
 
           {tab === 'keyroles' && <KeyRolesCard config={config} onPatch={handleSettingPatch} />}
+          {tab === 'update' && <UpdateCard />}
 
           {tab === 'mcp' && (
             <div className="s-card">

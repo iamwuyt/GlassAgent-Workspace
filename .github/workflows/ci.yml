@@ -59,6 +59,8 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Build giao dien
         run: npm run build:vite
+      - name: Kiem thu bo tu cap nhat
+        run: npm run test:unit
 
   e2e:
     name: Giao dien (Playwright, LLM gia lap)

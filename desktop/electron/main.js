@@ -1,10 +1,11 @@
-const { app, BrowserWindow, ipcMain, globalShortcut, screen, dialog, shell, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, globalShortcut, screen, dialog, shell, nativeTheme, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
 const os = require('os');
+const { Updater } = require('./updater');
 
 const WIN_BUILD = process.platform === 'win32' ? Number((os.release().split('.')[2]) || 0) : 0;
 const IS_WIN11 = process.platform === 'win32' && WIN_BUILD >= 22000;
@@ -364,10 +365,85 @@ if (process.platform === 'win32') {
   app.setAppUserModelId('com.glassagent.windows');
 }
 
+// ---------- Tự cập nhật từ GitHub (tab Cài đặt > Cập nhật) ----------
+let updater = null;
+let justUpdated = null;
+
+function setupUpdater() {
+  updater = new Updater({
+    packaged: app.isPackaged,
+    root: path.resolve(__dirname, '..', '..'),
+    stateDir: app.getPath('userData'),
+    tempDir: app.getPath('temp'),
+    buildInfoFile: path.join(__dirname, 'build-info.json'),
+  });
+  try {
+    justUpdated = updater.consumeJustUpdated();
+  } catch (_) {
+    justUpdated = null;
+  }
+  updater.onStatus((st) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('update-status', st);
+  });
+
+  ipcMain.handle('update-info', () => ({
+    current: updater.current(),
+    status: updater.status,
+    pending: updater.pendingInstaller(),
+    justUpdated,
+    lastCheck: updater.lastCheck || null,
+  }));
+  ipcMain.handle('update-check', async () => {
+    try {
+      return { ok: true, ...(await updater.check()) };
+    } catch (e) {
+      return { ok: false, error: e.message || String(e) };
+    }
+  });
+  ipcMain.handle('update-run', async () => {
+    try {
+      return { ok: true, status: await updater.update() };
+    } catch (e) {
+      return { ok: false, error: e.message || String(e) };
+    }
+  });
+  ipcMain.handle('update-restart', async () => {
+    if (!app.isPackaged) {
+      // Chạy từ mã nguồn: backend có thể do start-dev.bat bật riêng -> tắt luôn để lần mở sau chạy code mới.
+      if (process.platform === 'win32') {
+        try {
+          await new Promise((resolve) => {
+            const t = setTimeout(resolve, 6000);
+            const k = spawn('powershell', ['-NoProfile', '-Command',
+            "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*uvicorn*8765*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"],
+              { windowsHide: true, stdio: 'ignore' });
+            k.on('exit', () => { clearTimeout(t); resolve(); });
+            k.on('error', () => { clearTimeout(t); resolve(); });
+          });
+        } catch (_) {}
+      }
+      app.relaunch();
+    }
+    // Bản .exe: will-quit chạy bộ cài im lặng, bộ cài tự mở lại app khi cài xong.
+    setTimeout(() => app.quit(), 400);
+    return true;
+  });
+
+  if (justUpdated && Notification.isSupported()) {
+    try {
+      new Notification({
+        title: 'GlassAgent đã cập nhật xong',
+        body: `Đang chạy bản mới nhất${justUpdated.run ? ` #${justUpdated.run}` : ''}${justUpdated.sha ? ` (${String(justUpdated.sha).slice(0, 7)})` : ''}.`,
+      }).show();
+    } catch (_) {}
+  }
+}
+
 app.whenReady().then(async () => {
   // The UI is designed for light text on dark glass: make Mica/Acrylic and native menus use their
   // dark variant even when Windows itself is in light mode (otherwise white text sits on white glass).
   try { nativeTheme.themeSource = 'dark'; } catch (_) {}
+  setupUpdater();
 
   ipcMain.on('get-auth-token', (evt) => {
     evt.returnValue = backendAuthToken || '';
@@ -490,6 +566,7 @@ app.whenReady().then(async () => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   stopSpawnedBackend();
+  if (updater && app.isPackaged) updater.launchPendingInstaller();
 });
 
 app.on('window-all-closed', () => {
