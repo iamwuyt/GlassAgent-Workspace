@@ -13,7 +13,7 @@ function timeAgo(ts) {
   return `${Math.round(sec / 3600)} giờ trước`;
 }
 
-export default function MobileBridgeCard({ playbooks = [] }) {
+export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
   const [st, setSt] = useState(null);
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
@@ -22,6 +22,8 @@ export default function MobileBridgeCard({ playbooks = [] }) {
   const [clipText, setClipText] = useState('');
   const [camSrc, setCamSrc] = useState('');
   const [pcName, setPcName] = useState('');
+  const [keyBusy, setKeyBusy] = useState(false);
+  const [keyMsg, setKeyMsg] = useState('');
   const mounted = useRef(true);
 
   async function load() {
@@ -47,6 +49,8 @@ export default function MobileBridgeCard({ playbooks = [] }) {
       else if (evt.type === 'mobile_clipboard') line = `Clipboard từ ${evt.device}: ${String(evt.text || '').slice(0, 60)}`;
       else if (evt.type === 'mobile_voice')
         line = `Giọng nói từ ${evt.device}: “${evt.transcript}”${evt.started?.ok ? ' → đã chạy Agent' : evt.started?.reason ? ` (${evt.started.reason})` : ''}`;
+      else if (evt.type === 'mobile_keys' && evt.direction === 'pc_to_phone')
+        line = `${evt.device} đã lấy ${evt.result?.sent ?? 0} API key từ PC (điện thoại tự bỏ qua key trùng)`;
       else if (evt.type === 'mobile_skill') line = `Nhận Kĩ Năng từ ${evt.device}: ${evt.skill?.name || ''}`;
       else if (evt.type === 'mobile_camera_frame') {
         api.mobileCameraLatest().then((r) => {
@@ -99,6 +103,26 @@ export default function MobileBridgeCard({ playbooks = [] }) {
       setErr('');
     } catch (e) {
       setErr(e.message);
+    }
+  }
+
+  async function syncKeys() {
+    setKeyBusy(true);
+    setKeyMsg('Đang lấy API key từ điện thoại...');
+    try {
+      const res = await api.mobileSyncKeys();
+      if (!res.ok) {
+        setKeyMsg(res.error || 'Không đồng bộ được.');
+      } else {
+        const parts = [`Đã thêm ${res.added} key mới`, `bỏ qua ${res.skipped} key trùng`];
+        if (res.unsupported?.length) parts.push(`PC chưa hỗ trợ: ${res.unsupported.join(', ')}`);
+        setKeyMsg(`${parts.join(', ')}. Key đã có giữ nguyên.`);
+        if (res.config && onConfigChange) onConfigChange(res.config);
+      }
+    } catch (e) {
+      setKeyMsg(e.message);
+    } finally {
+      setKeyBusy(false);
     }
   }
 
@@ -293,6 +317,24 @@ export default function MobileBridgeCard({ playbooks = [] }) {
               <Clipboard size={12} /> Gửi
             </button>
           </div>
+        </div>
+      )}
+
+      {connected && (
+        <div className="s-card">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 600, fontSize: 13 }}>
+            <KeyRound size={14} /> Đồng bộ API key
+          </div>
+          <div style={hintStyle}>
+            Lấy API key của điện thoại về PC: chỉ thêm key PC chưa có, key trùng bỏ qua, key đã có giữ nguyên. Muốn điện thoại lấy key
+            của PC thì bấm “Lấy key từ PC” trong tab Kết nối PC của app điện thoại.
+          </div>
+          <div>
+            <button className="mini-btn peach" onClick={syncKeys} disabled={keyBusy}>
+              <RefreshCw size={12} /> {keyBusy ? 'Đang đồng bộ...' : 'Lấy key từ điện thoại'}
+            </button>
+          </div>
+          {keyMsg && <div style={{ fontSize: 12, color: '#7dd3fc' }}>{keyMsg}</div>}
         </div>
       )}
 

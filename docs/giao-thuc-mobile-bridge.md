@@ -160,6 +160,8 @@ Byte thô ASCII; PC chỉ kiểm tra **tiền tố** `GLASSAGENT_DISCOVER`, ph�
 | `playbook_list` | P → A | sau `auth_ok`, và mỗi khi lưu/xoá playbook | — | PR A#3 | PR P#3 + P#5 | — |
 | `agent_dispatch` | P → A | theo thao tác người dùng | — | ✅ | ✅ | — |
 | `file_push` | P → A | theo thao tác người dùng | — | ⚠️ chỉ log tên | qua API (chưa có UI) | — |
+| `key_sync_request` | 2 chiều | khi bấm đồng bộ key | ✅ | ✅ | ✅ | ✅ |
+| `key_sync` | 2 chiều | trả lời `key_sync_request` | ✅ | ✅ | ✅ | ✅ |
 
 ---
 
@@ -431,6 +433,23 @@ Gửi danh sách playbook PC để điện thoại **xem và ra lệnh PC chạy
 - PC tự thêm `source:"pc"` nếu thiếu.
 - Cần cả PR P#3 (có `skill_sync.py`) và PR P#5; thiếu P#3 thì PC không gửi gói này, không báo lỗi.
 
+### 4.12. `key_sync_request` / `key_sync` — hai chiều (đồng bộ API key)
+
+Quy tắc (Quýt, 19/12): **bên nào bấm đồng bộ thì lấy key của bên kia**, chỉ thêm key chưa có; key trùng bỏ qua; key đã có giữ nguyên (không sửa, không xoá, không đổi key đang dùng).
+
+```json
+{"type":"key_sync_request","payload":{"from":"pc"}}
+{"type":"key_sync","payload":{"source":"android","keys":[{"provider":"gemini","key":"AIza...","label":""}]}}
+{"type":"key_sync","payload":{"source":"android","refused":true,"message":"Điện thoại đang tắt đồng bộ API Key"}}
+```
+
+- Bên nhận `key_sync_request` trả ngay `key_sync` với **mọi** key của nó (tối đa 200). Android trả `refused` khi tắt mục "API Key và Model" trong Tùy chọn đồng bộ LAN.
+- Bên hỏi chỉ nhận `key_sync` khi đang chờ trả lời (PC chờ 15 s, Android 15 s); gói `key_sync` tự gửi đến bị bỏ qua, nên không ai đẩy key sang máy kia được.
+- So trùng theo (`provider`, key đã làm sạch: bỏ khoảng trắng, "Bearer ", ký tự vô hình). Key trùng giữa các nhà cung cấp khác nhau vẫn tính là khác.
+- `provider` dùng chung id: `gemini`, `groq`, `anthropic`, `deepseek`, `openai`, `mistral`, `openrouter`, `cloudflare`. Android chỉ dùng `gemini`, `deepseek`, `anthropic`, `groq`; key nhà cung cấp khác bị bỏ qua và báo lại.
+- PC thêm key mới với nhãn `label` gửi kèm, hoặc "Từ <tên điện thoại>".
+- Key đi qua Wi-Fi dạng chữ (ws:// không mã hoá), chỉ sau khi đã ghép nối bằng token. Chỉ đồng bộ trong mạng tin cậy.
+
 ---
 
 ## 5. Phía PC: cài đặt, API nội bộ và sự kiện giao diện
@@ -447,9 +466,10 @@ Không đi qua mạng LAN, chỉ để giao diện PC điều khiển cầu nố
 | `POST /api/mobile/send` `{type,payload,device_id?}` | gửi gói `clipboard_sync` / `skill_sync` / `agent_dispatch` / `file_push`; không có điện thoại → 409 |
 | `POST /api/mobile/push-playbooks` | (PR P#5) gửi `playbook_list` rồi gửi trả mọi Kĩ Năng điện thoại đã lưu bằng `skill_sync`; trả `{ok, playbooks, skills}` |
 | `POST /api/mobile/run-on-phone/{playbook_id}` | (PR P#5) gửi `agent_dispatch {skillId}` cho playbook `platform:"android"`; playbook PC thường → lỗi |
+| `POST /api/mobile/sync-keys` `{device_id?}` | (đồng bộ key) gửi `key_sync_request`, chờ điện thoại trả `key_sync`, thêm key chưa có; trả `{ok, added, skipped, unsupported, device, config}` hoặc `{ok:false, error}` |
 | `GET /api/mobile/camera/latest` | khung camera mới nhất |
 
-**Sự kiện PC đẩy lên giao diện** qua `/ws/agent`: `mobile_status`, `mobile_log`, `mobile_clipboard`, `mobile_voice`, `mobile_camera_frame`, `mobile_skill`.
+**Sự kiện PC đẩy lên giao diện** qua `/ws/agent`: `mobile_status`, `mobile_log`, `mobile_clipboard`, `mobile_voice`, `mobile_camera_frame`, `mobile_skill`, `mobile_keys` (`direction`: `phone_to_pc` hoặc `pc_to_phone`).
 
 ---
 
