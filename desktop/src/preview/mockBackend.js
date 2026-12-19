@@ -306,6 +306,11 @@ const routes = [
     return { ok: true, sent: db.mobile.clients.length };
   }],
   ['POST', /^\/api\/mobile\/push-playbooks$/, () => ({ ok: true, playbooks: db.playbooks.filter((p) => p.platform !== 'android').length })],
+  ['POST', /^\/api\/mobile\/run-on-phone\/(.+)$/, (m) => {
+    const pb = db.playbooks.find((p) => p.id === decodeURIComponent(m[1]));
+    setTimeout(() => emit({ type: 'mobile_log', message: `Điện thoại (demo) đang chạy Kĩ Năng: ${pb?.title || m[1]}` }), 400);
+    return { ok: true, sent: db.mobile.clients.length };
+  }],
   ['GET', /^\/api\/mobile\/camera\/latest$/, () => ({ ok: true, frame: null })],
 ];
 
