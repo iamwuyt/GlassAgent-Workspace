@@ -43,14 +43,14 @@ export default function KeyRolesCard({ config, onPatch }) {
     <div className="s-card">
       <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, fontWeight: 600, fontSize: 13 }}>
         <span style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-          <Users size={15} color="#34d399" /> Phân vai theo API key
+          <Users size={15} color="#34d399" /> Chế độ Key API
         </span>
         <input type="checkbox" checked={enabled} onChange={(e) => toggle(e.target.checked)} />
       </label>
       <div style={{ fontSize: 12, color: 'rgba(255,255,255,.78)' }}>
-        1 key làm Điều phối (lập kế hoạch, chia việc, tổng hợp kết quả). Các key còn lại làm Sub-Agent: mỗi nhánh
-        chạy song song dùng 1 key riêng nên không tranh hạn mức của nhau. Key hết hạn mức thì tự chuyển sang key
-        Sub-Agent khác (khi bật "Tự xoay key").
+        Key Điều phối xử lý mọi việc ở mọi chế độ: Trò chuyện, Tìm kiếm, Suy nghĩ, Tạo ảnh, Code, đọc ảnh/video và
+        Agent. Các key Sub-Agent chỉ được gọi khi cần: khi Agent chia việc thành nhiều nhánh chạy song song (mỗi nhánh
+        1 key riêng), hoặc khi key đang dùng hết hạn mức và "Tự xoay key" đang bật.
       </div>
 
       {keys.length === 0 && (
@@ -76,11 +76,11 @@ export default function KeyRolesCard({ config, onPatch }) {
           </select>
 
           <div style={{ fontSize: 12.5, marginTop: 6 }}>
-            Key Sub-Agent ({subagents.length})
+            Key Sub-Agent dự bị ({subagents.length})
           </div>
           {subagents.length === 0 ? (
             <div style={{ fontSize: 12, color: '#fbbf24' }}>
-              Chỉ có 1 key nên key Điều phối kiêm luôn việc Sub-Agent. Thêm key để chạy song song.
+              Chỉ có 1 key nên key Điều phối làm tất cả. Thêm key để Agent chạy được nhánh song song.
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>

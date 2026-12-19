@@ -30,6 +30,7 @@ import {
   Eye,
   Image as ImageIcon,
   Images,
+  KeyRound,
   Download,
   Sparkles,
   Upload,
@@ -481,6 +482,26 @@ export default function App() {
           }));
         } else if (typeof evt.type === 'string' && evt.type.startsWith('mobile_')) {
           window.dispatchEvent(new CustomEvent('glass-mobile', { detail: evt }));
+        } else if (evt.type === 'state_sync' && evt.state) {
+          // Kết nối lại với backend (vd. backend vừa khởi động lại): đồng bộ trạng thái để nút Gửi/Dừng không bị kẹt
+          const st = evt.state;
+          if (!st.running) {
+            setAgentStatus((prev) => (prev === 'idle' ? prev : 'idle'));
+            setPendingApproval(null);
+            setSessions((prev) =>
+              prev.map((s) =>
+                (s.messages || []).some((m) => m.streaming)
+                  ? { ...s, messages: (s.messages || []).map((m) => (m.streaming ? { ...m, streaming: false } : m)) }
+                  : s
+              )
+            );
+          } else if (st.status) {
+            setAgentStatus(st.status);
+            if (typeof st.remaining_sec === 'number') setRemainingSec(st.remaining_sec);
+          }
+        } else if (evt.type === 'error' && evt.busy) {
+          // Bị từ chối vì đang có tác vụ khác chạy: chỉ báo, không đổi trạng thái của tác vụ đang chạy
+          showToast(evt.message || 'Agent đang chạy một tác vụ khác.');
         } else if (evt.type === 'error') {
           setAgentStatus('idle');
           setActivePhase('');
@@ -542,7 +563,7 @@ export default function App() {
       setPillTransition('to-pill');
       pillAnimTimerRef.current = setTimeout(() => {
         pillAnimTimerRef.current = null;
-        window.glassElectron?.setPillMode(true, 494);
+        window.glassElectron?.setPillMode?.(true, 494);
         setPillMode(true);
         setPillTransition('');
       }, 600);
@@ -552,7 +573,7 @@ export default function App() {
       setPillTransition('from-pill');
       pillAnimTimerRef.current = setTimeout(() => {
         pillAnimTimerRef.current = null;
-        window.glassElectron?.setPillMode(false, 494);
+        window.glassElectron?.setPillMode?.(false, 494);
         setPillMode(false);
         setPillTransition('stage-enter');
         pillAnimTimerRef.current = setTimeout(() => {
@@ -1979,6 +2000,20 @@ export default function App() {
                   </div>
 
                   <div className="right">
+                    <button
+                      className={`chip ${config?.settings?.key_roles_enabled ? 'active' : ''}`}
+                      data-testid="key-mode-chip"
+                      style={{ marginRight: 8, alignSelf: 'center' }}
+                      onClick={() => {
+                        setSettingsTab('keyroles');
+                        setSettingsOpen(true);
+                      }}
+                      title={config?.settings?.key_roles_enabled
+                        ? 'Chế độ Key API đang bật: 1 key Điều phối, các key khác là Sub-Agent (chỉ gọi khi cần). Bấm để chỉnh.'
+                        : 'Chế độ Key API đang tắt. Bấm để bật: 1 key Điều phối, các key khác là Sub-Agent.'}
+                    >
+                      <KeyRound size={11.5} /> Key API
+                    </button>
                     <button
                       className="model-btn"
                       onClick={() => {
