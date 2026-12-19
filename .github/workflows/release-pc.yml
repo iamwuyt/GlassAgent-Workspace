@@ -1,0 +1,124 @@
+name: Dong goi ban cai PC (tu cap nhat)
+
+# Moi lan nhanh main doi: dong goi bo cai Windows .exe va dang len ban phat hanh "latest-pc"
+# kem version.json. Tab Cai dat > Cap nhat trong app tai bo cai nay de tu cap nhat.
+# Tren PR chi dong goi thu (khong dang) de chac chan van build duoc.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-pc-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Cai thu vien Python + PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt pyinstaller "qrcode>=7.4"
+
+      - name: Dong goi backend thanh glass-backend.exe
+        working-directory: backend
+        run: |
+          python -m PyInstaller --noconfirm --onefile --noconsole \
+            --name glass-backend \
+            --distpath ../desktop/resources/backend \
+            --workpath build_pyi \
+            --specpath build_pyi \
+            --hidden-import uvicorn.logging \
+            --hidden-import uvicorn.loops \
+            --hidden-import uvicorn.loops.auto \
+            --hidden-import uvicorn.protocols \
+            --hidden-import uvicorn.protocols.http \
+            --hidden-import uvicorn.protocols.http.auto \
+            --hidden-import uvicorn.protocols.websockets \
+            --hidden-import uvicorn.protocols.websockets.auto \
+            --hidden-import uvicorn.lifespan \
+            --hidden-import uvicorn.lifespan.on \
+            --hidden-import websockets \
+            --hidden-import qrcode.image.svg \
+            main.py
+          ls -la ../desktop/resources/backend
+
+      - name: Ghi thong tin ban build (app doc de biet dang chay ban nao)
+        env:
+          COMMIT_MSG: ${{ github.event.head_commit.message || github.event.pull_request.title || 'manual' }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const msg = String(process.env.COMMIT_MSG || "").split("\n")[0].slice(0, 200);
+            const info = { sha: process.env.GITHUB_SHA, run: Number(process.env.GITHUB_RUN_NUMBER), builtAt: new Date().toISOString(), message: msg };
+            fs.writeFileSync("desktop/electron/build-info.json", JSON.stringify(info, null, 2));
+            console.log(info);
+          '
+
+      - name: Build giao dien + dong goi bo cai .exe
+        working-directory: desktop
+        run: |
+          npm install --no-audit --no-fund
+          npm run test:unit
+          npm run build:win
+
+      - name: Chuan bi tep phat hanh
+        id: pkg
+        run: |
+          mkdir -p release
+          setup=$(ls desktop/dist-electron/*-Setup.exe | head -n1)
+          echo "Bo cai: $setup"
+          cp "$setup" release/GlassAgent-Setup.exe
+          node -e '
+            const fs = require("fs"), crypto = require("crypto");
+            const buf = fs.readFileSync("release/GlassAgent-Setup.exe");
+            const info = JSON.parse(fs.readFileSync("desktop/electron/build-info.json", "utf8"));
+            const v = { ...info, asset: "GlassAgent-Setup.exe", size: buf.length, sha256: crypto.createHash("sha256").update(buf).digest("hex") };
+            fs.writeFileSync("release/version.json", JSON.stringify(v, null, 2));
+            console.log(v);
+          '
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GlassAgent-PC-Setup
+          path: release/
+          if-no-files-found: error
+
+      - name: Dang ban phat hanh latest-pc
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-pc
+          name: GlassAgent PC (ban moi nhat)
+          prerelease: true
+          make_latest: false
+          body: |
+            Ban cai Windows moi nhat, tu dong goi tu nhanh main (commit ${{ github.sha }}).
+            Trong app: Cai dat > Cap nhat > Cap nhat ngay. Hoac tai GlassAgent-Setup.exe ben duoi de cai tay.
+          files: |
+            release/GlassAgent-Setup.exe
+            release/version.json

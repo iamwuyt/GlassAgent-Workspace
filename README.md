@@ -10,6 +10,13 @@
    - Sau đó tự biên dịch `backend\main.py` thành **`glass-backend.exe`** (PyInstaller) và đóng gói toàn bộ ứng dụng thành bộ cài Windows **`.exe`** tại `desktop\dist-electron\`.
 3. **Nếu muốn chỉ thiết lập môi trường trước:** Chuột phải **`setup-exe-env.ps1`** → chọn **Run with PowerShell** (hoặc chạy `powershell -ExecutionPolicy Bypass -File .\setup-exe-env.ps1`), sau đó chạy **`build-exe.bat`** hoặc **`start-dev.bat`** để chạy trực tiếp chế độ dev.
 
+## Tự cập nhật từ GitHub (Cài đặt → Cập nhật)
+
+- Mở **Cài đặt → Cập nhật** → **Kiểm tra bản mới** → **Cập nhật ngay**. Xong sẽ báo *Cập nhật xong*; tắt và mở lại app (hoặc bấm **Khởi động lại**) là chạy bản mới nhất của nhánh `main`.
+- **Bản cài .exe:** mỗi lần `main` đổi, GitHub Actions tự đóng gói bộ cài và đăng lên bản phát hành [`latest-pc`](https://github.com/iamwuyt/GlassAgent-Workspace/releases/tag/latest-pc) (kèm `version.json` có SHA-256). App tải bộ cài, kiểm tra SHA-256, khi tắt app sẽ cài im lặng rồi tự mở lại.
+- **Chạy từ mã nguồn** (`start-dev.bat`): app tải mã nguồn mới nhất, chép đè (giữ `.venv`, `node_modules`), cài thêm thư viện nếu `requirements.txt`/`package.json` đổi, build lại giao diện.
+- Key API, lịch sử chat, cài đặt ở `%APPDATA%\GlassAgent\` luôn được giữ nguyên.
+
 ## Tính năng chính
 
 - **Giao diện Liquid Glass tối giản:** Màn hình mở đầu gọn với tiêu đề *"Bắt đầu công việc nào"*, thanh lịch sử cuộc trò chuyện thu gọn bên trái (có nút xóa từng cuộc trò chuyện), hiệu ứng gợn sóng mặt hồ khi di chuột/click.

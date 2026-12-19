@@ -37,6 +37,15 @@ contextBridge.exposeInMainWorld('glassElectron', {
   setGlassMaterial: (material) => ipcRenderer.send('set-glass-material', material),
   hideForCapture: (hidden, restoreOpacity = 1.0) =>
     ipcRenderer.invoke('hide-for-capture', hidden, restoreOpacity),
+  updateInfo: () => ipcRenderer.invoke('update-info'),
+  updateCheck: () => ipcRenderer.invoke('update-check'),
+  updateRun: () => ipcRenderer.invoke('update-run'),
+  updateRestart: () => ipcRenderer.invoke('update-restart'),
+  onUpdateStatus: (callback) => {
+    const handler = (_evt, st) => callback(st);
+    ipcRenderer.on('update-status', handler);
+    return () => ipcRenderer.removeListener('update-status', handler);
+  },
   onGlobalKillSwitch: (callback) => {
     const handler = () => callback();
     ipcRenderer.on('global-kill-switch', handler);

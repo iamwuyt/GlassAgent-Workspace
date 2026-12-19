@@ -11,7 +11,8 @@
     "build:preview": "vite build --config vite.preview.config.js",
     "build:vite": "vite build",
     "build:win": "npm run build:vite && electron-builder --win --x64",
-    "test:e2e": "node e2e/smoke.mjs"
+    "test:e2e": "node e2e/smoke.mjs",
+    "test:unit": "node --test electron/updater.test.js"
   },
   "dependencies": {
     "lucide-react": "^0.460.0",
