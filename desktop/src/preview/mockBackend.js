@@ -1,0 +1,672 @@
+// Chế độ PREVIEW: chạy giao diện PC trong trình duyệt, không cần Electron và backend Python.
+// - Mặc định: backend giả (mock) chạy ngay trong trình duyệt, có kịch bản chat/agent/duyệt/lỗi/điện thoại.
+// - ?backend=real&token=...: dùng backend Python thật ở 127.0.0.1:8765 (chỉ giả lập phần Electron).
+// File này chỉ được nạp bởi preview.html, KHÔNG ảnh hưởng app Electron thật.
+import fixtures from './fixtures.json';
+
+const API = 'http://127.0.0.1:8765';
+const params = new URLSearchParams(window.location.search);
+export const USE_REAL_BACKEND = params.get('backend') === 'real';
+const REAL_TOKEN = params.get('token') || '';
+
+const clone = (v) => JSON.parse(JSON.stringify(v));
+const nowSec = () => Math.floor(Date.now() / 1000);
+const uid = () => Math.random().toString(36).slice(2, 10);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------------------------------------------------------------- Electron giả
+const noop = () => {};
+window.glassElectron = {
+  __preview: true,
+  minimize: noop,
+  maximize: noop,
+  close: () => console.info('[preview] close()'),
+  setPillMode: (enabled) => console.info('[preview] setPillMode', enabled),
+  resizePill: noop,
+  triggerKillSwitch: () => console.info('[preview] kill switch'),
+  pickFolder: async () => 'C:\\Users\\Demo\\Documents\\BaoCao',
+  openPath: async (p) => console.info('[preview] openPath', p),
+  getAuthToken: () => (USE_REAL_BACKEND ? REAL_TOKEN : 'preview-token'),
+  getSystemInfo: () => ({ platform: 'win32', hostname: 'PC-PREVIEW' }),
+  getPathForFile: (f) => (f && f.path) || `C:\\Users\\Demo\\Downloads\\${f?.name || 'file'}`,
+  setWindowOpacity: noop,
+  setAlwaysOnTop: noop,
+  setGlassMaterial: noop,
+  hideForCapture: async () => true,
+  onGlobalKillSwitch: () => noop,
+  onOpenGlassLens: () => noop,
+};
+
+// ---------------------------------------------------------------- Dữ liệu giả
+const db = {
+  config: clone(fixtures.config),
+  usage: clone(fixtures.usage),
+  mobile: clone(fixtures.mobile),
+  sessions: [
+    {
+      id: 'demo-s1',
+      title: 'Tóm tắt báo cáo tuần',
+      created_at: nowSec() - 7200,
+      updated_at: nowSec() - 3600,
+      messages: [
+        { role: 'user', content: 'Tóm tắt giúp mình báo cáo doanh thu tuần này', ts: Date.now() - 3600e3 },
+        {
+          role: 'assistant',
+          agent: 'chat',
+          agentName: 'Trợ lý',
+          target: 'Bạn',
+          model: 'gemini-2.5-flash',
+          content:
+            '**Doanh thu tuần:** tăng 12% so với tuần trước.\n\n- Kênh online chiếm 64%\n- Sản phẩm bán chạy: *Gói Pro*\n- Cần theo dõi: tỉ lệ hoàn đơn tăng nhẹ (2,1%)',
+          ts: Date.now() - 3590e3,
+        },
+      ],
+    },
+  ],
+  playbooks: [
+    {
+      id: 'pb-1',
+      title: 'Mở Gmail và đọc thư mới',
+      keywords: ['gmail', 'email'],
+      preferred_mode: 'cdp',
+      platform: 'pc',
+      source: 'learned',
+      steps: ['Mở https://mail.google.com bằng Chrome', 'Đọc danh sách thư chưa đọc', 'Tóm tắt 5 thư mới nhất'],
+      fallback_notes: '',
+      created_at: nowSec() - 86400,
+      updated_at: nowSec() - 86400,
+    },
+    {
+      id: 'pb-2',
+      title: 'Bật Wi-Fi và mở Zalo (Kĩ Năng điện thoại)',
+      keywords: ['zalo'],
+      preferred_mode: 'android',
+      platform: 'android',
+      source: 'android',
+      steps: ['Bật Wi-Fi', 'Mở Zalo'],
+      created_at: nowSec() - 4000,
+      updated_at: nowSec() - 4000,
+    },
+  ],
+  memories: [
+    { id: 'm1', category: 'preference', content: 'Quýt thích câu trả lời ngắn, có gạch đầu dòng.', created_at: nowSec() - 9000 },
+  ],
+  schedules: [
+    {
+      id: 'sc1',
+      title: 'Tổng hợp email mỗi sáng',
+      prompt: 'Đọc email mới và tóm tắt',
+      cron: '0 8 * * *',
+      enabled: true,
+      next_run: nowSec() + 3600 * 5,
+    },
+  ],
+  gallery: [],
+};
+
+function session(id) {
+  return db.sessions.find((s) => s.id === id);
+}
+function ensureSession(id) {
+  let s = session(id);
+  if (!s) {
+    s = { id: id || uid(), title: 'Phiên mới', created_at: nowSec(), updated_at: nowSec(), messages: [] };
+    db.sessions.push(s);
+  }
+  return s;
+}
+function pushMsg(sid, msg) {
+  const s = ensureSession(sid);
+  s.messages.push(msg);
+  s.updated_at = nowSec();
+  if (s.title === 'Phiên mới' || s.title === 'Phiên làm việc mới') {
+    const firstUser = s.messages.find((m) => m.role === 'user');
+    if (firstUser) s.title = String(firstUser.content).split('\n')[0].slice(0, 48);
+  }
+}
+function findKey(provider, keyId) {
+  return (db.config.providers[provider]?.keys || []).find((k) => k.id === keyId);
+}
+
+// ---------------------------------------------------------------- REST giả
+const routes = [
+  ['GET', /^\/api\/health$/, () => ({ ok: true, preview: true })],
+  ['GET', /^\/api\/config$/, () => db.config],
+  ['GET', /^\/api\/usage$/, () => db.usage],
+  ['POST', /^\/api\/usage\/reset$/, () => ({ ok: true })],
+  ['GET', /^\/api\/media\/themes$/, () => ({ ok: true, items: {}, cached_count: 0, total_count: 0 })],
+  ['GET', /^\/api\/gallery\/images$/, () => ({ ok: true, dir: 'C:\\Users\\Demo\\GlassAgent\\images', images: db.gallery })],
+  ['DELETE', /^\/api\/gallery\/file\/(.+)$/, (m) => {
+    db.gallery = db.gallery.filter((g) => g.filename !== decodeURIComponent(m[1]));
+    return { ok: true };
+  }],
+  ['POST', /^\/api\/screen\/capture$/, () => ({ ok: true, path: 'C:\\Temp\\capture.png', data_url: '' })],
+  ['POST', /^\/api\/keys$/, (_m, body) => {
+    const p = db.config.providers[body.provider];
+    if (!p) throw httpErr(400, 'Nhà cung cấp không hỗ trợ');
+    if (!String(body.api_key || '').trim()) throw httpErr(400, 'API key không được để trống.');
+    const raw = String(body.api_key).trim();
+    const entry = {
+      id: uid().slice(0, 8),
+      label: body.label || `${body.provider.toUpperCase()} Key`,
+      enabled: true,
+      status: 'untested',
+      billing_tier: 'auto',
+      last_latency_ms: null,
+      last_error: null,
+      created_at: nowSec(),
+      masked_key: raw.length > 10 ? `${raw.slice(0, 6)}...${raw.slice(-4)}` : '***',
+    };
+    p.keys.push(entry);
+    return { ok: true, key: entry, config: db.config };
+  }],
+  ['PATCH', /^\/api\/keys\/([^/]+)\/([^/]+)$/, (m, body) => {
+    const k = findKey(m[1], m[2]);
+    if (k) Object.assign(k, body || {});
+    return { ok: true, key: k, config: db.config };
+  }],
+  ['DELETE', /^\/api\/keys\/([^/]+)\/([^/]+)$/, (m) => {
+    const p = db.config.providers[m[1]];
+    if (p) p.keys = p.keys.filter((k) => k.id !== m[2]);
+    return { ok: true, config: db.config };
+  }],
+  ['POST', /^\/api\/models\/fetch$/, (_m, body) => ({
+    ok: true,
+    models: db.config.providers[body.provider]?.cached_models || [],
+  })],
+  ['POST', /^\/api\/test-connection$/, async (_m, body) => {
+    await sleep(500);
+    const k = body.key_id && findKey(body.provider, body.key_id);
+    if (k) Object.assign(k, { status: 'ok', last_latency_ms: 300 + Math.round(Math.random() * 400) });
+    return { ok: true, latency_ms: k?.last_latency_ms || 420, message: 'Kết nối OK (preview)' };
+  }],
+  ['PUT', /^\/api\/roles$/, (_m, body) => {
+    db.config.model_roles = { ...db.config.model_roles, ...(body || {}) };
+    return { ok: true, config: db.config };
+  }],
+  ['PUT', /^\/api\/settings$/, (_m, body) => {
+    db.config.settings = { ...db.config.settings, ...(body || {}) };
+    return { ok: true, config: db.config, settings: db.config.settings };
+  }],
+  ['DELETE', /^\/api\/always-allowed\/(.+)$/, (m) => {
+    const t = decodeURIComponent(m[1]);
+    db.config.always_allowed_actions = (db.config.always_allowed_actions || []).filter((a) => a !== t);
+    return { ok: true, config: db.config };
+  }],
+  ['PUT', /^\/api\/mcp\/servers$/, (_m, body) => {
+    db.config.mcp_servers = body.servers || [];
+    return { ok: true, config: db.config };
+  }],
+  ['POST', /^\/api\/mcp\/test$/, async () => {
+    await sleep(400);
+    return { ok: true, tools: [{ name: 'list_directory' }, { name: 'read_file' }] };
+  }],
+  ['GET', /^\/api\/playbooks$/, () => ({ ok: true, playbooks: db.playbooks })],
+  ['POST', /^\/api\/playbooks$/, (_m, body) => {
+    const pb = { id: uid(), created_at: nowSec(), updated_at: nowSec(), platform: 'pc', keywords: [], steps: [], ...body };
+    pb.steps = (pb.steps || []).map(String);
+    db.playbooks.push(pb);
+    return { ok: true, playbook: pb };
+  }],
+  ['DELETE', /^\/api\/playbooks\/(.+)$/, (m) => {
+    db.playbooks = db.playbooks.filter((p) => p.id !== m[1]);
+    return { ok: true };
+  }],
+  ['GET', /^\/api\/memories$/, () => ({ ok: true, memories: db.memories })],
+  ['POST', /^\/api\/memories$/, (_m, body) => {
+    const mem = { id: uid(), created_at: nowSec(), ...body };
+    db.memories.push(mem);
+    return { ok: true, memory: mem };
+  }],
+  ['DELETE', /^\/api\/memories\/(.+)$/, (m) => {
+    db.memories = db.memories.filter((x) => x.id !== m[1]);
+    return { ok: true };
+  }],
+  ['GET', /^\/api\/schedules$/, () => ({ ok: true, schedules: db.schedules })],
+  ['POST', /^\/api\/schedules$/, (_m, body) => {
+    const sc = { id: uid(), enabled: true, next_run: nowSec() + 3600, ...body };
+    db.schedules.push(sc);
+    return { ok: true, schedule: sc };
+  }],
+  ['PATCH', /^\/api\/schedules\/([^/]+)$/, (m, body) => {
+    const sc = db.schedules.find((x) => x.id === m[1]);
+    if (sc) Object.assign(sc, body || {});
+    return { ok: true, schedule: sc };
+  }],
+  ['DELETE', /^\/api\/schedules\/([^/]+)$/, (m) => {
+    db.schedules = db.schedules.filter((x) => x.id !== m[1]);
+    return { ok: true };
+  }],
+  ['POST', /^\/api\/schedules\/([^/]+)\/run$/, () => ({ ok: true })],
+  ['POST', /^\/api\/code\/run$/, async (_m, body) => {
+    await sleep(300);
+    return { ok: true, stdout: `(preview) Đã chạy ${body.language}: ${String(body.code || '').split('\n').length} dòng\n`, stderr: '', exit_code: 0 };
+  }],
+  ['POST', /^\/api\/folder\/scan$/, (_m, body) => ({
+    ok: true,
+    folder_path: body.folder_path,
+    files: [
+      { name: 'BaoCao_T11.docx', size: 48213 },
+      { name: 'DoanhThu.xlsx', size: 120344 },
+    ],
+  })],
+  ['POST', /^\/api\/folder\/export$/, () => ({ ok: true, path: 'C:\\Users\\Demo\\Documents\\BaoCao\\ket_qua.md' })],
+  ['GET', /^\/api\/sessions$/, () => ({
+    ok: true,
+    sessions: [...db.sessions].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.updated_at - a.updated_at),
+  })],
+  ['POST', /^\/api\/sessions$/, (_m, body) => {
+    const s = { id: uid(), title: body.title || 'Phiên mới', created_at: nowSec(), updated_at: nowSec(), messages: [] };
+    db.sessions.push(s);
+    return { ok: true, session: s };
+  }],
+  ['PATCH', /^\/api\/sessions\/([^/]+)$/, (m, body) => {
+    const s = session(m[1]);
+    if (s) Object.assign(s, body || {});
+    return { ok: true, session: s };
+  }],
+  ['POST', /^\/api\/sessions\/([^/]+)\/compact$/, (m) => ({ ok: true, session: session(m[1]) })],
+  ['DELETE', /^\/api\/sessions\/([^/]+)$/, (m) => {
+    db.sessions = db.sessions.filter((s) => s.id !== m[1]);
+    return { ok: true };
+  }],
+  ['GET', /^\/api\/fs\/quick-pick/, () => ({
+    ok: true,
+    items: [
+      { name: 'BaoCao_T11.docx', path: 'C:\\Users\\Demo\\Documents\\BaoCao_T11.docx', is_dir: false },
+      { name: 'Downloads', path: 'C:\\Users\\Demo\\Downloads', is_dir: true },
+    ],
+  })],
+  ['GET', /^\/api\/backup\/export/, () => ({ ok: true, data: { version: 1, config: db.config, sessions: db.sessions } })],
+  ['POST', /^\/api\/backup\/import$/, () => ({ ok: true, imported: { sessions: 0 } })],
+  ['POST', /^\/api\/agent\/pause$/, () => ({ ok: true })],
+  ['POST', /^\/api\/agent\/stop$/, () => {
+    agent.stop('Người dùng bấm nút Dừng.');
+    return { ok: true };
+  }],
+  ['POST', /^\/api\/agent\/approval$/, (_m, body) => {
+    agent.resolveApproval(body.decision);
+    return { ok: true };
+  }],
+  ['POST', /^\/api\/agent\/resume$/, () => {
+    agent.resumeQuota();
+    return { ok: true };
+  }],
+  ['GET', /^\/api\/mobile\/status$/, () => ({ ...db.mobile, clients: db.mobile.clients.map((c) => ({ ...c, last_seen: nowSec() - 3 })) })],
+  ['PUT', /^\/api\/mobile\/settings$/, (_m, body) => {
+    db.mobile.settings = { ...db.mobile.settings, ...(body || {}) };
+    return { ok: true, ...db.mobile };
+  }],
+  ['POST', /^\/api\/mobile\/token\/regenerate$/, () => {
+    db.mobile.qr.token = uid() + uid();
+    return { ok: true, ...db.mobile };
+  }],
+  ['POST', /^\/api\/mobile\/send$/, (_m, body) => {
+    setTimeout(() => emit({ type: 'mobile_log', message: `Điện thoại (demo) đã nhận gói ${body.type}.` }), 400);
+    return { ok: true, sent: db.mobile.clients.length };
+  }],
+  ['POST', /^\/api\/mobile\/push-playbooks$/, () => ({ ok: true, playbooks: db.playbooks.filter((p) => p.platform !== 'android').length })],
+  ['POST', /^\/api\/mobile\/run-on-phone\/(.+)$/, (m) => {
+    const pb = db.playbooks.find((p) => p.id === decodeURIComponent(m[1]));
+    setTimeout(() => emit({ type: 'mobile_log', message: `Điện thoại (demo) đang chạy Kĩ Năng: ${pb?.title || m[1]}` }), 400);
+    return { ok: true, sent: db.mobile.clients.length };
+  }],
+  ['GET', /^\/api\/mobile\/camera\/latest$/, () => ({ ok: true, frame: null })],
+];
+
+function httpErr(status, detail) {
+  const e = new Error(detail);
+  e.status = status;
+  e.detail = detail;
+  return e;
+}
+
+function jsonResponse(status, data) {
+  return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+const realFetch = window.fetch.bind(window);
+if (!USE_REAL_BACKEND) {
+  window.fetch = async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url;
+    if (!url.startsWith(API)) return realFetch(input, init);
+    const u = new URL(url);
+    const method = (init.method || 'GET').toUpperCase();
+    let body = {};
+    try {
+      body = init.body ? JSON.parse(init.body) : {};
+    } catch (_) {}
+    await sleep(60 + Math.random() * 120);
+    for (const [m, re, fn] of routes) {
+      if (m !== method) continue;
+      const match = u.pathname.match(re);
+      if (!match) continue;
+      try {
+        return jsonResponse(200, await fn(match, body, u));
+      } catch (e) {
+        return jsonResponse(e.status || 500, { detail: e.detail || String(e.message || e) });
+      }
+    }
+    console.warn('[preview] Chưa có route giả cho', method, u.pathname);
+    return jsonResponse(200, { ok: true, preview: true });
+  };
+}
+
+// ---------------------------------------------------------------- WebSocket giả
+const sockets = new Set();
+function emit(evt) {
+  if (evt.type === 'agent_message') {
+    const { type, session_id, ...msg } = evt;
+    pushMsg(session_id, { role: 'assistant', ...msg });
+  } else if (evt.type === 'message_stream_end') {
+    pushMsg(evt.session_id, { ...evt.message, role: 'assistant', streaming: false });
+  }
+  const raw = JSON.stringify(evt);
+  sockets.forEach((s) => s._deliver(raw));
+}
+
+const RealWebSocket = window.WebSocket;
+class MockSocket {
+  constructor(url) {
+    this.url = url;
+    this.readyState = 0;
+    this.onopen = null;
+    this.onmessage = null;
+    this.onclose = null;
+    this.onerror = null;
+    setTimeout(() => {
+      this.readyState = 1;
+      sockets.add(this);
+      this.onopen?.({});
+      this._deliver(JSON.stringify({ type: 'state_sync', state: { status: agent.status } }));
+    }, 150);
+  }
+  _deliver(raw) {
+    if (this.readyState === 1) this.onmessage?.({ data: raw });
+  }
+  send(raw) {
+    let data = {};
+    try {
+      data = JSON.parse(raw);
+    } catch (_) {
+      return;
+    }
+    if (data.type === 'start_run') agent.start(data);
+    else if (data.type === 'stop') agent.stop('Người dùng bấm nút Dừng.');
+    else if (data.type === 'approval') agent.resolveApproval(data.decision);
+    else if (data.type === 'resume_quota') agent.resumeQuota();
+  }
+  close() {
+    this.readyState = 3;
+    sockets.delete(this);
+    this.onclose?.({});
+  }
+}
+MockSocket.CONNECTING = 0;
+MockSocket.OPEN = 1;
+MockSocket.CLOSING = 2;
+MockSocket.CLOSED = 3;
+
+if (!USE_REAL_BACKEND) {
+  window.WebSocket = function (url, protocols) {
+    if (String(url).startsWith('ws://127.0.0.1:8765')) return new MockSocket(url);
+    return new RealWebSocket(url, protocols);
+  };
+  Object.assign(window.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
+}
+
+// ---------------------------------------------------------------- Agent giả (kịch bản)
+const agent = {
+  status: 'idle',
+  runId: 0,
+  approvalResolver: null,
+  quotaResolver: null,
+
+  stop(reason) {
+    if (this.status === 'idle') return;
+    this.runId += 1;
+    this.approvalResolver?.('deny');
+    this.status = 'idle';
+    emit({ type: 'run_finished', status: 'idle', message: reason });
+  },
+  resolveApproval(decision) {
+    const r = this.approvalResolver;
+    this.approvalResolver = null;
+    r?.(decision || 'deny');
+  },
+  resumeQuota() {
+    const r = this.quotaResolver;
+    this.quotaResolver = null;
+    r?.();
+  },
+
+  async start(data) {
+    if (this.status !== 'idle') {
+      emit({ type: 'error', message: 'Agent đang chạy một tác vụ khác. Hãy dừng trước khi chạy mới.' });
+      return;
+    }
+    const myRun = ++this.runId;
+    const alive = () => this.runId === myRun;
+    const sid = ensureSession(data.session_id).id;
+    const prompt = String(data.prompt || '');
+    pushMsg(sid, { role: 'user', content: prompt, ts: Date.now() });
+    const mode = data.chat_mode || 'agent';
+    this.status = 'running';
+    emit({
+      type: 'run_started',
+      session_id: sid,
+      chat_mode: mode,
+      time_limit_sec: data.time_limit_sec || 300,
+      auto_minimize_to_pill: db.config.settings.auto_minimize_to_pill,
+    });
+    const low = prompt.toLowerCase();
+    try {
+      if (low.includes('#loi') || low.includes('#lỗi')) {
+        await sleep(700);
+        throw new Error('Lỗi giả lập: API trả về 500 (preview).');
+      }
+      if (mode === 'chat') await this.chat(sid, prompt, data, alive);
+      else if (mode === 'image_gen') await this.image(sid, prompt, alive);
+      else if (mode === 'web_builder' || mode === 'code_studio') await this.code(sid, prompt, mode, alive);
+      else await this.computerUse(sid, prompt, data, alive);
+      if (!alive()) return;
+      this.status = 'idle';
+      emit({ type: 'run_finished', status: 'idle', session_id: sid, message: 'Đã hoàn tất.' });
+    } catch (e) {
+      if (!alive()) return;
+      this.status = 'idle';
+      emit({ type: 'error', message: e.message });
+      emit({ type: 'run_finished', status: 'error', error: true, session_id: sid, message: e.message });
+    }
+  },
+
+  async stream(sid, base, text, alive) {
+    const id = uid();
+    const msg = { id, ts: Date.now(), content: '', streaming: true, ...base };
+    emit({ type: 'message_stream_start', session_id: sid, message: msg });
+    const words = text.split(/(\s+)/);
+    let acc = '';
+    for (let i = 0; i < words.length; i += 3) {
+      if (!alive()) {
+        emit({ type: 'message_stream_abort', session_id: sid, id });
+        return;
+      }
+      const delta = words.slice(i, i + 3).join('');
+      acc += delta;
+      emit({ type: 'message_stream_delta', session_id: sid, id, delta });
+      await sleep(45);
+    }
+    emit({ type: 'message_stream_end', session_id: sid, message: { ...msg, content: acc, streaming: false } });
+  },
+
+  async chat(sid, prompt, data, alive) {
+    const role = db.config.model_roles.chat || {};
+    if (data.chat_search) {
+      emit({ type: 'status', status: 'running', phase: 'searching', message: `Đang tìm kiếm Google: ${prompt.slice(0, 54)}...` });
+      await sleep(900);
+    }
+    if (data.chat_thinking) {
+      emit({ type: 'status', status: 'running', phase: 'thinking', message: 'Đang suy nghĩ...' });
+      await sleep(1100);
+    }
+    emit({ type: 'status', status: 'running', phase: 'answering', message: 'Đang viết câu trả lời...' });
+    const answer =
+      `Đây là câu trả lời **giả lập** cho: _"${prompt.slice(0, 80)}"_\n\n` +
+      '- Giao diện chạy ở chế độ **Preview** trong trình duyệt\n' +
+      '- Không gọi API thật, không tốn quota\n' +
+      '- Dùng để soát bố cục, màu sắc, luồng bấm\n\n' +
+      '```js\nconsole.log("Xin chào từ GlassAgent preview");\n```\n\n' +
+      'Gõ `#lỗi` để thử luồng lỗi, `#quota` ở chế độ Agent để thử hết quota.';
+    await this.stream(
+      sid,
+      {
+        agent: 'chat',
+        agentName: 'Trợ lý',
+        target: 'Bạn',
+        model: `${role.provider || 'gemini'} · ${role.model || 'gemini-2.5-flash'}`,
+        thinking: data.chat_thinking ? 'Người dùng đang hỏi trong chế độ preview. Trả lời ngắn, có ví dụ.' : undefined,
+        thinking_duration_sec: data.chat_thinking ? 1.1 : undefined,
+      },
+      answer,
+      alive
+    );
+  },
+
+  async image(sid, prompt, alive) {
+    emit({ type: 'status', status: 'running', phase: 'generating', message: 'AI đang vẽ ảnh...' });
+    await sleep(1400);
+    if (!alive()) return;
+    const hue = Math.floor(Math.random() * 360);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="768" height="768"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue},80%,60%)"/><stop offset="1" stop-color="hsl(${(hue + 120) % 360},80%,35%)"/></linearGradient></defs><rect width="768" height="768" fill="url(#g)"/><circle cx="384" cy="384" r="190" fill="rgba(255,255,255,.25)"/><text x="384" y="400" font-family="sans-serif" font-size="38" text-anchor="middle" fill="#fff">Ảnh preview</text></svg>`;
+    const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    const filename = `preview_${Date.now()}.svg`;
+    db.gallery.unshift({ filename, url: dataUrl, data_url: dataUrl, created_at: nowSec(), prompt });
+    emit({
+      type: 'agent_message',
+      session_id: sid,
+      agent: 'image',
+      agentName: 'AI Tạo ảnh',
+      target: 'Bạn',
+      model: 'gemini-2.5-flash-image',
+      content: `Đã tạo ảnh cho: ${prompt.slice(0, 80)}`,
+      generated_image: { data_url: dataUrl, filename, prompt },
+      ts: Date.now(),
+    });
+  },
+
+  async code(sid, prompt, mode, alive) {
+    const isWeb = mode === 'web_builder';
+    emit({ type: 'status', status: 'running', phase: 'coding', message: isWeb ? 'Đang dựng giao diện web...' : 'Đang viết code...' });
+    const code = isWeb
+      ? `<!doctype html>\n<html><head><meta charset="utf-8"><style>body{font-family:sans-serif;display:grid;place-items:center;height:100vh;margin:0;background:linear-gradient(135deg,#6ee7f9,#a78bfa)}.card{background:#fff9;padding:32px 40px;border-radius:24px;backdrop-filter:blur(12px)}</style></head>\n<body><div class="card"><h1>Preview Web</h1><p>${prompt.slice(0, 60).replace(/</g, '&lt;')}</p><button onclick="this.textContent='Đã bấm!'">Bấm thử</button></div></body></html>`
+      : `def xin_chao(ten: str) -> str:\n    return f"Xin chào {ten}!"\n\nprint(xin_chao("Quýt"))\n`;
+    await sleep(600);
+    const artifact = {
+      type: isWeb ? 'web' : 'code',
+      language: isWeb ? 'html' : 'python',
+      title: prompt.slice(0, 52) || (isWeb ? 'Web App' : 'Code Studio'),
+      code,
+    };
+    await this.stream(
+      sid,
+      { agent: 'coder', agentName: isWeb ? 'Dựng Web' : 'Code Studio', target: 'Bạn', model: 'gemini-2.5-flash' },
+      'Đã dựng xong — bạn có thể xem trước và chỉnh sửa ngay ở khung Canvas bên phải.',
+      alive
+    );
+    if (!alive()) return;
+    // gắn artifact vào tin cuối
+    const s = session(sid);
+    const last = s.messages[s.messages.length - 1];
+    if (last) last.artifact = artifact;
+    emit({
+      type: 'agent_message',
+      session_id: sid,
+      agent: 'coder',
+      agentName: isWeb ? 'Dựng Web' : 'Code Studio',
+      target: 'Bạn',
+      model: 'gemini-2.5-flash',
+      content: 'Mở Canvas để xem kết quả.',
+      artifact,
+      ts: Date.now(),
+    });
+  },
+
+  async computerUse(sid, prompt, data, alive) {
+    const keysOn = db.config.settings.key_roles_enabled;
+    const say = (agentKey, agentName, content, extra = {}) =>
+      emit({ type: 'agent_message', session_id: sid, agent: agentKey, agentName, target: extra.target || '', model: extra.model || 'gemini-2.5-flash', indent: Boolean(extra.indent), content, ts: Date.now() });
+
+    emit({ type: 'status', status: 'running', message: 'Điều phối đang tự lập quy trình...' });
+    await sleep(800);
+    if (!alive()) return;
+    say('coord', 'Điều phối', `Kế hoạch cho: "${prompt.slice(0, 70)}"\n1. Mở Chrome\n2. Tìm thông tin\n3. Tổng hợp kết quả`, {
+      target: keysOn ? 'Sub-Agent (key Gemini phụ)' : 'Sub-Agent',
+    });
+    emit({ type: 'plan_created', minimize_to_pill: db.config.settings.auto_minimize_to_pill, steps: 3 });
+
+    const steps = [
+      { msg: 'Bước 1: Chrome CDP đang đọc DOM...', action: { type: 'cdp_goto', url: 'https://www.google.com' }, desc: 'Mở trang google.com' },
+      { msg: 'Bước 2: Gõ từ khoá tìm kiếm', action: { type: 'cdp_type', element_id: 5, text: prompt.slice(0, 40), press_enter: true }, desc: `Gõ "${prompt.slice(0, 40)}" và Enter` },
+      { msg: 'Bước 3: Vision đang quan sát màn hình...', action: { type: 'cdp_read' }, desc: 'Đọc kết quả trên trang' },
+    ];
+    let remaining = data.time_limit_sec || 300;
+    for (let i = 0; i < steps.length; i += 1) {
+      if (!alive()) return;
+      const st = steps[i];
+      emit({ type: 'status', status: 'running', phase: i === 2 ? 'vision' : 'cdp', message: st.msg });
+      remaining -= 4;
+      emit({ type: 'timer_tick', remaining_sec: remaining, status: 'running' });
+      if (i === 1 && /#quota/i.test(prompt)) {
+        this.status = 'paused_quota';
+        emit({ type: 'quota_paused', provider: 'gemini', message: 'Hết quota GEMINI (preview). Bấm Tiếp tục để giả lập đã đổi key.' });
+        await new Promise((r) => (this.quotaResolver = r));
+        if (!alive()) return;
+        this.status = 'running';
+        emit({ type: 'status', status: 'running', message: 'Đã tiếp tục phiên với API key mới.' });
+      }
+      const needApproval = (data.autonomy_mode || db.config.settings.autonomy_mode) === 'approve_each' && i === 1;
+      if (needApproval) {
+        this.status = 'waiting_approval';
+        emit({ type: 'approval_required', step: i + 1, action: st.action, description: st.desc });
+        const decision = await new Promise((r) => (this.approvalResolver = r));
+        if (!alive()) return;
+        this.status = 'running';
+        if (decision === 'deny') {
+          say('coord', 'Điều phối', 'Bạn đã từ chối bước này — dừng tác vụ.');
+          return;
+        }
+      }
+      await sleep(1100);
+      if (!alive()) return;
+      say('sub', `Sub-Agent ${keysOn ? '· Gemini phụ' : ''}`.trim(), `✓ ${st.desc}`, { indent: true });
+    }
+    await sleep(500);
+    say('coord', 'Điều phối', `Hoàn tất tác vụ (preview). Kết quả: đã tìm thấy 3 nguồn liên quan tới "${prompt.slice(0, 40)}".`, { target: 'Bạn' });
+  },
+};
+
+// ---------------------------------------------------------------- API cho thanh công cụ preview
+export const previewControls = {
+  phoneConnected: () => db.mobile.clients.length > 0,
+  togglePhone() {
+    if (db.mobile.clients.length) db.mobile.clients = [];
+    else db.mobile.clients = clone(fixtures.mobile.clients);
+    emit({ type: 'mobile_status' });
+    emit({ type: 'mobile_log', message: db.mobile.clients.length ? 'Điện thoại Pixel 8 (demo) đã kết nối.' : 'Điện thoại đã ngắt kết nối.' });
+  },
+  phoneSendsSkill() {
+    const skill = { id: uid(), name: 'Mở Zalo và gửi lời chào', platform: 'android' };
+    db.playbooks.push({ id: skill.id, title: skill.name, platform: 'android', source: 'android', keywords: [], preferred_mode: 'android', steps: ['Mở Zalo', 'Gửi lời chào'], created_at: nowSec(), updated_at: nowSec() });
+    emit({ type: 'mobile_skill', device: 'Pixel 8 (demo)', skill });
+  },
+  phoneClipboard() {
+    emit({ type: 'mobile_clipboard', device: 'Pixel 8 (demo)', text: 'Đoạn văn bản copy từ điện thoại' });
+  },
+  phoneVoice() {
+    emit({ type: 'mobile_voice', device: 'Pixel 8 (demo)', transcript: 'Mở Chrome và tìm thời tiết Hà Nội', started: { ok: true } });
+    agent.start({ prompt: '[Lệnh giọng nói từ điện thoại] Mở Chrome và tìm thời tiết Hà Nội', chat_mode: 'agent', session_id: db.sessions[0]?.id });
+  },
+  resetData() {
+    window.location.reload();
+  },
+};

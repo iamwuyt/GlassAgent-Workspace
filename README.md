@@ -51,3 +51,14 @@
 - Mini-Bar: kết thúc nhanh trước khi kịp thu nhỏ không làm cửa sổ nhảy về vị trí cũ; giữ nguyên tuỳ chọn "Luôn trên cùng" sau khi phóng to lại.
 - Build: gắn icon cho GlassAgent.exe bằng rcedit (không còn lỗi "Cannot create symbolic link" của winCodeSign).
 - Giữ nguyên thiết kế menu trên cùng (không nền) và Mini-Bar sáng như bản gốc.
+
+
+## Preview giao diện nhanh (không cần build exe)
+
+Chạy `preview-web.bat` (hoặc `cd desktop && npm run preview:web`), trình duyệt mở `http://127.0.0.1:5173/preview.html`.
+
+- Giao diện là đúng code React của app, sửa file `.jsx`/`.css` là trang tự cập nhật ngay (hot reload).
+- Mặc định dùng **backend giả** chạy trong trình duyệt (`desktop/src/preview/mockBackend.js`): không gọi API, không tốn quota. Có sẵn kịch bản Agent (hỏi duyệt ở bước 2), Trò chuyện (stream chữ), Tạo ảnh, Dựng web/Code, và nút giả lập điện thoại kết nối / gửi Kĩ Năng / clipboard / lệnh giọng nói (chip PREVIEW góc dưới trái).
+- Thêm `#quota` hoặc `#lỗi` vào câu lệnh để thử luồng hết quota / báo lỗi.
+- Muốn thử với **backend Python thật**: chạy backend (như `start-dev.bat`) rồi mở `http://127.0.0.1:5173/preview.html?backend=real&token=<mã trong %APPDATA%\GlassAgent\.auth_token>`.
+- App Electron thật (`index.html` → `src/main.jsx`) không bị ảnh hưởng; preview có entry riêng `preview.html` và cấu hình riêng `vite.preview.config.js`.
