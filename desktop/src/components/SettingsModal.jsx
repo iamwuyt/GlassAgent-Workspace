@@ -480,6 +480,15 @@ export default function SettingsModal({
     }
   }
 
+  async function handleRunOnPhone(pb) {
+    try {
+      await api.mobileRunOnPhone(pb.id); // có từ PR #5 (cầu nối)
+      setFeedback({ ok: true, text: `Đã nhờ điện thoại chạy: ${pb.title}` });
+    } catch (err) {
+      setFeedback({ ok: false, text: err.message });
+    }
+  }
+
   async function handleDeletePlaybook(id) {
     try {
       const res = await api.deletePlaybook(id);
@@ -1146,19 +1155,29 @@ export default function SettingsModal({
                           {pb.preferred_mode === 'browser_cdp' ? 'Chrome CDP' : 'Vision'}
                         </span>
                         <span className="agent-tag" style={{ fontWeight: 400 }}>
-                          {pb.source === 'imported' ? 'Đã nạp' : 'Tự học'}
+                          {pb.platform === 'android' ? 'Từ điện thoại' : pb.source === 'imported' ? 'Đã nạp' : 'Tự học'}
                         </span>
                       </div>
                       <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                        <button
-                          className="mini-btn peach"
-                          onClick={() => {
-                            onClose();
-                            onRunPlaybook?.(pb);
-                          }}
-                        >
-                          <Play size={12} /> Chạy ngay
-                        </button>
+                        {pb.platform === 'android' ? (
+                          <button
+                            className="mini-btn peach"
+                            title="Kĩ Năng điện thoại chỉ chạy trên điện thoại"
+                            onClick={() => handleRunOnPhone(pb)}
+                          >
+                            <Play size={12} /> Chạy trên điện thoại
+                          </button>
+                        ) : (
+                          <button
+                            className="mini-btn peach"
+                            onClick={() => {
+                              onClose();
+                              onRunPlaybook?.(pb);
+                            }}
+                          >
+                            <Play size={12} /> Chạy ngay
+                          </button>
+                        )}
                         <button className="mini-btn danger" onClick={() => handleDeletePlaybook(pb.id)} title="Xóa skill">
                           <Trash2 size={13} />
                         </button>

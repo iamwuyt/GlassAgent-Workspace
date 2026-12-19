@@ -28,6 +28,7 @@ from llm_providers import MultiProviderLLM, fetch_provider_models_detailed, test
 from mcp_manager import MCPManager
 from mobile_bridge import OUTBOUND_TYPES, MobileBridge
 from scheduler import AgentScheduler
+import skill_sync
 
 # Child processes of the windowless backend.exe would each flash a black console on Windows
 _NO_WINDOW: Dict[str, Any] = {"creationflags": 0x08000000} if os.name == "nt" else {}
@@ -641,6 +642,28 @@ async def save_playbook(body: PlaybookBody) -> Dict[str, Any]:
         source=body.source or "imported",
     )
     await _mobile_refresh_playbooks()
+    return {"ok": True, "playbook": pb, "playbooks": store.list_playbooks()}
+
+
+@app.get("/api/playbooks/{playbook_id}/android-skill")
+async def playbook_as_android_skill(playbook_id: str) -> Dict[str, Any]:
+    """Xuất lại Kĩ Năng điện thoại đã lưu trên PC thành tệp .json (khôi phục)."""
+    for pb in store.list_playbooks():
+        if pb.get("id") == playbook_id:
+            try:
+                return skill_sync.export_skill_json(pb)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
+    raise HTTPException(status_code=404, detail="Không tìm thấy playbook")
+
+
+@app.post("/api/playbooks/import-android-skill")
+async def import_android_skill(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Nhập tệp Kĩ Năng .json xuất từ điện thoại (có hoặc không có lớp bọc)."""
+    try:
+        pb = skill_sync.apply_incoming_skill(store, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return {"ok": True, "playbook": pb, "playbooks": store.list_playbooks()}
 
 

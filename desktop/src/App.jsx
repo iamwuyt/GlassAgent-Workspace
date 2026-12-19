@@ -740,6 +740,10 @@ export default function App() {
   }
 
   async function handleRunPlaybook(pb) {
+    if (pb.platform === 'android') {
+      showToast('Kĩ Năng điện thoại chỉ chạy trên điện thoại.');
+      return;
+    }
     if (isRunning) {
       showToast('Agent đang chạy một tác vụ khác.');
       return;
