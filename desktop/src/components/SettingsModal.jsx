@@ -515,7 +515,7 @@ export default function SettingsModal({
               )}
             </button>
             <button className={`settings-nav-btn ${tab === 'keyroles' ? 'active' : ''}`} onClick={() => setTab('keyroles')}>
-              <span className="settings-nav-label"><Users size={14} /> Phân vai Key</span>
+              <span className="settings-nav-label"><Users size={14} /> Chế độ Key API</span>
             </button>
 
             <div className="settings-nav-group">Trải nghiệm</div>
@@ -560,7 +560,7 @@ export default function SettingsModal({
                 {tab === 'schedules' && 'Lịch chạy tự động'}
                 {tab === 'mcp' && 'MCP Servers'}
                 {tab === 'mobile' && 'Kết nối điện thoại'}
-                {tab === 'keyroles' && 'Phân vai theo API key'}
+                {tab === 'keyroles' && 'Chế độ Key API'}
               </div>
               <div className="settings-pane-sub">
                 {tab === 'keys' && 'Kết nối nhà cung cấp AI, kiểm tra key và xem danh sách model sẵn có.'}
@@ -573,7 +573,7 @@ export default function SettingsModal({
                 {tab === 'schedules' && 'Hẹn giờ tự động chạy tác vụ hoặc theo dõi thay đổi trong thư mục.'}
                 {tab === 'mcp' && 'Kết nối thêm công cụ ngoài chuẩn Model Context Protocol.'}
                 {tab === 'mobile' && 'Quét mã QR bằng app GlassAgent Android để đồng bộ clipboard, Kĩ Năng và lệnh Agent qua Wi-Fi.'}
-                {tab === 'keyroles' && '1 key làm Điều phối, các key còn lại làm Sub-Agent. Áp dụng cho mọi tính năng: Trò chuyện, Tìm kiếm, Suy nghĩ, Tạo ảnh, Code và Agent.'}
+                {tab === 'keyroles' && '1 key làm Điều phối cho mọi chế độ, các key còn lại làm Sub-Agent và chỉ được gọi khi cần.'}
               </div>
             </div>
 
@@ -967,6 +967,9 @@ export default function SettingsModal({
                       </div>
                     </button>
                   ))}
+                </div>
+                <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,.7)' }}>
+                  Mức suy nghĩ của AI: Nhanh = low · Xem kĩ = medium · Cẩn trọng = high. Áp dụng cho mọi chế độ (Trò chuyện, Tìm kiếm, Suy nghĩ, Code, Agent) và mọi nhà cung cấp hỗ trợ.
                 </div>
               </div>
               <div className="s-card">

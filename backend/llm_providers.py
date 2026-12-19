@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import base64
 import random
 import re
@@ -87,6 +88,40 @@ class _ThinkStreamFilter:
         return rest
 
 
+# --- Mức suy nghĩ của AI (Cài đặt → Chế độ AI): Nhanh = low, Xem kĩ = medium, Cẩn trọng = high ---
+PROFILE_TO_EFFORT = {"fast": "low", "thorough": "medium", "careful": "high"}
+_effort_var: contextvars.ContextVar[str] = contextvars.ContextVar("glass_ai_effort", default="medium")
+
+AI_PROFILE_INSTRUCTIONS = {
+    "low": "\n\n[CHẾ ĐỘ AI: NHANH] Trả lời ngắn gọn, súc tích, đi thẳng vào kết quả chính; tối ưu tốc độ xử lý, tránh giải thích dài dòng.",
+    "medium": "\n\n[CHẾ ĐỘ AI: XEM KĨ] Đọc kỹ toàn bộ ngữ cảnh và chi tiết; phân tích rõ ràng, đầy đủ và kiểm tra logic trước khi kết luận.",
+    "high": "\n\n[CHẾ ĐỘ AI: CẨN TRỌNG] Kiểm tra chéo kỹ từng số liệu, mã nguồn và thao tác; không suy đoán khi thiếu dữ liệu; luôn xác minh kết quả và nêu rõ rủi ro trước khi hành động.",
+}
+
+
+def effort_from_profile(profile: Any) -> str:
+    return PROFILE_TO_EFFORT.get(str(profile or "thorough"), "medium")
+
+
+def current_effort() -> str:
+    return _effort_var.get()
+
+
+def ai_profile_instruction(effort: Optional[str] = None) -> str:
+    return AI_PROFILE_INSTRUCTIONS.get(effort or current_effort(), AI_PROFILE_INSTRUCTIONS["medium"])
+
+
+def _supports_reasoning_effort(provider: str, model: str) -> bool:
+    m = (model or "").lower()
+    if provider == "openai":
+        return _is_openai_reasoning_model(provider, model)
+    if provider == "groq":
+        return "gpt-oss" in m
+    if provider == "openrouter":
+        return any(t in m for t in ("gpt-oss", "/o1", "/o3", "/o4", "gpt-5", "-r1", "thinking", "grok-3-mini", "grok-4"))
+    return False
+
+
 def _is_openai_reasoning_model(provider: str, model: str) -> bool:
     """o1/o3/o4 and gpt-5 family reject `max_tokens` and custom temperature on OpenAI."""
     if provider != "openai":
@@ -96,10 +131,19 @@ def _is_openai_reasoning_model(provider: str, model: str) -> bool:
 
 
 def _openai_compat_params(provider: str, model: str, max_tokens: int, temperature: float = 0.2) -> Dict[str, Any]:
+    effort = current_effort()
     if _is_openai_reasoning_model(provider, model):
         # reasoning models spend hidden tokens before answering -> give them head-room
-        return {"max_completion_tokens": max(max_tokens * 4, 2048)}
-    return {"temperature": temperature, "max_tokens": max_tokens}
+        mult = {"low": 2, "medium": 4, "high": 6}.get(effort, 4)
+        return {"max_completion_tokens": max(max_tokens * mult, 2048), "reasoning_effort": effort}
+    params: Dict[str, Any] = {"temperature": temperature, "max_tokens": max_tokens}
+    if _supports_reasoning_effort(provider, model):
+        params["max_tokens"] = max_tokens + {"low": 512, "medium": 2048, "high": 6144}.get(effort, 2048)
+        if provider == "openrouter":
+            params["reasoning"] = {"effort": effort}
+        else:
+            params["reasoning_effort"] = effort
+    return params
 
 
 def gemini_generation_config(model: str, max_tokens: int, temperature: float = 0.2) -> Dict[str, Any]:
@@ -110,18 +154,42 @@ def gemini_generation_config(model: str, max_tokens: int, temperature: float = 0
     Newer/unknown models just get extra head-room.
     """
     m = (model or "").lower()
+    effort = current_effort()
     cfg: Dict[str, Any] = {"temperature": temperature, "maxOutputTokens": max_tokens}
     if m.startswith("gemma") or "image" in m or m.startswith(("gemini-1.", "gemini-2.0")):
         return cfg
     if "2.5" in m:
-        budget = 1024 if "pro" in m else 0
+        if "pro" in m:
+            budget = {"low": 128, "medium": 2048, "high": 8192}.get(effort, 2048)
+        else:
+            budget = {"low": 0, "medium": 1024, "high": 8192}.get(effort, 1024)
         cfg["thinkingConfig"] = {"thinkingBudget": budget}
         cfg["maxOutputTokens"] = max_tokens + budget
         return cfg
     if m.startswith("gemini-"):
-        # gemini-3.x / *-latest aliases: thinking is on by default -> reserve room for it
-        cfg["maxOutputTokens"] = max_tokens + 4096
+        # gemini-3.x+ / *-latest: dùng thinkingLevel; medium = mặc định của model nên không gửi
+        if effort in ("low", "high"):
+            cfg["thinkingConfig"] = {"thinkingLevel": effort}
+        cfg["maxOutputTokens"] = max_tokens + {"low": 2048, "medium": 4096, "high": 8192}.get(effort, 4096)
     return cfg
+
+
+def _drop_reasoning_if_rejected(payload: Dict[str, Any], status_code: int, body_text: str) -> bool:
+    """Model không nhận tham số mức suy nghĩ (HTTP 400) → bỏ reasoning_effort/reasoning để gửi lại 1 lần."""
+    if status_code != 400 or "reasoning" not in (body_text or "").lower():
+        return False
+    dropped = payload.pop("reasoning_effort", None) is not None
+    dropped = (payload.pop("reasoning", None) is not None) or dropped
+    return dropped
+
+
+def _drop_gemini_thinking_if_rejected(payload: Dict[str, Any], status_code: int, body_text: str) -> bool:
+    """Model không nhận mức suy nghĩ đã chọn (HTTP 400) → bỏ thinkingConfig để gửi lại 1 lần."""
+    gen = payload.get("generationConfig") or {}
+    if status_code == 400 and "thinkingConfig" in gen and "think" in (body_text or "").lower():
+        gen.pop("thinkingConfig", None)
+        return True
+    return False
 
 
 def _gemini_auth_error(status_code: int, body_text: str) -> bool:
@@ -468,6 +536,8 @@ async def _call_single_key(
                     payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
 
             resp = await client.post(url, json=payload)
+            if resp.status_code != 200 and _drop_gemini_thinking_if_rejected(payload, resp.status_code, resp.text):
+                resp = await client.post(url, json=payload)
             if resp.status_code != 200:
                 _raise_for_provider_error(provider, model, resp.status_code, resp.text)
             data = resp.json()
@@ -540,6 +610,8 @@ async def _call_single_key(
                 headers=headers,
                 json=payload,
             )
+            if resp.status_code != 200 and _drop_reasoning_if_rejected(payload, resp.status_code, resp.text):
+                resp = await client.post(base_url, headers=headers, json=payload)
             if resp.status_code != 200:
                 _raise_for_provider_error(provider, model, resp.status_code, resp.text)
             data = resp.json()
@@ -570,7 +642,7 @@ async def _call_single_key(
 
             payload = {
                 "model": model,
-                "max_tokens": max_tokens,
+                "max_tokens": int(max_tokens * (1.5 if current_effort() == "high" else 1)),
                 "temperature": 0.2,
                 "messages": [{"role": "user", "content": content}],
             }
@@ -646,29 +718,34 @@ async def _stream_single_key(
                 else:
                     payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
 
+            thinking_rejected = False
             async with client.stream("POST", url, json=payload) as resp:
                 if resp.status_code != 200:
                     body = (await resp.aread()).decode("utf-8", errors="ignore")
-                    _raise_for_provider_error(provider, model, resp.status_code, body)
+                    if _drop_gemini_thinking_if_rejected(payload, resp.status_code, body):
+                        thinking_rejected = True
+                    else:
+                        _raise_for_provider_error(provider, model, resp.status_code, body)
 
-                async for line in resp.aiter_lines():
-                    if not line.startswith("data:"):
-                        continue
-                    raw = line[5:].strip()
-                    if not raw or raw == "[DONE]":
-                        continue
-                    try:
-                        obj = json.loads(raw)
-                        for cand in obj.get("candidates", []):
-                            for part in cand.get("content", {}).get("parts", []):
-                                if part.get("thought") is True:
-                                    continue
-                                delta = part.get("text", "")
-                                if delta:
-                                    chunks.append(delta)
-                                    await on_delta(delta)
-                    except Exception:
-                        continue
+                if not thinking_rejected:
+                    async for line in resp.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        raw = line[5:].strip()
+                        if not raw or raw == "[DONE]":
+                            continue
+                        try:
+                            obj = json.loads(raw)
+                            for cand in obj.get("candidates", []):
+                                for part in cand.get("content", {}).get("parts", []):
+                                    if part.get("thought") is True:
+                                        continue
+                                    delta = part.get("text", "")
+                                    if delta:
+                                        chunks.append(delta)
+                                        await on_delta(delta)
+                        except Exception:
+                            continue
             out_txt = strip_reasoning("".join(chunks))
             if not out_txt:
                 out_txt = await _call_single_key(
@@ -731,37 +808,41 @@ async def _stream_single_key(
                 "stream": True,
             }
             headers = {"Authorization": f"Bearer {auth_token}", **extra_headers}
-            async with client.stream("POST", base_url, headers=headers, json=payload) as resp:
-                if resp.status_code != 200:
-                    body = (await resp.aread()).decode("utf-8", errors="ignore")
-                    _raise_for_provider_error(provider, model, resp.status_code, body)
+            for _try in range(2):
+                async with client.stream("POST", base_url, headers=headers, json=payload) as resp:
+                    if resp.status_code != 200:
+                        body = (await resp.aread()).decode("utf-8", errors="ignore")
+                        if _try == 0 and _drop_reasoning_if_rejected(payload, resp.status_code, body):
+                            continue
+                        _raise_for_provider_error(provider, model, resp.status_code, body)
 
-                async for line in resp.aiter_lines():
-                    if not line.startswith("data:"):
-                        continue
-                    raw = line[5:].strip()
-                    if not raw or raw == "[DONE]":
-                        continue
-                    try:
-                        obj = json.loads(raw)
-                    except Exception:
-                        continue
-                    if isinstance(obj, dict) and obj.get("error"):
-                        # OpenRouter & co. report upstream failures inside the SSE stream
-                        err_obj = obj["error"]
-                        if isinstance(err_obj, dict):
-                            code_raw = str(err_obj.get("code", ""))
-                            err_status = int(code_raw) if code_raw.isdigit() else 500
-                            err_msg = str(err_obj.get("message") or err_obj)
-                        else:
-                            err_status, err_msg = 500, str(err_obj)
-                        _raise_for_provider_error(provider, model, err_status, err_msg)
-                    choices = obj.get("choices") or []
-                    if choices:
-                        delta = (choices[0].get("delta") or {}).get("content") or ""
-                        if delta:
-                            chunks.append(delta)
-                            await on_delta(delta)
+                    async for line in resp.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        raw = line[5:].strip()
+                        if not raw or raw == "[DONE]":
+                            continue
+                        try:
+                            obj = json.loads(raw)
+                        except Exception:
+                            continue
+                        if isinstance(obj, dict) and obj.get("error"):
+                            # OpenRouter & co. report upstream failures inside the SSE stream
+                            err_obj = obj["error"]
+                            if isinstance(err_obj, dict):
+                                code_raw = str(err_obj.get("code", ""))
+                                err_status = int(code_raw) if code_raw.isdigit() else 500
+                                err_msg = str(err_obj.get("message") or err_obj)
+                            else:
+                                err_status, err_msg = 500, str(err_obj)
+                            _raise_for_provider_error(provider, model, err_status, err_msg)
+                        choices = obj.get("choices") or []
+                        if choices:
+                            delta = (choices[0].get("delta") or {}).get("content") or ""
+                            if delta:
+                                chunks.append(delta)
+                                await on_delta(delta)
+                break
             out_txt = strip_reasoning("".join(chunks))
             if not out_txt:
                 # stream produced nothing visible (reasoning only / gateway quirk) -> ask once without streaming
@@ -789,7 +870,7 @@ async def _stream_single_key(
             )
             payload = {
                 "model": model,
-                "max_tokens": max_tokens,
+                "max_tokens": int(max_tokens * (1.5 if current_effort() == "high" else 1)),
                 "temperature": 0.2,
                 "stream": True,
                 "messages": [{"role": "user", "content": content}],
@@ -1108,6 +1189,33 @@ class MultiProviderLLM:
         return cands[:2]
 
     async def complete(
+        self,
+        role: str,
+        system_prompt: str,
+        user_prompt: str,
+        image_base64: Optional[str] = None,
+        max_tokens: int = 1400,
+        media_base64: Optional[str] = None,
+        media_mime: Optional[str] = None,
+        on_delta: Optional[Callable[[str], Awaitable[None]]] = None,
+        on_reset: Optional[Callable[[], Awaitable[None]]] = None,
+    ) -> Tuple[str, Dict[str, Any]]:
+        """Gọi model theo vai trò; áp dụng Chế độ AI (Nhanh/Xem kĩ/Cẩn trọng = low/medium/high) cho MỌI chế độ."""
+        effort = effort_from_profile(self.store.config.get("settings", {}).get("ai_profile"))
+        token = _effort_var.set(effort)
+        try:
+            sys_p = system_prompt or ""
+            if "[CHẾ ĐỘ AI:" not in sys_p:
+                sys_p = sys_p + ai_profile_instruction(effort)
+            text, meta = await self._complete_impl(
+                role, sys_p, user_prompt, image_base64, max_tokens, media_base64, media_mime, on_delta, on_reset
+            )
+            meta["effort"] = effort
+            return text, meta
+        finally:
+            _effort_var.reset(token)
+
+    async def _complete_impl(
         self,
         role: str,
         system_prompt: str,

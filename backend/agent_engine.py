@@ -19,7 +19,7 @@ from config_store import ConfigStore
 from file_analyzer import analyze_attachment
 from folder_agent import build_folder_context, export_result_file
 import key_roles
-from llm_providers import MultiProviderLLM, NoApiKeyError, QuotaLimitError
+from llm_providers import MultiProviderLLM, NoApiKeyError, QuotaLimitError, ai_profile_instruction, effort_from_profile
 from mcp_manager import MCPManager
 
 EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
@@ -563,7 +563,7 @@ class AgentEngine:
         aspect_ratio: str = "1:1",
     ) -> None:
         if self.status in ("running", "awaiting_approval", "paused_quota", "paused_user"):
-            await emit({"type": "error", "message": "Agent đang chạy một tác vụ khác. Hãy dừng trước khi chạy mới."})
+            await emit({"type": "error", "busy": True, "message": "Agent đang chạy một tác vụ khác. Hãy dừng trước khi chạy mới."})
             return
 
         self._stop_event.clear()
@@ -657,12 +657,8 @@ class AgentEngine:
         await emit(event_payload)
 
     def _ai_profile_instruction(self) -> str:
-        prof = str(self.store.config.get("settings", {}).get("ai_profile") or "thorough")
-        if prof == "fast":
-            return "\n\n[CHẾ ĐỘ AI: NHANH] Trả lời ngắn gọn, súc tích, đi thẳng vào kết quả chính; tối ưu tốc độ xử lý, tránh giải thích dài dòng."
-        if prof == "careful":
-            return "\n\n[CHẾ ĐỘ AI: CẨN TRỌNG] Kiểm tra chéo kỹ từng số liệu, mã nguồn và thao tác; không suy đoán khi thiếu dữ liệu; luôn xác minh kết quả và nêu rõ rủi ro trước khi hành động."
-        return "\n\n[CHẾ ĐỘ AI: XEM KĨ] Đọc kỹ toàn bộ ngữ cảnh và chi tiết; phân tích rõ ràng, đầy đủ và kiểm tra logic trước khi kết luận."
+        prof = self.store.config.get("settings", {}).get("ai_profile")
+        return ai_profile_instruction(effort_from_profile(prof))
 
     async def _call_with_quota_pause(
         self,
@@ -1781,10 +1777,10 @@ class AgentEngine:
                     n_sub = len(key_roles.subagent_pool(self.store.config))
                     if n_sub >= 2:
                         kr_hint = (
-                            f"\n\n[PHÂN VAI THEO API KEY] Bạn là key Điều phối; đang có {n_sub} key Sub-Agent riêng. "
-                            f"Mỗi nhánh trong \"subtasks\" chạy song song trên 1 key riêng, tối đa "
-                            f"{key_roles.max_parallel_subtasks(self.store.config)} nhánh. Ưu tiên \"parallel_subagents\" "
-                            "khi yêu cầu tách được thành các phần độc lập."
+                            f"\n\n[CHẾ ĐỘ KEY API] Bạn là key Điều phối và tự xử lý phần lớn công việc; đang có {n_sub} key Sub-Agent dự bị. "
+                            f"Chỉ chọn \"parallel_subagents\" khi THẬT SỰ cần (việc tách được thành các phần độc lập, nhiều nguồn cùng lúc). "
+                            f"Khi đó mỗi nhánh trong \"subtasks\" chạy song song trên 1 key riêng, tối đa "
+                            f"{key_roles.max_parallel_subtasks(self.store.config)} nhánh."
                         )
                 coord_res = await self._call_with_quota_pause(
                     role="coordinator",
@@ -1945,21 +1941,16 @@ class AgentEngine:
 
             # Adaptive execution loop: supports mid-run replanning & cross-mode switching
             while not self._stop_event.is_set():
-                # Agent thực thi (Chrome CDP / Vision) là Sub-Agent 1 khi bật Phân vai theo API key
-                worker_token = key_roles.set_subagent_slot(0)
-                try:
-                    if mode == "browser_cdp":
-                        outcome = await self._run_browser_cdp_loop(
-                            session_id, user_prompt, plan, autonomy_mode, history_lines, emit
-                        )
-                    else:
-                        if self.store.config["settings"].get("auto_minimize_to_pill", True):
-                            await asyncio.sleep(0.45)
-                        outcome = await self._run_vision_loop(
-                            session_id, user_prompt, plan, autonomy_mode, history_lines, emit
-                        )
-                finally:
-                    key_roles.reset_subagent_slot(worker_token)
+                if mode == "browser_cdp":
+                    outcome = await self._run_browser_cdp_loop(
+                        session_id, user_prompt, plan, autonomy_mode, history_lines, emit
+                    )
+                else:
+                    if self.store.config["settings"].get("auto_minimize_to_pill", True):
+                        await asyncio.sleep(0.45)
+                    outcome = await self._run_vision_loop(
+                        session_id, user_prompt, plan, autonomy_mode, history_lines, emit
+                    )
 
                 if outcome["status"] == "done":
                     final_summary = outcome.get("summary", "")

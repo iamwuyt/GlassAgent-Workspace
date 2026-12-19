@@ -1,20 +1,15 @@
-"""Phân vai theo API key: 1 key làm Điều phối, các key còn lại làm Sub-Agent.
+"""Chế độ Key API: 1 key làm Điều phối, các key còn lại làm Sub-Agent (chỉ gọi khi cần).
 
-Bật trong Cài đặt → Chia vai Model → "Phân vai theo API key".
-- Mọi lệnh gọi role "coordinator" (lập kế hoạch, chia nhánh, tổng hợp, đổi hướng)
-  đi qua key Điều phối đã chọn.
-- Mọi lệnh gọi còn lại trong lúc Agent chạy (Chrome CDP, Vision, chat, code...)
-  đi qua các key Sub-Agent. Mỗi nhánh song song được gán 1 key riêng
-  (nhánh 1 → key Sub-Agent 1, nhánh 2 → key Sub-Agent 2, ... quay vòng nếu thiếu key),
-  nên các nhánh không tranh hạn mức (RPM) của nhau.
-- Khi key được gán hết quota/lỗi và "Tự đổi key đến khi xong" đang bật, hệ thống
-  thử các key Sub-Agent khác, cuối cùng mới dùng tới key Điều phối.
+Bật trong Cài đặt → Chế độ Key API.
+- Key Điều phối xử lý mọi việc thường ngày ở mọi chế độ (Trò chuyện, Tìm kiếm, Suy nghĩ, Code,
+  Tạo ảnh, đọc ảnh/video, Agent).
+- Key Sub-Agent chỉ được gọi khi cần: khi Agent chia việc thành nhánh song song (mỗi nhánh 1 key
+  riêng, không tranh hạn mức của nhau), hoặc khi key đang dùng hết hạn mức và "Tự xoay key" đang bật.
 """
 
 from __future__ import annotations
 
 import contextvars
-import itertools
 from typing import Any, Dict, List, Optional, Tuple
 
 # Các nhà cung cấp chat LLM có thể nhận vai (bỏ qua nhà cung cấp chỉ tạo ảnh).
@@ -26,8 +21,6 @@ _subagent_slot: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar("
 
 KeyRef = Tuple[str, Dict[str, Any]]  # (provider, key_entry)
 
-# Lệnh gọi lẻ ngoài nhánh (chat, tìm kiếm, tạo ảnh, code...) được chia đều lần lượt cho các key Sub-Agent.
-_round_robin = itertools.count()
 
 
 def set_subagent_slot(slot: Optional[int]) -> contextvars.Token:
@@ -102,11 +95,10 @@ def _usable_first(keys: List[KeyRef]) -> List[KeyRef]:
 def route_keys(config: Dict[str, Any], role: str, auto_rotate: bool) -> Optional[List[KeyRef]]:
     """Trả về danh sách key theo thứ tự cần thử, hoặc None nếu không bật phân vai.
 
-    Ngoài nhánh Sub-Agent, role "coordinator" (lập kế hoạch, tổng hợp, đổi hướng) → key Điều phối,
-    rồi (nếu tự đổi key) các key Sub-Agent.
-    Còn lại (trong nhánh Sub-Agent, vòng Chrome CDP/Vision) → key Sub-Agent của nhánh; lệnh gọi lẻ
-    (chat, tìm kiếm, suy nghĩ, code, tạo ảnh, đọc ảnh/video) → lần lượt từng key Sub-Agent.
-    Sau đó thử các Sub-Agent khác, cuối cùng key Điều phối.
+    Chế độ Key API: key Điều phối làm MỌI việc (trò chuyện, tìm kiếm, suy nghĩ, code, tạo ảnh,
+    đọc ảnh/video, lập kế hoạch và chạy Agent). Key Sub-Agent CHỈ được gọi khi cần:
+    - Agent chia việc thành nhánh song song: nhánh i chạy trên key Sub-Agent i (quay vòng nếu thiếu key).
+    - Key đang dùng hết hạn mức/lỗi và "Tự xoay key" đang bật: chuyển sang key Sub-Agent rảnh.
     """
     if not is_enabled(config):
         return None
@@ -116,17 +108,14 @@ def route_keys(config: Dict[str, Any], role: str, auto_rotate: bool) -> Optional
         return None
 
     slot = current_subagent_slot()
-    # Trong nhánh Sub-Agent thì mọi lệnh gọi (kể cả role "coordinator" của vòng Chrome CDP) là việc của Sub-Agent.
-    if role == "coordinator" and slot is None:
-        if coord is None:
+    if slot is None or not pool:
+        # Việc của Điều phối (hoặc chỉ có 1 key: Điều phối kiêm luôn Sub-Agent)
+        head = [coord] if coord else []
+        if not head:
             return _usable_first(pool) if auto_rotate else pool[:1]
-        return [coord] + (_usable_first(pool) if auto_rotate else [])
+        return head + (_usable_first(pool) if auto_rotate else [])
 
-    if not pool:
-        # Chỉ có 1 key: Điều phối kiêm luôn Sub-Agent.
-        return [coord] if coord else None
-
-    start = (slot if slot is not None else next(_round_robin)) % len(pool)
+    start = slot % len(pool)
     rotated = pool[start:] + pool[:start]
     assigned, rest = rotated[0], rotated[1:]
     if not auto_rotate:
