@@ -1,0 +1,64 @@
+"""LLM giả lập cho bộ tự kiểm thử: thay hàm gọi API thật, không cần mạng hay API key.
+
+- Ghi lại mọi lượt gọi (nhà cung cấp, key, model, system prompt) vào CALLS.
+- Prompt Điều phối → trả JSON mode "direct".
+- Key có giá trị trong QUOTA_KEYS → báo hết hạn mức (để thử tự xoay key).
+"""
+from __future__ import annotations
+
+import json
+from typing import Any, Dict, List, Optional, Set
+
+import llm_providers
+from llm_providers import QuotaLimitError
+
+CALLS: List[Dict[str, Any]] = []
+QUOTA_KEYS: Set[str] = set()
+
+
+def _reply(provider: str, api_key: str, model: str, system_prompt: str, user_prompt: str) -> str:
+    CALLS.append({
+        "provider": provider,
+        "key": api_key,
+        "model": model,
+        "system": system_prompt,
+        "user": user_prompt,
+        "effort": llm_providers.current_effort(),
+    })
+    if api_key in QUOTA_KEYS:
+        raise QuotaLimitError(provider, "429 quota exceeded per day (giả lập)")
+    if "Agent Điều phối (Coordinator)" in (system_prompt or ""):
+        return json.dumps({
+            "mode": "direct",
+            "direct_reply": f"[giả lập] Điều phối trả lời: {user_prompt.splitlines()[0][:80]}",
+            "plan": [],
+        }, ensure_ascii=False)
+    tail = " ".join((user_prompt or "").split())[-200:]
+    return f"[giả lập {provider}] Trả lời cho: {tail}"
+
+
+async def fake_call_single_key(provider: str, api_key: str, model: str, system_prompt: str, user_prompt: str, **_kw: Any) -> str:
+    return _reply(provider, api_key, model, system_prompt, user_prompt)
+
+
+async def fake_stream_single_key(provider: str, api_key: str, model: str, system_prompt: str, user_prompt: str,
+                                 on_delta: Optional[Any] = None, **_kw: Any) -> str:
+    text = _reply(provider, api_key, model, system_prompt, user_prompt)
+    if on_delta is not None:
+        for i in range(0, len(text), 12):
+            await on_delta(text[i:i + 12])
+    return text
+
+
+def install() -> None:
+    llm_providers._call_single_key = fake_call_single_key
+    llm_providers._stream_single_key = fake_stream_single_key
+
+
+def reset() -> None:
+    CALLS.clear()
+    QUOTA_KEYS.clear()
+
+
+def key_entry(key_id: str, status: str = "ok") -> Dict[str, Any]:
+    return {"id": key_id, "label": key_id, "key": "K" + key_id, "enabled": True, "status": status}

@@ -28,6 +28,7 @@ from llm_providers import MultiProviderLLM, fetch_provider_models_detailed, test
 from mcp_manager import MCPManager
 from mobile_bridge import OUTBOUND_TYPES, MobileBridge
 from scheduler import AgentScheduler
+import skill_sync
 
 # Child processes of the windowless backend.exe would each flash a black console on Windows
 _NO_WINDOW: Dict[str, Any] = {"creationflags": 0x08000000} if os.name == "nt" else {}
@@ -135,7 +136,7 @@ async def lifespan(_app: FastAPI):
     scheduler.start()
     _media_cache_task = asyncio.create_task(_cache_theme_media_bg())
     global mobile_bridge
-    mobile_bridge = MobileBridge(store.data_dir, broadcast, _start_agent_from_mobile, _apply_mobile_skill)
+    mobile_bridge = MobileBridge(store.data_dir, broadcast, _start_agent_from_mobile, _apply_mobile_skill, _mobile_hello_frames)
     try:
         await mobile_bridge.start()
     except Exception as exc:
@@ -640,12 +641,36 @@ async def save_playbook(body: PlaybookBody) -> Dict[str, Any]:
         prompt_template=body.prompt_template,
         source=body.source or "imported",
     )
+    await _mobile_refresh_playbooks()
+    return {"ok": True, "playbook": pb, "playbooks": store.list_playbooks()}
+
+
+@app.get("/api/playbooks/{playbook_id}/android-skill")
+async def playbook_as_android_skill(playbook_id: str) -> Dict[str, Any]:
+    """Xuất lại Kĩ Năng điện thoại đã lưu trên PC thành tệp .json (khôi phục)."""
+    for pb in store.list_playbooks():
+        if pb.get("id") == playbook_id:
+            try:
+                return skill_sync.export_skill_json(pb)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
+    raise HTTPException(status_code=404, detail="Không tìm thấy playbook")
+
+
+@app.post("/api/playbooks/import-android-skill")
+async def import_android_skill(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Nhập tệp Kĩ Năng .json xuất từ điện thoại (có hoặc không có lớp bọc)."""
+    try:
+        pb = skill_sync.apply_incoming_skill(store, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return {"ok": True, "playbook": pb, "playbooks": store.list_playbooks()}
 
 
 @app.delete("/api/playbooks/{playbook_id}")
 async def delete_playbook(playbook_id: str) -> Dict[str, Any]:
     store.delete_playbook(playbook_id)
+    await _mobile_refresh_playbooks()
     return {"ok": True, "playbooks": store.list_playbooks()}
 
 
@@ -977,6 +1002,31 @@ def _apply_mobile_skill(payload: Dict[str, Any]) -> Any:
     return skill_sync.apply_incoming_skill(store, payload)
 
 
+def _skill_sync_fn(name: str):
+    """Hàm trong skill_sync.py nếu bản dựng có (module do luồng đồng bộ Kĩ Năng thêm)."""
+    try:
+        import skill_sync  # type: ignore
+    except ImportError:
+        return None
+    return getattr(skill_sync, name, None)
+
+
+def _mobile_hello_frames() -> List[Dict[str, Any]]:
+    """Gửi ngay khi điện thoại ghép nối: danh sách quy trình PC để điện thoại bấm Chạy trên PC."""
+    fn = _skill_sync_fn("playbook_list_frame")
+    return [fn(store)] if fn else []
+
+
+async def _mobile_refresh_playbooks() -> None:
+    if mobile_bridge is None or not mobile_bridge.clients:
+        return
+    for frame in _mobile_hello_frames():
+        try:
+            await mobile_bridge.send(str(frame["type"]), frame.get("payload") or {})
+        except Exception:
+            pass
+
+
 def _require_bridge() -> MobileBridge:
     if mobile_bridge is None:
         raise HTTPException(status_code=503, detail="Cầu nối điện thoại chưa sẵn sàng.")
@@ -1030,20 +1080,51 @@ async def api_mobile_send(body: MobileSendBody) -> Dict[str, Any]:
 
 @app.post("/api/mobile/push-playbooks")
 async def api_mobile_push_playbooks() -> Dict[str, Any]:
-    """Đẩy toàn bộ Skill/Quy trình của PC xuống điện thoại (cần skill_sync.py)."""
+    """Cập nhật danh sách quy trình PC trên điện thoại và gửi trả Kĩ Năng điện thoại đã lưu trên PC."""
     bridge = _require_bridge()
-    try:
-        import skill_sync  # type: ignore
-    except ImportError:
-        raise HTTPException(status_code=501, detail="Bản này chưa có bộ chuyển đổi Skill PC sang Kĩ Năng Android.")
+    list_fn = _skill_sync_fn("playbook_list_frame")
+    skills_fn = _skill_sync_fn("outgoing_skill_frames")
+    if not list_fn and not skills_fn:
+        raise HTTPException(status_code=501, detail="Bản này chưa có bộ đồng bộ Skill với điện thoại.")
     if not bridge.clients:
         raise HTTPException(status_code=409, detail="Chưa có điện thoại nào kết nối.")
-    count = 0
-    for frame in skill_sync.outgoing_skill_frames(store):
-        payload = frame.get("payload", frame) if isinstance(frame, dict) else {}
-        if await bridge.send("skill_sync", payload):
-            count += 1
-    return {"ok": count > 0, "skills": count}
+    frames: List[Dict[str, Any]] = []
+    if list_fn:
+        frames.append(list_fn(store))
+    if skills_fn:
+        frames.extend(skills_fn(store))
+    playbooks = 0
+    skills = 0
+    for frame in frames:
+        ftype = str(frame.get("type") or "")
+        if ftype not in OUTBOUND_TYPES:
+            continue
+        if await bridge.send(ftype, frame.get("payload") or {}):
+            if ftype == "playbook_list":
+                playbooks = len((frame.get("payload") or {}).get("playbooks") or [])
+            else:
+                skills += 1
+    return {"ok": True, "playbooks": playbooks, "skills": skills}
+
+
+@app.post("/api/mobile/run-on-phone/{playbook_id}")
+async def api_mobile_run_on_phone(playbook_id: str) -> Dict[str, Any]:
+    """Bảo điện thoại chạy Kĩ Năng gốc của một playbook đến từ điện thoại."""
+    bridge = _require_bridge()
+    fn = _skill_sync_fn("run_on_phone_frame")
+    if not fn:
+        raise HTTPException(status_code=501, detail="Bản này chưa hỗ trợ ra lệnh điện thoại chạy Kĩ Năng.")
+    pb = next((p for p in store.list_playbooks() if p.get("id") == playbook_id), None)
+    if not pb:
+        raise HTTPException(status_code=404, detail="Không tìm thấy quy trình.")
+    try:
+        frame = fn(pb)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not bridge.clients:
+        raise HTTPException(status_code=409, detail="Chưa có điện thoại nào kết nối.")
+    sent = await bridge.send(str(frame["type"]), frame.get("payload") or {})
+    return {"ok": sent > 0, "sent": sent}
 
 
 @app.get("/api/mobile/camera/latest")

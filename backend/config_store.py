@@ -667,6 +667,8 @@ class ConfigStore:
             return []
         scored = []
         for pb in self._load_playbooks():
+            if pb.get("platform") == "android":
+                continue  # Kĩ Năng điện thoại: Agent PC không tự chạy được
             haystack = " ".join([
                 str(pb.get("title", "")),
                 " ".join(pb.get("keywords", [])),
@@ -715,6 +717,20 @@ class ConfigStore:
             "created_at": time.time(),
             "updated_at": time.time(),
         }
+        items.insert(0, new_pb)
+        self._save_playbooks(items)
+        return new_pb
+
+    def upsert_playbook(self, pb: Dict[str, Any]) -> Dict[str, Any]:
+        """Ghi playbook nguyên khối theo id (dùng cho đồng bộ Kĩ Năng Android)."""
+        items = self._load_playbooks()
+        for i, cur in enumerate(items):
+            if cur.get("id") == pb.get("id"):
+                merged = {**cur, **pb}
+                items[i] = merged
+                self._save_playbooks(items)
+                return merged
+        new_pb = {"created_at": time.time(), **pb}
         items.insert(0, new_pb)
         self._save_playbooks(items)
         return new_pb

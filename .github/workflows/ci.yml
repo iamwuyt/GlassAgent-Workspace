@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   backend:
-    name: Backend Python (lint + import)
+    name: Backend Python (lint + import + pytest)
     runs-on: windows-latest
     defaults:
       run:
@@ -35,6 +35,12 @@ jobs:
         env:
           PYTHONUTF8: "1"
         run: python -c "import main; assert main.app is not None; print('Backend import OK:', main.app.title)"
+      - name: Tu kiem thu backend (pytest, LLM gia lap)
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          pip install pytest
+          python -m pytest -q tests
 
   desktop:
     name: Desktop (Vite build)
@@ -53,3 +59,55 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Build giao dien
         run: npm run build:vite
+
+  e2e:
+    name: Giao dien (Playwright, LLM gia lap)
+    runs-on: ubuntu-latest
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      GLASS_AUTH_TOKEN: e2e-token-0123456789abcdef
+      GLASS_SHOTS: ${{ github.workspace }}/e2e-shots
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Cai dat backend
+        run: pip install -r backend/requirements.txt
+      - name: Cai dat giao dien + Playwright
+        working-directory: desktop
+        run: |
+          npm install --no-audit --no-fund
+          npm install --no-save --no-audit --no-fund playwright@1
+          npx playwright install --with-deps chromium
+      - name: Build giao dien
+        working-directory: desktop
+        run: npm run build:vite
+      - name: Chay backend (LLM gia lap) va giao dien
+        run: |
+          mkdir -p "$GLASS_SHOTS" "$RUNNER_TEMP/glass-data"
+          APPDATA="$RUNNER_TEMP/glass-data" nohup python backend/tests/e2e_server.py > "$RUNNER_TEMP/backend.log" 2>&1 &
+          (cd desktop && nohup npx vite preview --port 5173 --strictPort --host 127.0.0.1 > "$RUNNER_TEMP/preview.log" 2>&1 &)
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:8765/api/health && curl -sf -o /dev/null http://127.0.0.1:5173/ && exit 0
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/backend.log" "$RUNNER_TEMP/preview.log"; exit 1
+      - name: Kiem thu giao dien
+        working-directory: desktop
+        run: npm run test:e2e
+      - name: Nhat ky backend khi loi
+        if: failure()
+        run: cat "$RUNNER_TEMP/backend.log" || true
+      - name: Luu anh chup man hinh
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-anh-chup
+          path: e2e-shots
+          if-no-files-found: ignore

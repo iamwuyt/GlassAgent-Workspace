@@ -25,6 +25,7 @@ import {
   Clock,
   Sparkles,
   Smartphone,
+  Users,
 } from 'lucide-react';
 import { api } from '../services/api';
 import BackupRestoreCard from './BackupRestoreCard';
@@ -479,6 +480,15 @@ export default function SettingsModal({
     }
   }
 
+  async function handleRunOnPhone(pb) {
+    try {
+      await api.mobileRunOnPhone(pb.id); // có từ PR #5 (cầu nối)
+      setFeedback({ ok: true, text: `Đã nhờ điện thoại chạy: ${pb.title}` });
+    } catch (err) {
+      setFeedback({ ok: false, text: err.message });
+    }
+  }
+
   async function handleDeletePlaybook(id) {
     try {
       const res = await api.deletePlaybook(id);
@@ -512,6 +522,9 @@ export default function SettingsModal({
               {usageData?.summary?.today_calls_all_keys > 0 && (
                 <span className="settings-nav-badge">{usageData.summary.today_calls_all_keys}</span>
               )}
+            </button>
+            <button className={`settings-nav-btn ${tab === 'keyroles' ? 'active' : ''}`} onClick={() => setTab('keyroles')}>
+              <span className="settings-nav-label"><Users size={14} /> Chế độ Key API</span>
             </button>
 
             <div className="settings-nav-group">Trải nghiệm</div>
@@ -556,10 +569,11 @@ export default function SettingsModal({
                 {tab === 'schedules' && 'Lịch chạy tự động'}
                 {tab === 'mcp' && 'MCP Servers'}
                 {tab === 'mobile' && 'Kết nối điện thoại'}
+                {tab === 'keyroles' && 'Chế độ Key API'}
               </div>
               <div className="settings-pane-sub">
                 {tab === 'keys' && 'Kết nối nhà cung cấp AI, kiểm tra key và xem danh sách model sẵn có.'}
-                {tab === 'roles' && 'Chọn model cho từng vai trò, hoặc phân vai theo API key: 1 key Điều phối, các key còn lại làm Sub-Agent.'}
+                {tab === 'roles' && 'Chọn model tối ưu cho từng vai trò: Trò chuyện, Tìm kiếm, Tạo ảnh, Code và Agent.'}
                 {tab === 'usage' && 'Theo dõi tổng lượt gọi Free và Trả phí theo từng ngày, key và model.'}
                 {tab === 'appearance' && 'Tùy chỉnh chủ đề nền, hiệu ứng kính và âm thanh phản hồi.'}
                 {tab === 'safety' && 'Chọn chế độ AI, mức độ tự chủ và giới hạn an toàn khi thực thi.'}
@@ -568,6 +582,7 @@ export default function SettingsModal({
                 {tab === 'schedules' && 'Hẹn giờ tự động chạy tác vụ hoặc theo dõi thay đổi trong thư mục.'}
                 {tab === 'mcp' && 'Kết nối thêm công cụ ngoài chuẩn Model Context Protocol.'}
                 {tab === 'mobile' && 'Quét mã QR bằng app GlassAgent Android để đồng bộ clipboard, Kĩ Năng và lệnh Agent qua Wi-Fi.'}
+                {tab === 'keyroles' && '1 key làm Điều phối cho mọi chế độ, các key còn lại làm Sub-Agent và chỉ được gọi khi cần.'}
               </div>
             </div>
 
@@ -872,7 +887,6 @@ export default function SettingsModal({
             ];
             return (
               <>
-                <KeyRolesCard config={config} onPatch={handleSettingPatch} />
                 {roleDefs.map((rd) => {
                   const roleVal = config.model_roles?.[rd.key] || rd.fallback;
                   const cachedModels = config.providers?.[roleVal.provider]?.cached_models || [];
@@ -962,6 +976,9 @@ export default function SettingsModal({
                       </div>
                     </button>
                   ))}
+                </div>
+                <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,.7)' }}>
+                  Mức suy nghĩ của AI: Nhanh = low · Xem kĩ = medium · Cẩn trọng = high. Áp dụng cho mọi chế độ (Trò chuyện, Tìm kiếm, Suy nghĩ, Code, Agent) và mọi nhà cung cấp hỗ trợ.
                 </div>
               </div>
               <div className="s-card">
@@ -1138,19 +1155,29 @@ export default function SettingsModal({
                           {pb.preferred_mode === 'browser_cdp' ? 'Chrome CDP' : 'Vision'}
                         </span>
                         <span className="agent-tag" style={{ fontWeight: 400 }}>
-                          {pb.source === 'imported' ? 'Đã nạp' : 'Tự học'}
+                          {pb.platform === 'android' ? 'Từ điện thoại' : pb.source === 'imported' ? 'Đã nạp' : 'Tự học'}
                         </span>
                       </div>
                       <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                        <button
-                          className="mini-btn peach"
-                          onClick={() => {
-                            onClose();
-                            onRunPlaybook?.(pb);
-                          }}
-                        >
-                          <Play size={12} /> Chạy ngay
-                        </button>
+                        {pb.platform === 'android' ? (
+                          <button
+                            className="mini-btn peach"
+                            title="Kĩ Năng điện thoại chỉ chạy trên điện thoại"
+                            onClick={() => handleRunOnPhone(pb)}
+                          >
+                            <Play size={12} /> Chạy trên điện thoại
+                          </button>
+                        ) : (
+                          <button
+                            className="mini-btn peach"
+                            onClick={() => {
+                              onClose();
+                              onRunPlaybook?.(pb);
+                            }}
+                          >
+                            <Play size={12} /> Chạy ngay
+                          </button>
+                        )}
                         <button className="mini-btn danger" onClick={() => handleDeletePlaybook(pb.id)} title="Xóa skill">
                           <Trash2 size={13} />
                         </button>
@@ -1175,6 +1202,8 @@ export default function SettingsModal({
           )}
 
           {tab === 'mobile' && <MobileBridgeCard playbooks={playbooks} />}
+
+          {tab === 'keyroles' && <KeyRolesCard config={config} onPatch={handleSettingPatch} />}
 
           {tab === 'mcp' && (
             <div className="s-card">
