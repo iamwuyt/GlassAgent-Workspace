@@ -104,6 +104,7 @@ export default function SettingsModal({
   onConfigChange,
   onMinimizeToPill,
   onRunPlaybook,
+  onReplayTour,
 }) {
   const [tab, setTab] = useState(initialTab);
   const [selectedProvider, setSelectedProvider] = useState('gemini');
@@ -1944,6 +1945,16 @@ export default function SettingsModal({
               </div>
 
               {lumiOn && <SoundCard settings={config.settings} onPatch={handleSettingPatch} />}
+
+              {lumiOn && (
+                <div className="role-card lumi-sound">
+                  <label className="lumi-sound-head">
+                    <span>Lumi chào khi mở app</span>
+                    <input type="checkbox" checked={config.settings?.intro_on_open !== false} onChange={(e) => handleSettingPatch({ intro_on_open: e.target.checked })} />
+                  </label>
+                  <button type="button" className="lumi-sound-more" onClick={onReplayTour}>Xem lại hướng dẫn 8 bước</button>
+                </div>
+              )}
 
               <div className="role-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, background: 'rgba(56, 189, 248, 0.12)', borderColor: 'rgba(125, 211, 252, 0.32)' }}>
                 <span style={{ fontWeight: 600, fontSize: 12.5 }}>Glass Lens · Ctrl + Shift + G</span>

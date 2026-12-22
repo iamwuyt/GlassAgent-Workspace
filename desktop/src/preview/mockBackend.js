@@ -115,6 +115,10 @@ for (const [param, key] of [['theme', 'theme_pack'], ['look', 'lumi_look'], ['wa
   if (params.get(param)) db.config.settings[key] = params.get(param);
 }
 
+// Bản xem thử vào thẳng màn hình chính; ?intro=1 và ?tour=1 để xem mở đầu và hướng dẫn.
+db.config.settings.intro_on_open = params.has('intro');
+db.config.settings.tour_done = !params.has('tour');
+
 function session(id) {
   return db.sessions.find((s) => s.id === id);
 }

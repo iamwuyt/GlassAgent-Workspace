@@ -1,0 +1,32 @@
+[
+  {"id":"minimal","name":"Tối giản","sec":6.5,"track":"dawn","button":"Bắt đầu ngay", "beats": [
+    {"at":0,"title":"GlassAgent","sub":"Đang khởi động không gian làm việc...","mood":"sleep","sfx":"boot"},
+    {"at":1.8,"title":"Xin chào, mình là Lumi","sub":"Trợ lý AI đồng hành cùng bạn mỗi ngày","mood":"happy","sfx":"blink"},
+    {"at":3.8,"title":"Gọn gàng và tập trung","sub":"Mọi công cụ cần thiết đều sẵn sàng trong một chạm","mood":"curious","sfx":"curious"},
+    {"at":5.3,"title":"Sẵn sàng bắt đầu","sub":"Hỏi, tạo nội dung hoặc giao việc cho Lumi bất cứ lúc nào","mood":"smile","sfx":"done"}
+  ]},
+  {"id":"dynamic","name":"Năng động","sec":7,"track":"bounce","button":"Khám phá ngay", "beats": [
+    {"at":0,"title":"GlassAgent","sub":"Khởi động trợ lý thông minh Lumi","mood":"happy","sfx":"wake_tap"},
+    {"at":1.7,"title":"Nghe hiểu tức thì","sub":"Gõ lệnh hoặc giữ để nói, Lumi phản hồi ngay lập tức","mood":"voice","sfx":"voice"},
+    {"at":3.7,"title":"Tự động hóa mượt mà","sub":"Xử lý đa tác vụ nhanh gọn, kiểm soát an toàn từng bước","mood":"resume","sfx":"resume"},
+    {"at":5.5,"title":"Cùng bứt tốc hiệu suất","sub":"Không gian làm việc đã sẵn sàng cho bạn","mood":"wink","sfx":"done"}
+  ]},
+  {"id":"cute","name":"Dễ thương","sec":7.5,"track":"cute","button":"Vào việc thôi", "beats": [
+    {"at":0,"title":"Chào bạn mới!","sub":"Lumi tới rồi đây","mood":"curious","sfx":"blink"},
+    {"at":1.8,"title":"Mình là Lumi","sub":"Trợ lý nhỏ gọn luôn ở bên phụ việc cùng bạn","mood":"curious","sfx":"curious"},
+    {"at":3.9,"title":"Làm việc nhẹ tênh","sub":"Từ trò chuyện, tìm ý tưởng đến tự động xử lý việc lặp lại","mood":"cute","sfx":"giggle_trill"},
+    {"at":6,"title":"Hôm nay bắt đầu từ đâu nào?","sub":"Lumi đã sẵn sàng đồng hành cùng bạn","mood":"wink","sfx":"wink_pop"}
+  ]},
+  {"id":"cinematic","name":"Điện ảnh","sec":8.5,"track":"cine","button":"Mở không gian chính","sheen":true, "beats": [
+    {"at":0,"title":"GLASSAGENT","sub":"Thế hệ trợ lý trực quan mới","mood":"sleep","sfx":"boot"},
+    {"at":2.3,"title":"LUMI","sub":"Tinh tế trong từng chuyển động, rõ ràng trong từng tác vụ","mood":"happy","sfx":"glass_slide"},
+    {"at":4.7,"title":"Trợ lý toàn diện đa thiết bị","sub":"Liền mạch giữa máy tính và điện thoại của bạn","mood":"resume","sfx":"resume"},
+    {"at":6.8,"title":"Chào mừng đến với GlassAgent","sub":"Mọi thứ đã sẵn sàng để bạn bắt đầu","mood":"happy","sfx":"done"}
+  ]},
+  {"id":"interactive","name":"Tương tác","sec":6.5,"track":"mist","button":"Bắt đầu với Lumi", "beats": [
+    {"at":0,"title":"Lumi đang thức giấc...","sub":"Chào mừng bạn đến với GlassAgent","mood":"sleep","sfx":"boot"},
+    {"at":1.8,"title":"Lumi luôn dõi theo bạn","sub":"Di chuyển nhẹ hoặc chạm quanh màn hình để tương tác","mood":"curious","sfx":"curious"},
+    {"at":3.9,"title":"Chạm vào Lumi để đánh thức","sub":"Một chạm nhẹ để mở toàn bộ không gian làm việc","mood":"curious","sfx":"gaze_lock"},
+    {"at":5.5,"title":"Lumi đã sẵn sàng","sub":"Chạm vào vòng sáng hoặc bắt đầu ngay","mood":"happy","sfx":"step"}
+  ]}
+]

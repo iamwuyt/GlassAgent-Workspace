@@ -333,3 +333,63 @@
 .lumi-ink-dark .quota-tier-badge.free, .lumi-ink-dark .provider-free-tag { color: #065f46; }
 .theme-pack-lumi .send-btn::before, .theme-pack-lumi .send-btn::after { display: none; }
 .theme-pack-lumi .approval-bar { box-shadow: none; }
+
+/* Màn hình mở đầu: luôn nền trắng, theo maket. */
+.lumi-intro {
+  position: absolute; inset: 0; z-index: 400; display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+  overflow: hidden; border-radius: inherit; background: #fff; color: #0f172a;
+}
+.lumi-intro-top { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 12px 16px; font-size: 12px; color: #475569; }
+.lumi-intro-top button { padding: 6px 14px; border: 0; border-radius: 999px; background: rgba(15, 23, 42, 0.07); color: #334155; font: inherit; font-weight: 500; cursor: pointer; }
+.lumi-intro-top button:hover { background: rgba(15, 23, 42, 0.13); }
+.lumi-intro-stage { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; }
+.lumi-intro-lumi { padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
+.lumi-intro-lumi canvas { display: block; will-change: transform; }
+.lumi-intro-text { min-height: 72px; max-width: 460px; padding: 0 20px; text-align: center; animation: lumiIntroText 0.42s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.lumi-intro-text h1 { margin: 0; font-size: 25px; font-weight: 600; letter-spacing: -0.015em; }
+.lumi-intro-text p { margin: 8px 0 0; font-size: 14px; line-height: 1.6; color: #475569; }
+@keyframes lumiIntroText { from { opacity: 0.1; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.lumi-intro-foot { display: flex; align-items: flex-end; justify-content: center; height: 76px; padding-bottom: 28px; }
+.lumi-intro-bar { width: 168px; height: 4px; margin-bottom: 14px; overflow: hidden; border-radius: 4px; background: rgba(15, 23, 42, 0.1); }
+.lumi-intro-bar[hidden] { display: none; }
+.lumi-intro-bar i { display: block; height: 100%; border-radius: 4px; background: var(--accent); transform: scaleX(0); transform-origin: left; }
+.lumi-intro-go { padding: 11px 26px; border: 0; border-radius: 999px; background: var(--accent-solid); color: #fff; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; animation: lumiIntroText 0.42s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.lumi-intro-go:hover { filter: brightness(1.08); }
+.lumi-intro-sheen { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.lumi-intro-sheen::after {
+  content: ""; position: absolute; top: -20%; bottom: -20%; width: 42%;
+  background: linear-gradient(90deg, transparent, rgba(251, 146, 60, 0.12), transparent); animation: lumiSheen 2.6s ease-in-out infinite;
+}
+@keyframes lumiSheen { 0% { transform: translateX(-140%) skewX(-18deg); opacity: 0; } 35% { opacity: 1; } 100% { transform: translateX(220%) skewX(-18deg); opacity: 0; } }
+
+/* Hướng dẫn 8 bước: phần còn lại của màn hình tối đi, nút đang giới thiệu được khoanh cam. */
+.lumi-tour { position: absolute; inset: 0; z-index: 390; overflow: hidden; border-radius: inherit; }
+.lumi-tour.plain { background: rgba(15, 23, 42, 0.42); }
+.lumi-tour-spot {
+  position: absolute; border-radius: 18px; border: 2px solid var(--accent); box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.42);
+  transition: left 0.35s ease, top 0.35s ease, width 0.35s ease, height 0.35s ease;
+}
+.lumi-tour-card {
+  position: absolute; display: flex; align-items: center; gap: 14px; width: min(468px, calc(100% - 24px)); padding: 18px;
+  border-radius: 24px; border: 1px solid rgb(var(--ink) / 0.12); background: #fff; color: rgb(var(--ink)); --ink: 15 23 42;
+  transition: left 0.35s ease, top 0.35s ease;
+}
+.lumi-ink-light .lumi-tour-card { --ink: 241 245 249; background: #151b27; }
+.lumi-tour-body { flex: 1; min-width: 0; }
+.lumi-tour-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.lumi-tour-head h2 { margin: 0; font-size: 15.5px; font-weight: 600; }
+.lumi-tour-head span { font-size: 12px; font-variant-numeric: tabular-nums; color: rgb(var(--ink) / 0.7); }
+.lumi-tour-body p { margin: 6px 0 0; font-size: 13.5px; line-height: 1.6; }
+.lumi-tour-body small { display: block; margin-top: 6px; font-size: 12px; line-height: 1.5; color: rgb(var(--ink) / 0.7); }
+.lumi-tour-bar { height: 3px; margin: 12px 0 10px; overflow: hidden; border-radius: 3px; background: rgb(var(--ink) / 0.12); }
+.lumi-tour-bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); transform-origin: left; transition: transform 0.35s ease; }
+.lumi-tour-foot { display: flex; align-items: center; gap: 8px; }
+.lumi-tour-foot span { flex: 1; }
+.lumi-tour-foot button { padding: 8px 14px; border: 0; border-radius: 999px; background: rgb(var(--ink) / 0.07); color: inherit; font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; }
+.lumi-tour-foot button:hover:not(:disabled) { background: rgb(var(--ink) / 0.13); }
+.lumi-tour-foot button:disabled { opacity: 0.4; cursor: default; }
+.lumi-tour-foot button.go { background: var(--accent-solid); color: #fff; font-weight: 600; }
+.lumi-tour-foot button.go:hover { background: var(--accent-solid); filter: brightness(1.08); }
+.lumi-replay { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 460px) { .lumi-tour-card { flex-direction: column; } }
+@media (prefers-reduced-motion: reduce) { .lumi-tour-spot, .lumi-tour-card { transition: none; } }

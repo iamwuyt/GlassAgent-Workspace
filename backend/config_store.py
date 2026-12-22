@@ -233,6 +233,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "sound_timbre": "glass",  # "glass" | "water" | "minimal"
         "sound_volume": 75,
         "music_volume": 62,
+        "intro_on_open": True,
+        "tour_done": False,
         "key_roles_enabled": False,
         "coordinator_key": "",
         # Số lần gọi mỗi phút, 0 = không giới hạn. subagents: 5 ô {key, model, rpm}, key rỗng = tự động

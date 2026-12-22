@@ -42,6 +42,8 @@ import { initGlassMotion } from './utils/glassMotion';
 import { effectiveMaterial } from './utils/system';
 import Lumi from './lumi/Lumi';
 import { LumiBackdrop, LumiDock, LumiHome, LumiModeMenu, LumiPlusMenu } from './lumi/LumiParts';
+import Intro, { nextIntro } from './lumi/Intro';
+import Tour from './lumi/Tour';
 import { lumiSettings } from './lumi/looks';
 import { sound, soundOptions } from './lumi/sound';
 import SettingsModal from './components/SettingsModal';
@@ -202,6 +204,8 @@ export default function App() {
   const [capturingScreen, setCapturingScreen] = useState(false);
   const [themeSwitching, setThemeSwitching] = useState(false);
   const [lumiFlash, setLumiFlash] = useState(null);
+  const [intro, setIntro] = useState(null);
+  const [touring, setTouring] = useState(false);
   const [themeMediaUrls, setThemeMediaUrls] = useState({});
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [galleryImages, setGalleryImages] = useState([]);
@@ -1268,8 +1272,37 @@ export default function App() {
   }, [soundReady, soundOpts]);
 
   useEffect(() => {
-    if (soundReady) sound.sfx('boot');
+    if (!soundReady || !isLumi) return;
+    const first = nextIntro(config.settings?.intro_on_open !== false);
+    if (first) setIntro(first);
+    else {
+      sound.sfx('boot');
+      setTouring(!config.settings?.tour_done);
+    }
+    // Chỉ xét một lần khi mở app, đổi giao diện hay cài đặt sau đó không chiếu lại.
   }, [soundReady]);
+
+  // Có việc chạy (ví dụ điện thoại ra lệnh) thì nhường chỗ ngay để thấy tiến độ và yêu cầu duyệt.
+  useEffect(() => {
+    if (!isRunning) return;
+    setIntro(null);
+    setTouring(false);
+  }, [isRunning]);
+
+  function closeIntro() {
+    setIntro(null);
+    if (!config?.settings?.tour_done) setTouring(true);
+  }
+
+  async function closeTour() {
+    setTouring(false);
+    flashLumi('smile', 2000);
+    if (config?.settings?.tour_done) return;
+    try {
+      const res = await api.updateSettings({ tour_done: true });
+      if (res?.config) setConfig(res.config);
+    } catch (_) {}
+  }
 
   // Câu hỏi phải nghĩ lâu thì đệm một đoạn nhạc ngắn, đúng một lần.
   const thinkingLong = agentStatus === 'running' && activeRunMode !== 'agent';
@@ -2356,7 +2389,11 @@ export default function App() {
         onConfigChange={setConfig}
         onMinimizeToPill={() => togglePillMode(true)}
         onRunPlaybook={handleRunPlaybook}
+        onReplayTour={() => { setSettingsOpen(false); handleNewChat(); setTouring(true); }}
       />
+
+      {touring && isLumi && <Tour light={lumi.lightInk} onDone={closeTour} />}
+      {intro && isLumi && <Intro intro={intro} onDone={closeIntro} />}
 
       {lensOpen && (
         <div className="lens-overlay no-drag" onClick={() => setLensOpen(false)}>

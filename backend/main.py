@@ -293,6 +293,8 @@ class SettingsBody(BaseModel):
     sound_timbre: Optional[str] = None
     sound_volume: Optional[int] = None
     music_volume: Optional[int] = None
+    intro_on_open: Optional[bool] = None
+    tour_done: Optional[bool] = None
     key_roles_enabled: Optional[bool] = None
     coordinator_key: Optional[str] = None
     coordinator_rpm: Optional[int] = None

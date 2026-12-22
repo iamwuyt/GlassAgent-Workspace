@@ -139,8 +139,35 @@ try {
   await step('Mở app, không có lỗi', async () => {
     await page.goto(UI);
     await page.locator('textarea').first().waitFor();
+    await page.getByTestId('lumi-intro').waitFor();
     await page.waitForTimeout(800);
+    await shot('01-intro');
+  });
+
+  await step('Lần đầu: bỏ qua mở đầu, xem đủ 8 bước, mở lại thì vào thẳng', async () => {
+    const intro = page.getByTestId('lumi-intro');
+    const tour = page.getByTestId('lumi-tour');
+    await intro.getByRole('button', { name: 'Bỏ qua' }).click();
+    await intro.waitFor({ state: 'detached' });
+    for (let i = 1; i <= 8; i += 1) {
+      await tour.getByText(`${i}/8`, { exact: true }).waitFor();
+      await tour.getByRole('button', { name: i < 8 ? 'Tiếp theo' : 'Hoàn tất' }).click();
+    }
+    await tour.waitFor({ state: 'detached' });
+    await page.waitForTimeout(300);
+    assert.equal((await api('/api/config')).settings.tour_done, true);
+
+    await page.reload();
+    await page.locator('textarea').first().waitFor();
+    await page.waitForTimeout(800);
+    assert.equal(await intro.count() + await tour.count(), 0, 'đã xem rồi thì không chiếu lại');
     await shot('01-home');
+
+    await openSettings('Giao diện');
+    await page.getByText('Xem lại hướng dẫn 8 bước').click();
+    await tour.waitFor();
+    await page.keyboard.press('Escape');
+    await tour.waitFor({ state: 'detached' });
   });
 
   await step('Mặc định là giao diện Lumi: nền trắng, có lời chào', async () => {
