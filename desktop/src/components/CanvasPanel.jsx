@@ -13,6 +13,7 @@ import {
   Check,
   Terminal,
 } from 'lucide-react';
+import { sound } from '../lumi/sound';
 import { api } from '../services/api';
 
 const LANG_OPTIONS = [
@@ -78,6 +79,7 @@ export default function CanvasPanel({ artifact, onClose, onChangeArtifact }) {
     try {
       await navigator.clipboard.writeText(code);
       setCopied(true);
+      sound.sfx('copy_clip');
       setTimeout(() => setCopied(false), 1600);
     } catch (_) {}
   }

@@ -230,6 +230,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "glass_prismatic_rim": True,
         "glass_always_on_top": False,
         "glass_sound": True,
+        "sound_timbre": "glass",  # "glass" | "water" | "minimal"
+        "sound_volume": 75,
+        "music_volume": 62,
         "key_roles_enabled": False,
         "coordinator_key": "",
         # Số lần gọi mỗi phút, 0 = không giới hạn. subagents: 5 ô {key, model, rpm}, key rỗng = tự động

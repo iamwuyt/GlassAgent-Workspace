@@ -37,6 +37,8 @@ import KeyRolesCard from './KeyRolesCard';
 import DailyPlaybooksCard from './DailyPlaybooksCard';
 import { effectiveMaterial, getSystemInfo, supportsSeeThroughGlass } from '../utils/system';
 import { LUMI_LOOKS, LUMI_WALLPAPERS, lumiSettings } from '../lumi/looks';
+import { sound } from '../lumi/sound';
+import SoundCard from '../lumi/SoundCard';
 
 const SKILL_CONVERTER_PROMPT = `Hãy đóng vai Kỹ sư chuyển đổi Skill cho GlassAgent (Windows 10/11 Desktop Agent).
 Dưới đây là Skill / Quy trình thao tác có sẵn từ AI khác (Claude in Chrome, Antigravity, hoặc hướng dẫn công việc của tôi).
@@ -318,6 +320,12 @@ export default function SettingsModal({
     }
   }
 
+  function pickLook(id) {
+    if (id === 'dark') sound.track('night');
+    sound.sfx('theme_switch');
+    handleSettingPatch({ lumi_look: id });
+  }
+
   async function handleRevokeAlways(actionType) {
     try {
       const res = await api.revokeAlwaysAllowed(actionType);
@@ -379,6 +387,7 @@ export default function SettingsModal({
   async function handleCopySkillPrompt() {
     try {
       await navigator.clipboard.writeText(SKILL_CONVERTER_PROMPT);
+      sound.sfx('copy_clip');
       setFeedback({ ok: true, text: 'Đã copy Prompt chuyển đổi Skill! Hãy dán kèm Skill AI cũ vào Claude/Gemini rồi dán JSON kết quả xuống dưới.' });
     } catch (err) {
       setFeedback({ ok: false, text: 'Không copy được: ' + err.message });
@@ -1818,7 +1827,7 @@ export default function SettingsModal({
                 <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 8 }}>Màu giao diện</div>
                 <div className="mode-choice-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
                   {LUMI_LOOKS.map((l) => (
-                    <button key={l.id} type="button" className={`mode-choice-card ${lumi.look === l.id ? 'active' : ''}`} onClick={() => handleSettingPatch({ lumi_look: l.id })}>
+                    <button key={l.id} type="button" className={`mode-choice-card ${lumi.look === l.id ? 'active' : ''}`} onClick={() => pickLook(l.id)}>
                       <div style={{ fontWeight: 600, fontSize: 12.5 }}>{l.name}</div>
                       <div style={{ fontSize: 11, color: 'rgb(var(--ink, 255 255 255) / .78)', marginTop: 2 }}>{l.desc}</div>
                     </button>
@@ -1922,6 +1931,7 @@ export default function SettingsModal({
                   />
                 </label>
 
+                {!lumiOn && (
                 <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', gap: 12 }}>
                   <span style={{ fontWeight: 500, fontSize: 13 }}>Âm thanh chạm pha lê</span>
                   <input
@@ -1930,7 +1940,10 @@ export default function SettingsModal({
                     onChange={(e) => handleSettingPatch({ glass_sound: e.target.checked })}
                   />
                 </label>
+                )}
               </div>
+
+              {lumiOn && <SoundCard settings={config.settings} onPatch={handleSettingPatch} />}
 
               <div className="role-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, background: 'rgba(56, 189, 248, 0.12)', borderColor: 'rgba(125, 211, 252, 0.32)' }}>
                 <span style={{ fontWeight: 600, fontSize: 12.5 }}>Glass Lens · Ctrl + Shift + G</span>

@@ -290,6 +290,9 @@ class SettingsBody(BaseModel):
     glass_prismatic_rim: Optional[bool] = None
     glass_always_on_top: Optional[bool] = None
     glass_sound: Optional[bool] = None
+    sound_timbre: Optional[str] = None
+    sound_volume: Optional[int] = None
+    music_volume: Optional[int] = None
     key_roles_enabled: Optional[bool] = None
     coordinator_key: Optional[str] = None
     coordinator_rpm: Optional[int] = None

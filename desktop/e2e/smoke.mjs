@@ -46,6 +46,12 @@ page.on('console', (m) => {
   // Lỗi tải ảnh nền từ mạng ngoài không phải lỗi của app
   if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) pageErrors.push(m.text());
 });
+// Đếm số lần phát tiếng để kiểm tra âm thanh mà không cần loa.
+await page.addInitScript(() => {
+  window.__tones = 0;
+  const start = OscillatorNode.prototype.start;
+  OscillatorNode.prototype.start = function counted(...args) { window.__tones += 1; return start.apply(this, args); };
+});
 await page.addInitScript((tok) => {
   // Electron thật trả đường dẫn đầy đủ của tệp; trên trình duyệt thì ghép với thư mục tệp mẫu.
   window.glassElectron = { getAuthToken: () => tok, getPathForFile: (f) => window.__e2eDir + '/' + f.name };
@@ -140,6 +146,27 @@ try {
   await step('Mặc định là giao diện Lumi: nền trắng, có lời chào', async () => {
     const { settings } = await api('/api/config');
     assert.deepEqual([settings.theme_pack, settings.lumi_look, settings.lumi_wallpaper], ['lumi', 'light', 'white']);
+
+    // Âm thanh: chạm vào Lumi thì có tiếng, tắt công tắc thì im.
+    const tones = () => page.evaluate(() => window.__tones);
+    await newChat();
+    await page.waitForTimeout(400);
+    let before = await tones();
+    await page.getByTestId('lumi-poke').click({ force: true });
+    assert.ok((await tones()) > before, 'chạm vào Lumi phải có tiếng');
+    await openSettings('Giao diện');
+    const soundSwitch = page.getByTestId('lumi-sound').locator('input[type=checkbox]');
+    await soundSwitch.click();
+    await page.getByTestId('sound-volume').waitFor({ state: 'detached' });
+    await closeSettings();
+    before = await tones();
+    await page.getByTestId('lumi-poke').click({ force: true });
+    await page.waitForTimeout(150);
+    assert.equal(await tones(), before, 'đã tắt âm thanh thì phải im');
+    await openSettings('Giao diện');
+    await soundSwitch.click();
+    await page.getByTestId('sound-volume').waitFor();
+    await closeSettings();
     await page.locator('.stage.theme-pack-lumi.lumi-light .lumi-greeting').waitFor();
   });
 
