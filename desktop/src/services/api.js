@@ -107,6 +107,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ server }),
     }),
+  listDailyPlaybooks: () => request('/api/daily-playbooks'),
   listPlaybooks: () => request('/api/playbooks'),
   savePlaybook: (payload) =>
     request('/api/playbooks', {

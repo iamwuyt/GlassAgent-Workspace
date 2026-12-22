@@ -20,6 +20,7 @@ from computer_use import capture_screen_base64, describe_action, execute_action
 from config_store import ConfigStore
 from file_analyzer import analyze_attachment
 from folder_agent import build_folder_context, export_result_file
+import daily_playbooks
 import key_roles
 import rate_limiter
 from llm_providers import MultiProviderLLM, NoApiKeyError, QuotaLimitError, ai_profile_instruction, effort_from_profile
@@ -1877,6 +1878,22 @@ class AgentEngine:
                     if f"[Chạy quy trình đã lưu: {pb.get('title', '')}]" in user_prompt:
                         saved_direct = pb
                         break
+                if saved_direct is None:
+                    daily = daily_playbooks.find_for_run(user_prompt)
+                    if daily and daily_playbooks.missing_detail(daily, user_prompt):
+                        await self._push_agent_message(
+                            session_id,
+                            emit,
+                            agent="coord",
+                            agent_name="Điều phối",
+                            target="Bạn",
+                            model=coord_tag,
+                            content=f"{daily['ask']} Ví dụ: {daily['example']}.",
+                        )
+                        return
+                    if daily:
+                        saved_direct = daily
+                        user_prompt = daily_playbooks.with_rules(daily, user_prompt)
 
             if saved_direct and saved_direct.get("steps"):
                 await emit({"type": "status", "status": "running", "message": f"Chạy thẳng quy trình: {saved_direct['title']}"})
@@ -1897,6 +1914,9 @@ class AgentEngine:
                     )
 
                 relevant_pbs = self.store.find_relevant_playbooks(user_prompt, limit=1)
+                daily = daily_playbooks.match(user_prompt)
+                if daily:
+                    relevant_pbs = [*relevant_pbs, daily]
                 pb_hint = ""
                 if relevant_pbs:
                     pb_hint = "\n\nQUY TRÌNH ĐÃ HỌC (tham khảo):\n" + json.dumps(

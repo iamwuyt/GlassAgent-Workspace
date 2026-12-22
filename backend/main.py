@@ -23,6 +23,7 @@ from agent_engine import AgentEngine
 from computer_use import capture_screen_base64
 from folder_agent import export_result_file, inspect_folder
 from config_store import ConfigStore
+import daily_playbooks
 import key_roles
 from llm_providers import MultiProviderLLM, fetch_provider_models_detailed, test_api_connection
 from mcp_manager import MCPManager
@@ -642,6 +643,12 @@ class PlaybookBody(BaseModel):
     fallback_notes: str = ""
     prompt_template: str = ""
     source: str = "imported"
+
+
+@app.get("/api/daily-playbooks")
+async def list_daily_playbooks() -> Dict[str, Any]:
+    """100 quy trình có sẵn, chia nhóm (tab Quy trình có sẵn)."""
+    return {"groups": daily_playbooks.list_groups()}
 
 
 @app.get("/api/playbooks")
