@@ -209,6 +209,45 @@ def test_cancel_and_disconnect(run, tmp_path):
     run(scenario)
 
 
+def test_500_files_each_way(run, tmp_path):
+    src = tmp_path / "pc"
+    src.mkdir()
+    paths = []
+    for i in range(501):
+        p = src / f"{i}.jpg"
+        p.write_bytes(f"anh {i}".encode())
+        paths.append(str(p))
+
+    async def scenario(bridge, phone):
+        res = await bridge.files.send_paths(paths, phone.client)
+        assert len(res["sent"]) == 500
+        assert [r["name"] for r in res["rejected"]] == ["500.jpg"]
+        for i in range(500):
+            push = await phone.wait("file_push")
+            r = await phone.http.get(push["url"])
+            assert r.content == f"anh {i}".encode()
+            await phone.http.post(f"/files/status/{push['id']}", json={"state": "done"})
+            assert bridge.files.items[push["id"]].state == "done"
+        for i in range(500):  # nhiều tệp trùng tên vẫn giữ đủ
+            r = await phone.http.post("/files/upload", params={"name": f"{i % 250}.jpg", "size": 3}, content=b"abc")
+            assert r.status_code == 200
+        assert len(list((tmp_path / "nhan").iterdir())) == 500
+
+    run(scenario)
+
+
+def test_cancel_all(run, tmp_path):
+    src = tmp_path / "a.jpg"
+    src.write_bytes(b"123")
+
+    async def scenario(bridge, phone):
+        await bridge.files.send_paths([str(src)] * 3, phone.client)
+        assert await bridge.files.cancel_all() == 3
+        assert {t.state for t in bridge.files.items.values()} == {"canceled"}
+
+    run(scenario)
+
+
 def test_old_phone_app_never_answers(run, tmp_path, monkeypatch):
     monkeypatch.setattr(file_transfer, "ACK_TIMEOUT_SEC", 0.1)
     src = tmp_path / "a.jpg"

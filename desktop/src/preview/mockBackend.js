@@ -351,6 +351,10 @@ const routes = [
     return clone(db.mobileFiles);
   }],
   ['POST', /^\/api\/mobile\/files\/open-dir$/, () => ({ ok: true, path: db.mobileFiles.receive_dir })],
+  ['POST', /^\/api\/mobile\/files\/cancel-all$/, () => {
+    db.mobileFiles.transfers.filter((t) => t.state === 'running').forEach((t) => { t.state = 'canceled'; });
+    return { ok: true };
+  }],
   ['POST', /^\/api\/mobile\/files\/(.+)\/cancel$/, (m) => {
     const t = db.mobileFiles.transfers.find((x) => x.id === m[1]);
     if (t) t.state = 'canceled';

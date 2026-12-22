@@ -209,6 +209,7 @@ export const api = {
   mobileSendFiles: (paths, deviceId = null) =>
     request('/api/mobile/files/send', { method: 'POST', body: JSON.stringify({ paths, device_id: deviceId }) }),
   mobileCancelFile: (id) => request(`/api/mobile/files/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+  mobileCancelAllFiles: () => request('/api/mobile/files/cancel-all', { method: 'POST' }),
   mobileClearFiles: () => request('/api/mobile/files/clear', { method: 'POST' }),
   mobileOpenReceiveDir: () => request('/api/mobile/files/open-dir', { method: 'POST' }),
   mobileSyncKeys: (deviceId = null) =>
