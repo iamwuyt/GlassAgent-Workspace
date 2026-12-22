@@ -11,3 +11,4 @@ pynput>=1.7.7
 psutil>=6.0.0
 pypdf>=4.0.0
 qrcode>=7.4
+cryptography>=42.0

@@ -14,6 +14,29 @@ function timeAgo(ts) {
   return `${Math.round(sec / 3600)} giờ trước`;
 }
 
+const STATE_TEXT = {
+  queued: 'Đang xếp hàng',
+  running: 'Đang chạy',
+  approval: 'Chờ duyệt trên máy',
+  done: 'Đã xong',
+  error: 'Lỗi',
+  rejected: 'Không nhận lệnh',
+};
+
+function DeviceSelect({ clients, value, onChange, all }) {
+  if (clients.length < 2) return null;
+  return (
+    <select className="s-select" aria-label="Chọn máy nhận" value={value} onChange={(e) => onChange(e.target.value)}>
+      {all && <option value="">Tất cả máy</option>}
+      {clients.map((c) => (
+        <option key={c.id} value={c.id}>
+          {c.device_name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
   const [st, setSt] = useState(null);
   const [err, setErr] = useState('');
@@ -25,7 +48,15 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
   const [pcName, setPcName] = useState('');
   const [keyBusy, setKeyBusy] = useState(false);
   const [keyMsg, setKeyMsg] = useState('');
+  const [target, setTarget] = useState(''); // máy nhận lệnh và clipboard, '' = tất cả
+  const [keyTarget, setKeyTarget] = useState('');
+  const [runs, setRuns] = useState([]);
   const mounted = useRef(true);
+
+  const clients = st?.clients || [];
+  const connected = clients.length > 0;
+  const sendTo = clients.some((c) => c.id === target) ? target : '';
+  const keyFrom = clients.some((c) => c.id === keyTarget) ? keyTarget : clients.find((c) => c.secure)?.id || clients[0]?.id || '';
 
   async function load() {
     try {
@@ -59,6 +90,10 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
         }).catch(() => {});
       }
       if (evt.type === 'mobile_status') load();
+      if (evt.type === 'mobile_cmd_status' && STATE_TEXT[evt.state]) {
+        const id = `${evt.device_id}:${evt.cmd_id}`;
+        setRuns((prev) => [{ id, device: evt.device, state: evt.state, message: evt.message }, ...prev.filter((x) => x.id !== id)].slice(0, 5));
+      }
       if (line) setLogs((prev) => [{ t: Date.now(), line }, ...prev].slice(0, 30));
     }
     window.addEventListener('glass-mobile', onMobile);
@@ -89,7 +124,7 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
 
   async function send(type, payload, okText) {
     try {
-      const res = await api.mobileSend(type, payload);
+      const res = await api.mobileSend(type, payload, sendTo || null);
       setMsg(res.ok ? okText : 'Không gửi được tới điện thoại.');
       setErr('');
     } catch (e) {
@@ -111,7 +146,7 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
     setKeyBusy(true);
     setKeyMsg('Đang lấy API key từ điện thoại...');
     try {
-      const res = await api.mobileSyncKeys();
+      const res = await api.mobileSyncKeys(keyFrom || null);
       if (!res.ok) {
         setKeyMsg(res.error || 'Không đồng bộ được.');
       } else {
@@ -130,7 +165,7 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
   function copyJson() {
     if (!st?.qr_json) return;
     navigator.clipboard?.writeText(st.qr_json).then(
-      () => setMsg('Đã copy mã ghép nối. Dán vào ô "Dán mã QR" trong app Android nếu không quét được.'),
+      () => setMsg('Đã copy mã ghép nối. Dán vào ô "Dán mã QR" trong app điện thoại nếu không quét được.'),
       () => setErr('Không copy được.')
     );
   }
@@ -144,15 +179,13 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
   }
 
   const settings = st.settings || {};
-  const clients = st.clients || [];
-  const connected = clients.length > 0;
 
   return (
     <>
       <div className="s-card">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 600, fontSize: 13 }}>
-            <Smartphone size={14} color="#FBBC94" /> Ghép nối GlassAgent Android
+            <Smartphone size={14} color="#FBBC94" /> Ghép nối GlassAgent trên điện thoại
           </div>
           <span className={`agent-tag ${st.running ? 'vision' : ''}`}>
             {st.running ? `Đang mở cổng ${st.port}` : 'Đang tắt'}
@@ -164,6 +197,7 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
           <input type="checkbox" checked={Boolean(settings.enabled)} onChange={(e) => patch({ enabled: e.target.checked })} />
         </label>
 
+        {st.tls_error && <div style={{ fontSize: 12, color: '#fb7185' }}>{st.tls_error}. API key sẽ không đồng bộ được.</div>}
         {st.error && <div style={{ fontSize: 12, color: '#fb7185' }}>{st.error}</div>}
 
         {st.running && st.host && (
@@ -175,7 +209,7 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
               />
             ) : (
               <div style={{ ...hintStyle, width: 188 }}>
-                Chưa tạo được ảnh QR (thiếu thư viện qrcode). Bấm "Copy mã ghép nối" rồi dán vào app Android.
+                Chưa tạo được ảnh QR (thiếu thư viện qrcode). Bấm "Copy mã ghép nối" rồi dán vào app điện thoại.
               </div>
             )}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 7, flex: 1, minWidth: 200 }}>
@@ -253,6 +287,15 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
             onChange={(e) => patch({ accept_voice_agent: e.target.checked })}
           />
         </label>
+        <label style={rowStyle}>
+          <span>
+            Cho các điện thoại nối chéo với nhau qua PC này
+            <span style={{ display: 'block', ...hintStyle, marginTop: 2 }}>
+              iPhone và Android ra lệnh, gửi ảnh, video, clipboard, API key cho nhau khi PC đang mở.
+            </span>
+          </span>
+          <input type="checkbox" checked={Boolean(settings.allow_relay)} onChange={(e) => patch({ allow_relay: e.target.checked })} />
+        </label>
         {err && <div style={{ fontSize: 12, color: '#fb7185' }}>{err}</div>}
         {msg && <div style={{ fontSize: 12, color: '#7dd3fc' }}>{msg}</div>}
       </div>
@@ -264,11 +307,18 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
             <RefreshCw size={12} /> Làm mới
           </button>
         </div>
-        {!connected && <div style={hintStyle}>Chưa có điện thoại nào. Quét mã QR ở trên bằng app GlassAgent Android.</div>}
+        {!connected && <div style={hintStyle}>Chưa có điện thoại nào. Quét mã QR ở trên bằng app GlassAgent trên điện thoại, nhiều máy cùng quét được.</div>}
         {clients.map((c) => (
           <div key={c.id} style={{ fontSize: 12.5, display: 'flex', justifyContent: 'space-between', gap: 8 }}>
             <span>
-              <b>{c.device_name}</b> · Android {c.android_version} · {c.remote}
+              <b>{c.device_name}</b> · {c.platform === 'ios' ? 'iOS' : 'Android'} {c.android_version} · {c.remote}
+              <span style={{ display: 'block', ...hintStyle }}>
+                {c.proto < 2
+                  ? 'App bản cũ: hãy cập nhật để nối chéo và đồng bộ API key'
+                  : c.secure
+                    ? 'Kết nối mã hóa'
+                    : 'Chưa mã hóa, không gửi API key'}
+              </span>
             </span>
             <span style={{ color: 'rgba(255,255,255,.74)' }}>
               {c.latency_ms ? `${c.latency_ms} ms · ` : ''}
@@ -282,7 +332,10 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
 
       {connected && (
         <div className="s-card">
-          <div style={{ fontWeight: 600, fontSize: 13 }}>Gửi xuống điện thoại</div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ fontWeight: 600, fontSize: 13 }}>Gửi xuống điện thoại</div>
+            <DeviceSelect clients={clients} value={sendTo} onChange={setTarget} all />
+          </div>
           <textarea
             className="s-input"
             rows={2}
@@ -320,6 +373,12 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
               <Clipboard size={12} /> Gửi
             </button>
           </div>
+          {runs.map((x) => (
+            <div key={x.id} data-testid="mobile-run" style={{ ...hintStyle, ...(['error', 'rejected'].includes(x.state) ? { color: '#fb7185' } : null) }}>
+              <b>{x.device}</b> · {STATE_TEXT[x.state]}
+              {x.message ? `: ${x.message.slice(0, 300)}` : ''}
+            </div>
+          ))}
         </div>
       )}
 
@@ -332,10 +391,11 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
             Lấy API key của điện thoại về PC: chỉ thêm key PC chưa có, key trùng bỏ qua, key đã có giữ nguyên. Muốn điện thoại lấy key
             của PC thì bấm “Lấy key từ PC” trong tab Kết nối PC của app điện thoại.
           </div>
-          <div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <button className="mini-btn peach" onClick={syncKeys} disabled={keyBusy}>
               <RefreshCw size={12} /> {keyBusy ? 'Đang đồng bộ...' : 'Lấy key từ điện thoại'}
             </button>
+            <DeviceSelect clients={clients} value={keyFrom} onChange={setKeyTarget} />
           </div>
           {keyMsg && <div style={{ fontSize: 12, color: '#7dd3fc' }}>{keyMsg}</div>}
         </div>

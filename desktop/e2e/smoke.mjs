@@ -301,6 +301,52 @@ try {
     await closeSettings();
   });
 
+  await step('Nối chéo: iPhone và Android giả ra lệnh cho nhau và cho PC', async () => {
+    const st = await api('/api/mobile/status');
+    assert.ok(st.qr.tlsPort && st.qr.fp, 'mã QR thiếu thông tin kết nối mã hóa');
+    await page.evaluate(({ port, token }) => {
+      window.__peers = {};
+      const join = (name, platform, caps) => new Promise((resolve) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/mobile-bridge`);
+        const me = { ws, frames: [], send: (o) => ws.send(JSON.stringify(o)) };
+        ws.onmessage = (m) => {
+          const f = JSON.parse(m.data);
+          me.frames.push(f);
+          if (f.type === 'auth_ok') { me.id = f.payload.deviceId; resolve(); }
+          if (f.type === 'agent_dispatch') me.send({ type: 'cmd_status', to: f.from, payload: { cmdId: f.payload.cmdId, state: 'done', message: `${name} đã làm xong` } });
+        };
+        ws.onopen = () => me.send({ type: 'auth_hello', payload: { token, proto: 2, deviceKey: `e2e-${name}`, platform, deviceName: name, caps } });
+        window.__peers[platform] = me;
+      });
+      return Promise.all([join('iPhone E2E', 'ios', ['agent', 'files']), join('Android E2E', 'android', ['agent', 'skills', 'files'])]);
+    }, { port: st.port, token: st.qr.token });
+    const status = (id) => page.waitForFunction(
+      (c) => window.__peers.ios.frames.find((f) => f.type === 'cmd_status' && f.payload.cmdId === c && ['done', 'error', 'rejected'].includes(f.payload.state))?.payload,
+      id, { timeout: 30000 },
+    ).then((h) => h.jsonValue());
+    await page.evaluate(() => {
+      const { ios, android } = window.__peers;
+      ios.send({ type: 'agent_dispatch', to: android.id, payload: { cmdId: 'sang-android', prompt: 'mở YouTube' } });
+      ios.send({ type: 'agent_dispatch', to: 'pc', payload: { cmdId: 'sang-pc', prompt: 'Chào PC' } });
+    });
+    assert.equal((await status('sang-android')).message, 'Android E2E đã làm xong');
+    const fromPc = await status('sang-pc');
+    assert.equal(fromPc.state, 'done', JSON.stringify(fromPc));
+    assert.ok(fromPc.message.includes('Chào PC'), fromPc.message);
+
+    await openSettings('Kết nối điện thoại');
+    const card = page.locator('.s-card', { hasText: 'Chạy Agent trên điện thoại' });
+    await card.getByLabel('Chọn máy nhận').selectOption({ label: 'Android E2E' });
+    await card.locator('textarea').fill('mở Zalo');
+    await card.getByText('Chạy Agent trên điện thoại').click();
+    await card.getByText('Android E2E đã làm xong').waitFor();
+    assert.equal(await card.getByTestId('mobile-run').count(), 1, 'iPhone không được nhận lệnh gửi riêng cho Android');
+    await card.scrollIntoViewIfNeeded();
+    await shot('07-noi-cheo');
+    await page.evaluate(() => Object.values(window.__peers).forEach((p) => p.ws.close()));
+    await closeSettings();
+  });
+
   await step('Không có lỗi JavaScript trong suốt phiên', async () => {
     assert.deepEqual(pageErrors, []);
   });

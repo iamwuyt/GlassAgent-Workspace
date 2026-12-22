@@ -572,6 +572,11 @@ class AgentEngine:
                 })
         return _hook
 
+    @property
+    def was_stopped(self) -> bool:
+        """Lượt vừa chạy bị dừng (bấm Dừng hoặc hết giờ), không phải tự xong."""
+        return self._stop_event.is_set()
+
     async def stop(self, reason: str = "Người dùng yêu cầu dừng khẩn cấp.") -> None:
         self._stop_event.set()
         self._cancel_actions.set()

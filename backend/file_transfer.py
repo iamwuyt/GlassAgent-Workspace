@@ -3,7 +3,7 @@
 WebSocket chỉ báo tin (file_push, file_cancel); dữ liệu đi bằng HTTP trên cùng cổng cầu nối
 (mặc định 3777) nên không giới hạn dung lượng và không làm nghẽn clipboard/lệnh Agent.
 
-  POST /files/upload?id=&name=&size=   điện thoại -> PC, thân gói là byte của tệp
+  POST /files/upload?id=&name=&size=&to=   điện thoại -> PC và/hoặc máy khác, thân gói là byte của tệp
   GET  /files/download/{id}            PC -> điện thoại, hỗ trợ "Range: bytes=N-" để tải tiếp
   POST /files/status/{id}              điện thoại báo {state, message}
 
@@ -21,11 +21,13 @@ import shutil
 import time
 import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.requests import ClientDisconnect
+
+from mobile_hub import ERRORS
 
 if TYPE_CHECKING:
     from mobile_bridge import MobileBridge, MobileClient
@@ -65,6 +67,7 @@ ACK_TIMEOUT_SEC = 20.0
 MAX_HISTORY = 60
 MAX_BATCH = 500
 FREE_SPACE_MARGIN = 50 * 1024 * 1024
+RELAY_KEEP_SEC = 600.0  # máy nhận bị lỗi còn ngần này thời gian để tải lại bản tạm
 ACTIVE_STATES = {"sent", "waiting", "running", "saving"}
 
 _ID = re.compile(r"^[A-Za-z0-9_-]{6,40}$")
@@ -121,6 +124,10 @@ class Transfer:
         self.path = path
         self.created_at = time.time()
         self.last_emit = 0.0
+        # Tệp chuyển từ điện thoại này sang điện thoại khác qua PC.
+        self.origin: Optional[Tuple[str, str, str]] = None  # (id lúc upload, id máy gửi, tên máy gửi)
+        self.relay_to: List[str] = []  # tên các máy nhận, với tệp "in"
+        self.reported = ""
 
     @property
     def active(self) -> bool:
@@ -139,6 +146,8 @@ class Transfer:
             "kind": media_type(self.name).split("/")[0],
             "path": self.path,
             "created_at": self.created_at,
+            "from_name": self.origin[2] if self.origin else "",
+            "relay_to": self.relay_to,
         }
 
 
@@ -150,7 +159,13 @@ class FileTransfers:
     def __init__(self, bridge: "MobileBridge") -> None:
         self.bridge = bridge
         self.items: Dict[str, Transfer] = {}
+        self._relays: Dict[str, List[Transfer]] = {}  # tệp tạm -> các lượt gửi còn cần nó
         self._tasks: Set[asyncio.Task] = set()
+
+    def _spawn(self, coro: Any) -> None:
+        task = asyncio.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     # ---------- trạng thái ----------
     def receive_dir(self) -> Path:
@@ -182,6 +197,7 @@ class FileTransfers:
     async def _set(self, t: Transfer, state: str, error: str = "") -> None:
         t.state = state
         t.error = error
+        self._settled(t)
         await self._emit(t)
 
     def clear_finished(self) -> None:
@@ -210,22 +226,77 @@ class FileTransfers:
             t = Transfer(uuid.uuid4().hex, "out", p.name, size, client.device_name, client.id, str(p))
             t.state = "sent"
             self._add(t)
-            ok = await client.send(
-                "file_push", {"id": t.id, "name": t.name, "size": size, "mime": mime, "url": f"/files/download/{t.id}"}
-            )
-            if ok:
-                await self._emit(t)
+            if await self._offer(t, client):
                 sent.append(t.public())
             else:
-                await self._set(t, "error", "Không gửi được tới điện thoại")
                 rejected.append({"name": p.name, "reason": t.error})
         for raw in paths[MAX_BATCH:]:
             rejected.append({"name": Path(str(raw)).name, "reason": f"Mỗi lần gửi tối đa {MAX_BATCH} tệp"})
         if sent:
-            task = asyncio.create_task(self._watch_ack([x["id"] for x in sent]))
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
+            self._spawn(self._watch_ack([x["id"] for x in sent]))
         return {"ok": bool(sent), "sent": sent, "rejected": rejected}
+
+    async def _offer(self, t: Transfer, client: "MobileClient") -> bool:
+        """Mời một điện thoại tải tệp."""
+        payload = {"id": t.id, "name": t.name, "size": t.size, "mime": media_type(t.name), "url": f"/files/download/{t.id}"}
+        if await client.send("file_push", payload, t.origin[1:] if t.origin else None):
+            await self._emit(t)
+            return True
+        await self._set(t, "error", "Không gửi được tới điện thoại")
+        return False
+
+    # ---------- điện thoại -> điện thoại khác ----------
+    def relay_dir(self) -> Path:
+        return self.bridge.data_dir / "relay"
+
+    async def _relay(self, src: Transfer, path: Path, targets: List["MobileClient"], temporary: bool) -> List[str]:
+        """Phát tệp vừa nhận cho từng máy; bản tạm được xóa khi mọi máy đã xong."""
+        items: List[Transfer] = []
+        for client in targets:
+            t = Transfer(uuid.uuid4().hex, "out", src.name, src.size, client.device_name, client.id, str(path))
+            t.state = "sent"
+            t.origin = (src.id, src.device_id, src.device)
+            items.append(t)
+            self._add(t)
+        if temporary:
+            self._relays[str(path)] = items
+        await asyncio.gather(*(self._offer(t, client) for t, client in zip(items, targets)))
+        self._spawn(self._watch_ack([t.id for t in items]))
+        return [t.device_id for t in items]
+
+    def _settled(self, t: Transfer) -> None:
+        """Gọi mỗi khi trạng thái đổi: báo kết quả cho máy gửi và dọn bản tạm."""
+        if t.origin is None or t.active or t.reported == t.state:
+            return
+        t.reported = t.state
+        self._spawn(self._report_relay(t))
+        siblings = self._relays.get(t.path)
+        if siblings is None or any(x.active for x in siblings):
+            return
+        if any(x.state == "error" for x in siblings):
+            self._spawn(self._drop_relay_later(t.path))
+        else:
+            self._drop_relay(t.path)
+
+    async def _report_relay(self, t: Transfer) -> None:
+        upload_id, sender_id, _ = t.origin or ("", "", "")
+        client = self.bridge.clients.get(sender_id)
+        if client:
+            await client.send("file_status", {"id": upload_id, "to": t.device_id, "toName": t.device, "state": t.state, "message": t.error})
+
+    def _drop_relay(self, path: str) -> None:
+        self._relays.pop(path, None)
+        self._remove(Path(path))
+
+    async def _drop_relay_later(self, path: str) -> None:
+        await asyncio.sleep(RELAY_KEEP_SEC)
+        if not any(x.active for x in self._relays.get(path, [])):
+            self._drop_relay(path)
+
+    def clean_relay_dir(self) -> None:
+        """Bản tạm không dùng lại được sau khi cầu nối khởi động lại."""
+        self._relays.clear()
+        shutil.rmtree(self.relay_dir(), ignore_errors=True)
 
     async def _watch_ack(self, ids: List[str]) -> None:
         """App điện thoại bản cũ chỉ ghi log khi nhận file_push, không bao giờ tải tệp."""
@@ -260,6 +331,7 @@ class FileTransfers:
     async def shutdown(self) -> None:
         for task in list(self._tasks):
             task.cancel()
+        self.clean_relay_dir()
 
     # ---------- HTTP cho điện thoại ----------
     def _client_for(self, request: Request) -> Optional["MobileClient"]:
@@ -279,9 +351,15 @@ class FileTransfers:
         async def upload(request: Request):
             if not self._authorized(request):
                 return fail(401, unauthorized)
-            if not self.bridge.settings.get("receive_files"):
-                return fail(403, "PC đang tắt nhận ảnh, video từ điện thoại.")
             q = request.query_params
+            client = self._client_for(request)
+            for_pc, targets, code = self.bridge.hub.file_targets(client, q.get("to") or "")
+            if not for_pc and not targets:
+                return fail(409, ERRORS.get(code) or "Không có máy nào nhận được tệp này.")
+            if for_pc and not self.bridge.settings.get("receive_files"):
+                if not targets:
+                    return fail(403, "PC đang tắt nhận ảnh, video từ điện thoại.")
+                for_pc = False
             tid = q.get("id") or uuid.uuid4().hex
             name = safe_name(q.get("name") or "")
             try:
@@ -295,7 +373,7 @@ class FileTransfers:
             old = self.items.get(tid)
             if old and (old.active or old.direction != "in"):
                 return fail(409, "Tệp này đang được gửi.")
-            folder = self.receive_dir()
+            folder = self.receive_dir() if for_pc else self.relay_dir()
             try:
                 folder.mkdir(parents=True, exist_ok=True)
                 free = shutil.disk_usage(folder).free
@@ -303,12 +381,12 @@ class FileTransfers:
                 return fail(500, f"Không mở được thư mục nhận {folder}: {exc.strerror or exc}")
             if size > 0 and free < size + FREE_SPACE_MARGIN:
                 return fail(507, "Ổ đĩa PC không đủ chỗ trống.")
-            client = self._client_for(request)
             t = Transfer(tid, "in", name, max(size, 0), client.device_name if client else "Điện thoại", client.id if client else "")
             t.state = "running"
+            t.relay_to = [c.device_name for c in targets]
             self._add(t)
             await self._emit(t)
-            return await self._receive(request, t, folder, fail)
+            return await self._receive(request, t, folder, fail, targets, for_pc)
 
         @app.get("/files/download/{tid}")
         async def download(tid: str, request: Request):
@@ -364,7 +442,9 @@ class FileTransfers:
             await self._set(t, state, str(body.get("message") or "")[:200] if state == "error" else "")
             return {"ok": True, "state": t.state}
 
-    async def _receive(self, request: Request, t: Transfer, folder: Path, fail) -> Any:
+    async def _receive(
+        self, request: Request, t: Transfer, folder: Path, fail, targets: List["MobileClient"], for_pc: bool
+    ) -> Any:
         """Ghi vào tệp .part rồi mới đổi tên, nên thư mục nhận không bao giờ có tệp dở dang mang tên thật."""
         part = folder / f".{t.id}.part"
         try:
@@ -407,11 +487,17 @@ class FileTransfers:
             t.state, t.error = "error", "Cầu nối đã dừng"
             raise
         t.size = t.done
-        t.path = str(final)
-        t.name = final.name
+        if for_pc:
+            t.path = str(final)
+            t.name = final.name
         await self._set(t, "done")
-        await self.bridge._emit_log(f"Đã nhận {t.name} từ {t.device}")
-        return {"ok": True, "id": t.id, "name": t.name, "size": t.size}
+        if for_pc:
+            await self.bridge._emit_log(f"Đã nhận {t.name} từ {t.device}")
+        relayed: List[str] = []
+        if targets:
+            relayed = await self._relay(t, final, targets, temporary=not for_pc)
+            await self.bridge._emit_log(f"Chuyển {t.name} từ {t.device} sang {', '.join(t.relay_to)}")
+        return {"ok": True, "id": t.id, "name": t.name, "size": t.size, "relayed": relayed}
 
     @staticmethod
     def _remove(path: Path) -> None:
@@ -445,6 +531,7 @@ class FileTransfers:
                 else:
                     t.state, t.error = "error", "Mất kết nối với điện thoại"
                 t.last_emit = 0.0
+                self._settled(t)
         await self._emit(t)
 
     # ---------- ảnh thu nhỏ cho giao diện PC ----------

@@ -40,6 +40,7 @@ echo [2/3] Dang dong goi Python backend thanh glass-backend.exe (PyInstaller)...
 if not exist "%RES_BACKEND%" mkdir "%RES_BACKEND%"
 cd /d "%BACKEND_DIR%"
 "%VENV_PY%" -c "import qrcode" >nul 2>nul || "%VENV_PY%" -m pip install "qrcode>=7.4"
+"%VENV_PY%" -c "import cryptography" >nul 2>nul || "%VENV_PY%" -m pip install "cryptography>=42.0"
 "%VENV_PY%" -m PyInstaller --noconfirm --onefile --noconsole ^
     --name glass-backend ^
     --distpath "%RES_BACKEND%" ^

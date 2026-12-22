@@ -10,7 +10,7 @@ import tempfile
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -28,7 +28,7 @@ import key_roles
 from llm_providers import MultiProviderLLM, fetch_provider_models_detailed, test_api_connection
 from mcp_manager import MCPManager
 import key_sync
-from mobile_bridge import OUTBOUND_TYPES, MobileBridge
+from mobile_bridge import OUTBOUND_TYPES, MobileBridge, StatusFn
 from scheduler import AgentScheduler
 import skill_sync
 
@@ -146,6 +146,7 @@ async def lifespan(_app: FastAPI):
         _mobile_hello_frames,
         key_export=lambda: key_sync.export_keys(store),
         key_import=lambda keys, device: key_sync.import_keys(store, keys, device),
+        playbook_prompt=_mobile_playbook_prompt,
     )
     try:
         await mobile_bridge.start()
@@ -1010,13 +1011,56 @@ async def resume_agent() -> Dict[str, Any]:
     return {"ok": True, "state": engine.get_state()}
 
 
-async def _start_agent_from_mobile(prompt: str) -> Dict[str, Any]:
+async def _start_agent_from_mobile(prompt: str, on_status: Optional[StatusFn] = None) -> Dict[str, Any]:
     """Lệnh giọng nói từ điện thoại -> chạy Agent trên PC trong một phiên mới."""
     if engine.status != "idle":
         return {"ok": False, "reason": "Agent trên PC đang bận"}
     session = store.create_session("Lệnh giọng nói từ điện thoại")
-    await engine.start_run(session_id=session["id"], user_prompt=prompt, emit=broadcast)
+    emit = _report_run(session["id"], on_status) if on_status else broadcast
+    if on_status:
+        await on_status("running", "")
+    await engine.start_run(session_id=session["id"], user_prompt=prompt, emit=emit)
     return {"ok": True, "session_id": session["id"]}
+
+
+def _report_run(session_id: str, on_status: StatusFn) -> Callable[[Dict[str, Any]], Awaitable[None]]:
+    """Emit của một lượt chạy: vẫn đẩy lên giao diện PC, đồng thời báo tiến độ cho máy đã ra lệnh."""
+    state, answer, failed = "running", "", False
+
+    async def emit(evt: Dict[str, Any]) -> None:
+        nonlocal state, answer, failed
+        await broadcast(evt)
+        kind, report = evt.get("type"), None
+        if kind == "agent_message":
+            answer = str(evt.get("content") or "") or answer
+        elif kind == "message_stream_end":
+            answer = str((evt.get("message") or {}).get("content") or "") or answer
+        elif kind == "error":
+            failed, answer = True, str(evt.get("message") or answer)
+        elif kind == "approval_required":
+            report = ("approval", str(evt.get("description") or "Cần duyệt một thao tác trên PC"))
+        elif kind == "quota_paused":
+            report = ("approval", "PC hết lượt gọi API, cần thêm key hoặc bấm Tiếp tục trên PC")
+        elif kind == "status" and evt.get("status") == "running" and state != "running":
+            report = ("running", "")
+        elif kind == "run_finished":
+            if engine.was_stopped:
+                report = ("error", "Đã dừng trên PC." + (f" {answer}" if answer else ""))
+            else:
+                report = ("error" if failed else "done", answer or "Đã xong")
+        if report:
+            state = report[0]
+            try:
+                await on_status(*report)
+            except Exception:
+                pass
+
+    return emit
+
+
+def _mobile_playbook_prompt(playbook_id: str) -> Optional[str]:
+    fn = _skill_sync_fn("run_prompt_for")
+    return fn(store, playbook_id=playbook_id) if fn else None
 
 
 def _apply_mobile_skill(payload: Dict[str, Any]) -> Any:
@@ -1068,6 +1112,7 @@ class MobileSettingsBody(BaseModel):
     accept_voice_agent: Optional[bool] = None
     receive_files: Optional[bool] = None
     receive_dir: Optional[str] = None
+    allow_relay: Optional[bool] = None
 
 
 class MobileSendBody(BaseModel):
@@ -1083,10 +1128,10 @@ async def api_mobile_status() -> Dict[str, Any]:
 
 @app.put("/api/mobile/settings")
 async def api_mobile_settings(body: MobileSettingsBody) -> Dict[str, Any]:
-    if body.port is not None and not (1024 <= body.port <= 65535):
-        raise HTTPException(status_code=400, detail="Cổng phải trong khoảng 1024-65535.")
-    if body.port is not None and 8764 <= body.port <= 8765:
-        raise HTTPException(status_code=400, detail="Cổng 8765 (và 8764, vì cổng tìm PC là cổng+1) đã dành cho backend nội bộ.")
+    if body.port is not None and not (1024 <= body.port <= 65533):
+        raise HTTPException(status_code=400, detail="Cổng phải trong khoảng 1024-65533.")
+    if body.port is not None and 8763 <= body.port <= 8765:
+        raise HTTPException(status_code=400, detail="Cổng 8763 đến 8765 đã dành cho backend nội bộ (cầu nối dùng cả cổng+1 và cổng+2).")
     if body.receive_dir and not Path(body.receive_dir).is_dir():
         raise HTTPException(status_code=400, detail="Thư mục nhận ảnh, video không tồn tại.")
     return await _require_bridge().update_settings(body.model_dump(exclude_none=True))
