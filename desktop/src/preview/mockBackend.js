@@ -109,6 +109,7 @@ const db = {
     },
   ],
   gallery: [],
+  logs: {},
 };
 // ?theme=classic, ?look=dark, ?wallpaper=black: mở sẵn một bộ giao diện để xem hoặc chụp ảnh.
 for (const [param, key] of [['theme', 'theme_pack'], ['look', 'lumi_look'], ['wallpaper', 'lumi_wallpaper'], ['mode', 'app_mode']]) {
@@ -317,6 +318,7 @@ const routes = [
   })],
   ['GET', /^\/api\/backup\/export/, () => ({ ok: true, data: { version: 1, config: db.config, sessions: db.sessions } })],
   ['POST', /^\/api\/backup\/import$/, () => ({ ok: true, imported: { sessions: 0 } })],
+  ['GET', /^\/api\/sessions\/([^/]+)\/log$/, (m) => ({ entries: db.logs[m[1]] || [] })],
   ['POST', /^\/api\/agent\/pause$/, () => ({ ok: true })],
   ['POST', /^\/api\/agent\/stop$/, (_m, _b, u) => {
     liveAgents(u.searchParams.get('session_id')).forEach((a) => a.stop('Người dùng bấm nút Dừng.'));
@@ -573,6 +575,7 @@ const agentKind = {
       else await this.computerUse(sid, prompt, data, alive);
       if (!alive()) return;
       this.status = 'idle';
+      if (mode === 'agent') this.addLog({ kind: 'end', status: 'done' });
       this.emit({ type: 'run_finished', status: 'idle', session_id: sid, message: 'Đã hoàn tất.' });
     } catch (e) {
       if (!alive()) return;
@@ -718,7 +721,17 @@ const agentKind = {
     });
   },
 
+  // Cùng hình dạng với backend/run_log.py
+  addLog(entry) {
+    const all = (db.logs[this.sid] ||= []);
+    const e = { ts: Date.now(), ...entry };
+    if (e.kind === 'step') e.n = all.length - all.map((x) => x.kind).lastIndexOf('run');
+    all.push(e);
+    this.emit({ type: 'log_added', entries: [e] });
+  },
+
   async computerUse(sid, prompt, data, alive) {
+    this.addLog({ kind: 'run', title: prompt });
     const keysOn = db.config.settings.key_roles_enabled;
     const say = (agentKey, agentName, content, extra = {}) =>
       this.emit({ type: 'agent_message', session_id: sid, agent: agentKey, agentName, target: extra.target || '', model: extra.model || 'gemini-2.5-flash', indent: Boolean(extra.indent), content, ts: Date.now() });
@@ -732,9 +745,9 @@ const agentKind = {
     this.emit({ type: 'plan_created', minimize_to_pill: db.config.settings.auto_minimize_to_pill, steps: 3 });
 
     const steps = [
-      { msg: 'Bước 1: Chrome CDP đang đọc DOM...', action: { type: 'cdp_goto', url: 'https://www.google.com' }, desc: 'Mở trang google.com' },
-      { msg: 'Bước 2: Gõ từ khoá tìm kiếm', action: { type: 'cdp_type', element_id: 5, text: prompt.slice(0, 40), press_enter: true }, desc: `Gõ "${prompt.slice(0, 40)}" và Enter` },
-      { msg: 'Bước 3: Vision đang quan sát màn hình...', action: { type: 'cdp_read' }, desc: 'Đọc kết quả trên trang' },
+      { msg: 'Bước 1: Chrome CDP đang đọc DOM...', action: { type: 'cdp_goto', url: 'https://www.google.com' }, desc: 'Mở trang google.com', log: 'Mở trang tìm kiếm trên Chrome', detail: { url: 'https://www.google.com' } },
+      { msg: 'Bước 2: Gõ từ khoá tìm kiếm', action: { type: 'cdp_type', element_id: 5, text: prompt.slice(0, 40), press_enter: true }, desc: `Gõ "${prompt.slice(0, 40)}" và Enter`, log: `Nhập văn bản vào ô #5 (${prompt.slice(0, 40).length} ký tự)`, detail: { element_id: 5 } },
+      { msg: 'Bước 3: Vision đang quan sát màn hình...', action: { type: 'cdp_read' }, desc: 'Đọc kết quả trên trang', log: 'Đọc nội dung trang kết quả', detail: { x: 0.482, y: 0.317 } },
     ];
     let remaining = data.time_limit_sec || 300;
     for (let i = 0; i < steps.length; i += 1) {
@@ -755,12 +768,14 @@ const agentKind = {
         if (!alive()) return;
         this.status = 'running';
         if (decision === 'deny') {
+          this.addLog({ kind: 'step', tier: 'orange', status: 'denied', ms: 0, title: st.log, detail: st.detail });
           say('coord', 'Điều phối', 'Bạn đã từ chối bước này — dừng tác vụ.');
           return;
         }
       }
       await sleep(1100);
       if (!alive()) return;
+      this.addLog({ kind: 'step', tier: needApproval ? 'orange' : 'green', status: 'ok', ms: 1100, title: st.log, detail: st.detail, thought: st.desc, result: 'Trang đã phản hồi.' });
       say('sub', `Sub-Agent ${keysOn ? '· Gemini phụ' : ''}`.trim(), `✓ ${st.desc}`, { indent: true });
     }
     await sleep(500);

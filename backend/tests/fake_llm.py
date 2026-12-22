@@ -4,6 +4,7 @@
 - Prompt Điều phối → trả JSON mode "direct".
 - Key có giá trị trong QUOTA_KEYS → báo hết hạn mức (để thử tự xoay key).
 - Prompt có "#het-luot" → Groq báo hết hạn mức; "#sai-key" → chỉ GOOD_KEY dùng được; key "sai" luôn hỏng.
+- Prompt có "#buoc" → Agent làm hai thao tác thật (chờ, rồi quét thư mục phải xin duyệt) rồi báo xong.
 - Prompt có "#cham" → trả lời sau 4 giây (để thử nhiều phiên cùng chạy).
 """
 from __future__ import annotations
@@ -35,6 +36,13 @@ def _reply(provider: str, api_key: str, model: str, system_prompt: str, user_pro
         raise QuotaLimitError(provider, '{"error": {"message": "Rate limit reached: requests per day. Please try again in 2h14m8s."}}')
     if api_key == "sai" or ("#sai-key" in (user_prompt or "") and api_key != GOOD_KEY):
         raise ProviderAuthError(f'{provider} key không hợp lệ (401): {{"error": {{"code": "invalid_api_key"}}}}')
+    if "#buoc" in (user_prompt or ""):
+        if "Agent Điều phối (Coordinator)" in (system_prompt or ""):
+            return json.dumps({"mode": "browser_cdp", "plan": ["Chờ", "Quét thư mục"]})
+        if "Bước 2" in user_prompt:
+            return json.dumps({"done": True, "final_answer": "[giả lập] Đã quét xong thư mục và ghi lại đủ các bước."}, ensure_ascii=False)
+        action = {"type": "list_dir", "path": "."} if "Bước 1" in user_prompt else {"type": "wait", "seconds": 0}
+        return json.dumps({"thought": "Làm bước kế tiếp", "done": False, "action": action}, ensure_ascii=False)
     if "Agent Điều phối (Coordinator)" in (system_prompt or ""):
         return json.dumps({
             "mode": "direct",

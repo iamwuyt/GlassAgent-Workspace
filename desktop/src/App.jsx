@@ -21,6 +21,7 @@ import {
   Settings,
   Bot,
   MessageCircle,
+  ListChecks,
   Globe,
   Brain,
   Layout,
@@ -44,7 +45,8 @@ import Lumi from './lumi/Lumi';
 import { LumiBackdrop, LumiDock, LumiHome, LumiModeMenu, LumiPlusMenu } from './lumi/LumiParts';
 import Intro, { nextIntro } from './lumi/Intro';
 import ProblemCard from './lumi/ProblemCard';
-import { IDLE, desktopRunId, finished, isLive, reduceRun, syncRuns } from './runs.mjs';
+import LogPanel from './lumi/LogPanel';
+import { IDLE, desktopRunId, finished, isLive, reduceRun, sessionMode, syncRuns } from './runs.mjs';
 import Tour from './lumi/Tour';
 import { lumiSettings } from './lumi/looks';
 import { sound, soundOptions } from './lumi/sound';
@@ -191,6 +193,7 @@ export default function App() {
   const activeIdRef = useRef(null);
   const sessionsRef = useRef([]);
   const [phaseElapsedSec, setPhaseElapsedSec] = useState(0);
+  const [log, setLog] = useState(null); // nhật ký đang mở: { sid, entries }, entries là null khi đang tải
   const [trash, setTrash] = useState(null); // phiên vừa bấm xóa, còn hoàn tác được
   const isLumiRef = useRef(true);
   const lastSentRef = useRef({});
@@ -480,6 +483,8 @@ export default function App() {
               if (!activeIdRef.current) openSession(runSid);
             }).catch(() => {});
           }
+        } else if (evt.type === 'log_added') {
+          setLog((cur) => (cur?.sid === runSid && cur.entries ? { ...cur, entries: [...cur.entries, ...evt.entries] } : cur));
         } else if (evt.type === 'timer_tick') {
           if (evt.remaining_sec > 0 && evt.remaining_sec <= 5) sound.sfx('timer_tick');
         } else if (evt.type === 'approval_required') {
@@ -696,6 +701,36 @@ export default function App() {
       showToast('Đã đổi tên cuộc trò chuyện.');
     } catch (err) {
       showToast(`Không thể đổi tên: ${err.message}`);
+    }
+  }
+
+  async function openLog() {
+    const sid = activeSessionId;
+    setLog({ sid, entries: null });
+    try {
+      const { entries } = await api.getRunLog(sid);
+      setLog((cur) => (cur?.sid === sid ? { sid, entries } : cur));
+    } catch (err) {
+      setLog(null);
+      showToast(err.message);
+    }
+  }
+
+  function exportLog() {
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ title: titleOf(log.sid), entries: log.entries }, null, 2)], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `nhat-ky-agent-${log.sid}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function copyLogSummary(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('Đã sao chép tóm tắt nhật ký.');
+    } catch (_) {
+      showToast('Chưa sao chép được, bạn thử lại nhé.');
     }
   }
 
@@ -1870,6 +1905,10 @@ export default function App() {
                 </div>
               )}
 
+              {isLumi && hasMessages && activeSession && (sessionMode(activeSession) === 'agent' || agentRunning) && (
+                <button type="button" className="lumi-log-open no-drag" onClick={openLog}><ListChecks size={14} /> Nhật ký Agent</button>
+              )}
+
               {hasMessages && (
                 <div className="chat-feed no-drag">
                   {messages.map((m, i) => {
@@ -2411,6 +2450,20 @@ export default function App() {
         onReplayTour={() => { setSettingsOpen(false); handleNewChat(); setTouring(true); }}
       />
 
+      {log && isLumi && !pillMode && (
+        <LogPanel
+          title={titleOf(log.sid)}
+          entries={log.entries}
+          run={runs[log.sid] || IDLE}
+          light={lumi.lightInk}
+          onClose={() => setLog(null)}
+          onResume={agentStatus === 'paused_quota' ? handleResumeQuota : handleResumeUserAgent}
+          onStop={handleStop}
+          onDecide={handleApprovalDecision}
+          onExport={exportLog}
+          onCopy={copyLogSummary}
+        />
+      )}
       {touring && isLumi && <Tour light={lumi.lightInk} onDone={closeTour} />}
       {intro && isLumi && <Intro intro={intro} onDone={closeIntro} />}
 

@@ -485,3 +485,55 @@
 .theme-pack-lumi .sb-item { position: relative; }
 .theme-pack-lumi .sb-item:not(:hover):not(:focus-within) .sb-item-actions { position: absolute; right: 9px; opacity: 0; pointer-events: none; }
 .theme-pack-lumi .undo-toast { bottom: 128px; } /* nằm trên ô nhập, vẫn gõ được trong lúc chờ */
+
+/* ---------- Nhật ký Agent ---------- */
+.lumi-log {
+  display: flex; flex-direction: column; gap: 12px; width: min(780px, 100%); height: min(640px, 100%); padding: 18px 18px 16px;
+  border-radius: 24px; outline: none; color: var(--t1); background: var(--panel); border: 1px solid var(--line); box-shadow: var(--panel-shadow);
+}
+.lumi-log button {
+  min-height: 34px; padding: 0 13px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-soft); color: var(--t1);
+  font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.lumi-log button:disabled { opacity: 0.5; cursor: default; }
+.lumi-log button.main { background: var(--accent-solid); border-color: transparent; color: #fff; }
+.lumi-log header { display: flex; align-items: center; gap: 8px; }
+.lumi-log header > div { flex: 1; min-width: 0; }
+.lumi-log header p { margin: 0 0 2px; font-size: 12px; font-weight: 600; color: var(--accent-ink); }
+.lumi-log header h2 { margin: 0; font-size: 16px; font-weight: 700; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lumi-log .lumi-log-x { display: grid; place-items: center; width: 34px; padding: 0; }
+.lumi-log-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--t2); font-variant-numeric: tabular-nums; }
+.lumi-log-bar > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.lumi-log-bar button { min-height: 30px; border-radius: 999px; font-size: 12px; }
+.lumi-log-bar button[aria-pressed='true'] { background: var(--accent-solid); border-color: transparent; color: #fff; }
+.lumi-log ol { flex: 1; min-height: 0; margin: 0; padding: 0 4px 0 0; list-style: none; overflow-y: auto; }
+.lumi-log li { margin-bottom: 8px; content-visibility: auto; contain-intrinsic-size: auto 62px; }
+.lumi-log-run { padding: 6px 2px 0; font-size: 12.5px; font-weight: 600; contain-intrinsic-size: auto 26px !important; }
+.lumi-log-run span, .lumi-log-end { font-size: 12px; font-weight: 400; color: var(--t2); font-variant-numeric: tabular-nums; }
+.lumi-log-end { padding: 0 2px 6px; contain-intrinsic-size: auto 24px !important; }
+.lumi-log-step { border-radius: 14px; border: 1px solid var(--line); background: var(--panel-soft); }
+.lumi-log .lumi-log-step > button {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; width: 100%; min-height: 60px; padding: 10px 14px;
+  border: 0; border-radius: 14px; background: transparent; text-align: left; font-weight: 400;
+}
+.lumi-log-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--t2); font-variant-numeric: tabular-nums; }
+.lumi-log-title { grid-row: 2; font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.lumi-log-more { grid-column: 2; grid-row: 1 / 3; display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--t2); }
+.lumi-log-more svg { transition: transform 0.18s ease; }
+.lumi-log button[aria-expanded='true'] .lumi-log-more svg { transform: rotate(180deg); }
+.lumi-log button[aria-expanded='true'] .lumi-log-title { white-space: normal; }
+.lumi-log dl { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 5px 10px; margin: 0; padding: 0 14px 12px; font-size: 12.5px; line-height: 1.5; }
+.lumi-log dt { color: var(--t2); }
+.lumi-log dd { margin: 0; overflow-wrap: anywhere; }
+.lumi-tier { padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; border: 1px solid currentColor; }
+.lumi-tier.green { color: #6EE7B7; } .lumi-tier.orange { color: #FDBA74; } .lumi-tier.red, .lumi-tier.error { color: #FCA5A5; } .lumi-tier.smart_stop { color: #7DD3FC; }
+.lumi-ink-dark .lumi-tier.green { color: #047857; } .lumi-ink-dark .lumi-tier.orange { color: #B45309; }
+.lumi-ink-dark .lumi-tier.red, .lumi-ink-dark .lumi-tier.error { color: #B91C1C; } .lumi-ink-dark .lumi-tier.smart_stop { color: #0369A1; }
+.lumi-log-none { flex: 1; display: grid; place-items: center; margin: 0; font-size: 13.5px; color: var(--t2); text-align: center; }
+.lumi-log footer { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 16px; border: 1px solid var(--line); background: var(--panel-soft); }
+.lumi-log footer > div { flex: 1; min-width: 0; font-size: 13px; }
+.lumi-log footer span { display: block; font-size: 12px; color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lumi-log-open {
+  align-self: center; display: inline-flex; align-items: center; gap: 6px; min-height: 30px; margin: 2px 0 8px; padding: 0 13px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--panel); color: var(--t1); font-size: 12px; font-weight: 600; cursor: pointer;
+}

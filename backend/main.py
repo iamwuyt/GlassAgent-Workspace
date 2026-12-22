@@ -30,6 +30,7 @@ from llm_providers import MultiProviderLLM, fetch_provider_models_detailed, test
 from mcp_manager import MCPManager
 import key_sync
 import lan_doctor
+import run_log
 from mobile_bridge import OUTBOUND_TYPES, MobileBridge, StatusFn
 from scheduler import AgentScheduler
 import skill_sync
@@ -907,9 +908,15 @@ async def compact_session(session_id: str) -> Dict[str, Any]:
     return {"ok": True, "result": result, "sessions": store.list_sessions()}
 
 
+@app.get("/api/sessions/{session_id}/log")
+async def session_log(session_id: str) -> Dict[str, Any]:
+    return {"entries": run_log.read(session_id)}
+
+
 @app.delete("/api/sessions/{session_id}")
 async def delete_session(session_id: str) -> Dict[str, Any]:
     store.delete_session(session_id)
+    run_log.delete(session_id)
     return {"ok": True, "sessions": store.list_sessions()}
 
 

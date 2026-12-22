@@ -54,6 +54,7 @@ async function request(path, options = {}) {
 const forSession = (sid) => (sid ? `?session_id=${encodeURIComponent(sid)}` : '');
 
 export const api = {
+  getRunLog: (sid) => request(`/api/sessions/${encodeURIComponent(sid)}/log`),
   health: () => request('/api/health'),
   getThemeMedia: () => request('/api/media/themes'),
   listGalleryImages: () => request('/api/gallery/images'),

@@ -24,6 +24,7 @@ import daily_playbooks
 import key_roles
 import rate_limiter
 import ai_problems
+import run_log
 from llm_providers import MultiProviderLLM, ai_profile_instruction, effort_from_profile
 from mcp_manager import MCPManager
 
@@ -507,6 +508,8 @@ class AgentEngine:
         self._time_limit_sec: int = 300
         self._active_session_id: Optional[str] = None
         self._active_chat_mode: str = "agent"
+        self._log: Optional[run_log.RunLog] = None  # nhật ký từng bước, chỉ có khi điều khiển máy tính
+        self._run_status = "done"
         # message currently being streamed to the UI: {"id","session_id","msg","chunks"}
         self._live_stream: Optional[Dict[str, Any]] = None
 
@@ -635,6 +638,26 @@ class AgentEngine:
         if not self._pause_event.is_set() and not self._stop_event.is_set():
             await self._pause_event.wait()
 
+    async def _log_step(self, emit: EmitFn, tier: str, status: str, **info: Any) -> None:
+        if not self._log:
+            return
+        try:
+            entries = self._log.step(tier, status, **info)
+        except OSError:  # ổ đĩa đầy hoặc bị khóa: mất nhật ký chứ không làm hỏng việc đang chạy
+            return
+        await emit({"type": "log_added", "entries": entries})
+
+    async def _log_end(self, emit: EmitFn) -> None:
+        log, self._log = self._log, None
+        if not log:
+            return
+        try:
+            entries = log.end("stopped" if self._stop_event.is_set() else self._run_status)
+        except OSError:
+            return
+        if entries:
+            await emit({"type": "log_added", "entries": entries})
+
     def resolve_approval(self, decision: str) -> None:
         self._approval_decision = decision
         self._approval_event.set()
@@ -676,6 +699,8 @@ class AgentEngine:
         self._active_session_id = session_id
         self._active_chat_mode = chat_mode
         self._live_stream = None
+        self._log = run_log.RunLog(session_id, user_prompt) if chat_mode == "agent" else None
+        self._run_status = "done"
 
         settings = self.store.config["settings"]
         self._time_limit_sec = int(time_limit_sec or settings.get("default_time_limit_sec", 300))
@@ -805,6 +830,8 @@ class AgentEngine:
                         wait_sec = ai_problems.NETWORK_RETRY_SEC[network_tries]
                         problem["auto_retry_at"] = int((time.time() + wait_sec) * 1000)
                     network_tries += 1
+                if not had_problem:
+                    await self._log_step(emit, "smart_stop", "paused", title=f"Tự tạm dừng: {problem['title']}", result=problem["body"])
                 self.status = "paused_quota"
                 self._problem = problem
                 had_problem = True
@@ -877,7 +904,7 @@ class AgentEngine:
         always_allowed = self.store.config.get("always_allowed_actions", [])
         safe_readonly_actions = {"cdp_goto", "cdp_read", "cdp_scroll", "scroll", "wait", "screenshot", "cdp_back"}
         if autonomy_mode == "full_auto" or atype in always_allowed or atype in safe_readonly_actions:
-            return "allow"
+            return "auto"
 
         async with self._approval_lock:
             if self._stop_event.is_set():
@@ -1140,6 +1167,7 @@ class AgentEngine:
             if verdict == "stop":
                 return {"status": "done", "summary": f"Đã dừng khi chờ duyệt bước {step_idx}."}
             if verdict == "deny":
+                await self._log_step(emit, "orange", "denied", action=action, thought=thought)
                 history_lines.append(f"Bước {step_idx}: Người dùng từ chối [{action_desc}].")
                 await self._push_agent_message(
                     session_id,
@@ -1155,6 +1183,7 @@ class AgentEngine:
 
             await emit({"type": "status", "status": "running", "message": f"Bước {step_idx}: {action_desc}"})
             had_error = False
+            started = time.monotonic()
             try:
                 result_str, new_snap = await self._execute_cdp_or_local_action(action, cdp_client=cdp_client)
                 if new_snap is not None:
@@ -1165,6 +1194,10 @@ class AgentEngine:
                 consecutive_errors += 1
                 result_str = f"Lỗi Chrome CDP: {exec_err}"
 
+            await self._log_step(
+                emit, "green" if verdict == "auto" else "orange", "error" if had_error else "ok",
+                action=action, thought=thought, result=result_str, ms=int((time.monotonic() - started) * 1000),
+            )
             history_lines.append(_history_line(step_idx, action_desc, thought, result_str))
 
             await self._push_agent_message(
@@ -1283,6 +1316,7 @@ class AgentEngine:
             if verdict == "stop":
                 return {"status": "done", "summary": f"Đã dừng khi chờ duyệt bước {step_idx}."}
             if verdict == "deny":
+                await self._log_step(emit, "orange", "denied", action=action, thought=thought)
                 history_lines.append(f"Bước {step_idx}: Người dùng từ chối [{action_desc}].")
                 await self._push_agent_message(
                     session_id,
@@ -1297,6 +1331,8 @@ class AgentEngine:
                 continue
 
             await emit({"type": "status", "status": "running", "message": f"Bước {step_idx}: {action_desc}"})
+            had_error = False
+            started = time.monotonic()
             try:
                 if atype == "mcp_call":
                     srv_name = action.get("server")
@@ -1312,8 +1348,13 @@ class AgentEngine:
                 else:
                     result_str = await asyncio.to_thread(execute_action, action, self._cancel_actions)
             except Exception as exec_err:
+                had_error = True
                 result_str = f"Lỗi thực thi: {exec_err}"
 
+            await self._log_step(
+                emit, "green" if verdict == "auto" else "orange", "error" if had_error else "ok",
+                action=action, thought=thought, result=result_str, ms=int((time.monotonic() - started) * 1000),
+            )
             history_lines.append(_history_line(step_idx, action_desc, thought, result_str))
             agent_key = "mcp" if atype == "mcp_call" else "vision"
             agent_label = "MCP" if atype == "mcp_call" else "Vision"
@@ -2139,6 +2180,7 @@ class AgentEngine:
                     )
 
                 run_failed = outcome["status"] == "failed"
+                self._run_status = "failed" if run_failed else "done"
                 if outcome["status"] in ("done", "failed"):
                     final_summary = outcome.get("summary", "")
                     break
@@ -2218,6 +2260,7 @@ class AgentEngine:
                 )
 
         except Exception as exc:
+            self._run_status = "failed"
             problem = ai_problems.describe(exc, self.store.config, self.llm._pick_fallback_model)
             err_msg = f"{problem['title']}. {problem['body']}" if problem else f"Lỗi phiên làm việc: {exc}"
             await self._push_agent_message(
@@ -2235,6 +2278,7 @@ class AgentEngine:
             self._live_stream = None
             if live:
                 await self._finalize_interrupted_stream(live, emit)
+            await self._log_end(emit)
             self.status = "idle"
             self._deadline = 0.0
             if self._timer_task and not self._timer_task.done():

@@ -549,6 +549,29 @@ try {
     await page.getByRole('group', { name: 'Lọc theo chế độ' }).getByRole('button', { name: 'Tất cả' }).click();
   });
 
+  await step('Nhật ký Agent: xem từng bước, duyệt ngay trong nhật ký, lọc và xuất tệp', async () => {
+    await newChat();
+    await setMode('Agent');
+    await page.locator('textarea').first().fill('Quét thư mục #buoc');
+    await page.getByTitle('Gửi lệnh').click();
+    await page.getByRole('button', { name: 'Nhật ký Agent' }).click();
+    const panel = page.getByRole('dialog', { name: 'Nhật ký Agent' });
+    await panel.getByText('Đang tạm dừng tại bước 2 (Chờ bạn duyệt)').waitFor();
+    await panel.getByRole('button', { name: 'Cho phép' }).click();
+    await panel.getByText('Lượt chạy đã xong').waitFor();
+    await panel.getByRole('button', { name: 'Tầng Cam (1)' }).click();
+    const row = panel.locator('.lumi-log-step');
+    assert.equal(await row.count(), 1);
+    await row.getByRole('button').click();
+    await row.getByText('Đường dẫn').waitFor();
+    await shot('13-nhat-ky');
+    const [file] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: 'Xuất .JSON' }).click()]);
+    const saved = JSON.parse(readFileSync(await file.path(), 'utf8'));
+    assert.deepEqual(saved.entries.map((e) => e.kind), ['run', 'step', 'step', 'end']);
+    await page.keyboard.press('Escape');
+    await panel.waitFor({ state: 'detached' });
+  });
+
   await step('Không có lỗi JavaScript trong suốt phiên', async () => {
     assert.deepEqual(pageErrors, []);
   });
