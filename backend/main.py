@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 
 from agent_engine import AgentEngine
+from run_pool import RunPool
 from computer_use import capture_screen_base64
 from folder_agent import export_result_file, inspect_folder
 from config_store import ConfigStore
@@ -39,7 +40,7 @@ _NO_WINDOW: Dict[str, Any] = {"creationflags": 0x08000000} if os.name == "nt" el
 store = ConfigStore()
 llm = MultiProviderLLM(store)
 mcp_manager = MCPManager()
-engine = AgentEngine(store, llm, mcp_manager)
+engine = RunPool(lambda: AgentEngine(store, llm, mcp_manager))
 active_sockets: Set[WebSocket] = set()
 scheduler: Optional[AgentScheduler] = None
 mobile_bridge: Optional[MobileBridge] = None
@@ -305,6 +306,7 @@ class SettingsBody(BaseModel):
 
 class ApprovalBody(BaseModel):
     decision: str
+    session_id: Optional[str] = None
 
 
 class MCPServersBody(BaseModel):
@@ -901,7 +903,7 @@ async def update_session(session_id: str, body: UpdateSessionBody) -> Dict[str, 
 
 @app.post("/api/sessions/{session_id}/compact")
 async def compact_session(session_id: str) -> Dict[str, Any]:
-    result = await engine.compact_session(session_id, keep_recent=4)
+    result = await AgentEngine(store, llm, mcp_manager).compact_session(session_id, keep_recent=4)
     return {"ok": True, "result": result, "sessions": store.list_sessions()}
 
 
@@ -991,14 +993,14 @@ async def api_backup_import(body: BackupImportBody) -> Dict[str, Any]:
 
 
 @app.post("/api/agent/pause")
-async def pause_agent() -> Dict[str, Any]:
-    paused = await engine.pause(broadcast)
+async def pause_agent(session_id: Optional[str] = None) -> Dict[str, Any]:
+    paused = await engine.pause(broadcast, session_id)
     return {"ok": paused, "state": engine.get_state()}
 
 
 @app.post("/api/agent/stop")
-async def stop_agent() -> Dict[str, Any]:
-    await engine.stop("Đã dừng khẩn cấp qua phím tắt / nút Stop.")
+async def stop_agent(session_id: Optional[str] = None) -> Dict[str, Any]:
+    await engine.stop("Đã dừng khẩn cấp qua phím tắt / nút Stop.", session_id)
     return {"ok": True, "state": engine.get_state()}
 
 
@@ -1006,22 +1008,19 @@ async def stop_agent() -> Dict[str, Any]:
 async def approve_action(body: ApprovalBody) -> Dict[str, Any]:
     if body.decision not in ("allow_once", "allow_always", "deny"):
         raise HTTPException(status_code=400, detail="Decision không hợp lệ.")
-    engine.resolve_approval(body.decision)
+    engine.resolve_approval(body.decision, body.session_id)
     return {"ok": True}
 
 
 @app.post("/api/agent/resume")
-async def resume_agent() -> Dict[str, Any]:
-    if engine.status == "paused_user":
-        await engine.resume_user(broadcast)
-    else:
-        engine.resume_after_quota()
+async def resume_agent(session_id: Optional[str] = None) -> Dict[str, Any]:
+    await engine.resume(broadcast, session_id)
     return {"ok": True, "state": engine.get_state()}
 
 
 async def _start_agent_from_mobile(prompt: str, on_status: Optional[StatusFn] = None) -> Dict[str, Any]:
     """Lệnh giọng nói từ điện thoại -> chạy Agent trên PC trong một phiên mới."""
-    if engine.status != "idle":
+    if engine.busy_reason(None):
         return {"ok": False, "reason": "Agent trên PC đang bận"}
     session = store.create_session("Lệnh giọng nói từ điện thoại")
     emit = _report_run(session["id"], on_status) if on_status else broadcast
@@ -1052,7 +1051,7 @@ def _report_run(session_id: str, on_status: StatusFn) -> Callable[[Dict[str, Any
         elif kind == "status" and evt.get("status") == "running" and state != "running":
             report = ("running", "")
         elif kind == "run_finished":
-            if engine.was_stopped:
+            if engine.was_stopped(session_id):
                 report = ("error", "Đã dừng trên PC." + (f" {answer}" if answer else ""))
             else:
                 report = ("error" if failed else "done", answer or "Đã xong")
@@ -1356,11 +1355,11 @@ async def ws_agent(websocket: WebSocket) -> None:
                     aspect_ratio=str(data.get("aspect_ratio") or "1:1"),
                 )
             elif msg_type == "stop":
-                await engine.stop("Người dùng bấm nút Dừng.")
+                await engine.stop("Người dùng bấm nút Dừng.", data.get("session_id"))
             elif msg_type == "approval":
-                engine.resolve_approval(str(data.get("decision", "deny")))
+                engine.resolve_approval(str(data.get("decision", "deny")), data.get("session_id"))
             elif msg_type == "resume_quota":
-                engine.resume_after_quota()
+                await engine.resume(broadcast)
     except WebSocketDisconnect:
         active_sockets.discard(websocket)
     except Exception:

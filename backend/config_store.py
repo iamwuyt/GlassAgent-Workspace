@@ -601,6 +601,12 @@ class ConfigStore:
                 session["title"] = text[:42] + ("..." if len(text) > 42 else "")
         self._save_sessions()
 
+    def set_session_mode(self, session_id: str, mode: str) -> None:
+        """Chế độ của lượt chạy gần nhất, để lọc danh sách phiên. Lưu xuống đĩa cùng tin nhắn kế tiếp."""
+        session = self.get_session(session_id)
+        if session:
+            session["mode"] = mode
+
     def update_session(
         self,
         session_id: str,

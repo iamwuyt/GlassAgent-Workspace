@@ -496,6 +496,7 @@ class AgentEngine:
         # Lượt chạy theo lịch, có thể không ai ngồi trước máy
         self._unattended: bool = False
         self._resume_event = asyncio.Event()
+        self._asking: Optional[Dict[str, Any]] = None  # thao tác đang chờ duyệt
         self._problem: Optional[Dict[str, Any]] = None  # lỗi nguồn AI đang chờ xử lý, xem ai_problems.py
         self._approval_event = asyncio.Event()
         self._approval_lock = asyncio.Lock()
@@ -520,6 +521,7 @@ class AgentEngine:
             "remaining_sec": remaining,
             "time_limit_sec": self._time_limit_sec,
             "problem": self._problem,
+            "approval": self._asking if self.status == "awaiting_approval" else None,
         }
 
     def _hold_clock(self) -> None:
@@ -595,6 +597,11 @@ class AgentEngine:
             self._current_task.cancel()
         self.status = "idle"
         self._deadline = 0.0
+
+    async def settled(self) -> None:
+        """Chờ lượt vừa bị dừng dọn xong, để nó không ghi đè trạng thái của lượt kế tiếp."""
+        if self._current_task and not self._current_task.done():
+            await asyncio.wait({self._current_task}, timeout=2.0)
 
     async def pause(self, emit: Optional[EmitFn] = None) -> bool:
         if self.status != "running" or self._active_chat_mode != "agent":
@@ -676,6 +683,7 @@ class AgentEngine:
         effective_mode = autonomy_mode or settings.get("autonomy_mode", "approve_each")
 
         self.status = "running"
+        self.store.set_session_mode(session_id, chat_mode)
         self.store.append_message(session_id, {"role": "user", "content": user_prompt, "ts": time.time()})
 
         if chat_mode in ("chat", "image_gen", "web_builder", "code_studio"):
@@ -877,6 +885,7 @@ class AgentEngine:
             self.status = "awaiting_approval"
             self._approval_event.clear()
             self._approval_decision = None
+            self._asking = {"step": step_idx, "action": action, "description": action_desc}
             await emit(
                 {
                     "type": "approval_required",
