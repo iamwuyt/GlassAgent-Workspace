@@ -137,8 +137,9 @@ try {
     await page.getByText('Chế độ Key API', { exact: false }).first().waitFor();
     const card = page.locator('.s-card', { hasText: 'Chế độ Key API' });
     await card.locator('input[type=checkbox]').click();
-    await card.locator('select').waitFor();
-    await card.locator('select').selectOption(keys[0]);
+    const coordSelect = card.getByLabel('Key Điều phối', { exact: true });
+    await coordSelect.waitFor();
+    await coordSelect.selectOption(keys[0]);
     await page.getByText('Sub-Agent 2', { exact: false }).first().waitFor();
     await shot('02-key-mode');
     const cfg = await api('/api/config');
@@ -146,6 +147,31 @@ try {
     assert.equal(cfg.settings.coordinator_key, keys[0]);
     await closeSettings();
     assert.ok((await page.getByTestId('key-mode-chip').getAttribute('class')).includes('active'));
+  });
+
+  await step('Cài 5 Sub-Agent và số lần gọi mỗi phút', async () => {
+    const saved = () => page.waitForResponse((r) => r.url().endsWith('/api/settings') && r.request().method() === 'PUT' && r.ok());
+    await openSettings('Chế độ Key API');
+    for (let i = 1; i <= 5; i += 1) await page.getByTestId(`subagent-${i}`).waitFor();
+    const rpm = page.getByLabel('Số lần gọi mỗi phút của Điều phối', { exact: true });
+    await rpm.fill('30');
+    await Promise.all([saved(), rpm.press('Enter')]);
+    await Promise.all([saved(), page.getByLabel('Key của Sub-Agent 1', { exact: true }).selectOption(keys[2])]);
+    const rpm1 = page.getByLabel('Số lần gọi mỗi phút của Sub-Agent 1', { exact: true });
+    await rpm1.fill('10');
+    await Promise.all([saved(), rpm1.press('Enter')]);
+    const model = page.getByLabel('Model của Sub-Agent 1', { exact: true });
+    await Promise.all([saved(), model.selectOption({ index: 1 })]);
+    const picked = await model.inputValue();
+    // Key Gemini 2 đã nằm ở ô 1 nên ô 2 tự lấy Gemini 1 và không cho chọn trùng
+    await page.getByTestId('subagent-2').getByText('Gemini 1', { exact: false }).first().waitFor();
+    assert.equal(await page.getByLabel('Key của Sub-Agent 2', { exact: true }).locator(`option[value="${keys[2]}"]`).count(), 0);
+    const { settings } = await api('/api/config');
+    assert.equal(settings.coordinator_rpm, 30);
+    assert.deepEqual(settings.subagents[0], { key: keys[2], model: picked, rpm: 10 });
+    assert.equal(settings.subagents.length, 5);
+    await shot('02b-subagent-rpm');
+    await closeSettings();
   });
 
   await step('Chọn Chế độ AI "Cẩn trọng" (mức high)', async () => {

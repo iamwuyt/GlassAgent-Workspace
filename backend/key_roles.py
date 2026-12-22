@@ -5,6 +5,8 @@ Bật trong Cài đặt → Chế độ Key API.
   Tạo ảnh, đọc ảnh/video, Agent).
 - Key Sub-Agent chỉ được gọi khi cần: khi Agent chia việc thành nhánh song song (mỗi nhánh 1 key
   riêng, không tranh hạn mức của nhau), hoặc khi key đang dùng hết hạn mức và "Tự xoay key" đang bật.
+- Có 5 ô Sub-Agent, mỗi ô chọn key, model và số lần gọi mỗi phút riêng. Ô để "Tự động" lấy key còn trống
+  theo thứ tự. Key không nằm trong ô nào là key dự phòng.
 """
 
 from __future__ import annotations
@@ -21,6 +23,8 @@ _subagent_slot: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar("
 
 KeyRef = Tuple[str, Dict[str, Any]]  # (provider, key_entry)
 
+SUBAGENT_SLOTS = 5
+MAX_RPM = 10_000
 
 
 def set_subagent_slot(slot: Optional[int]) -> contextvars.Token:
@@ -71,13 +75,92 @@ def coordinator_key(config: Dict[str, Any]) -> Optional[KeyRef]:
     return None
 
 
+def clean_rpm(raw: Any) -> int:
+    """Số lần gọi mỗi phút hợp lệ; 0 = không giới hạn."""
+    try:
+        return max(0, min(MAX_RPM, int(raw or 0)))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def normalize_slots(raw: Any) -> List[Dict[str, Any]]:
+    """Luôn trả về đúng 5 ô Sub-Agent {key, model, rpm}, bỏ qua dữ liệu hỏng."""
+    items = raw if isinstance(raw, list) else []
+    out: List[Dict[str, Any]] = []
+    for i in range(SUBAGENT_SLOTS):
+        item = items[i] if i < len(items) and isinstance(items[i], dict) else {}
+        ref = parse_key_ref(item.get("key"))
+        out.append({
+            "key": f"{ref[0]}:{ref[1]}" if ref else "",
+            # Model gắn với nhà cung cấp của key, nên ô "Tự động" không giữ model
+            "model": str(item.get("model") or "").strip()[:200] if ref else "",
+            "rpm": clean_rpm(item.get("rpm")),
+        })
+    return out
+
+
+def _ref_of(item: KeyRef) -> str:
+    return f"{item[0]}:{item[1].get('id')}"
+
+
+def _assign(config: Dict[str, Any]) -> Tuple[List[Tuple[int, KeyRef, Dict[str, Any]]], List[KeyRef]]:
+    """Xếp key vào 5 ô. Trả về ([(số ô, key, cài đặt ô)], [key dự phòng]).
+
+    Ô trỏ tới key đã tắt/xóa, trùng ô trước hoặc trùng key Điều phối được coi là "Tự động".
+    """
+    settings = config.get("settings", {}) or {}
+    coord = parse_key_ref(settings.get("coordinator_key"))
+    coord_ref = f"{coord[0]}:{coord[1]}" if coord else ""
+    free = {_ref_of(x): x for x in _all_active_keys(config) if _ref_of(x) != coord_ref}
+    slots = normalize_slots(settings.get("subagents"))
+    chosen: Dict[int, KeyRef] = {}
+    for i, slot in enumerate(slots):
+        if slot["key"] in free:
+            chosen[i] = free.pop(slot["key"])
+    filled: List[Tuple[int, KeyRef, Dict[str, Any]]] = []
+    for i, slot in enumerate(slots):
+        if i in chosen:
+            filled.append((i, chosen[i], slot))
+        elif free:
+            filled.append((i, free.pop(next(iter(free))), {**slot, "model": ""}))
+    return filled, list(free.values())
+
+
 def subagent_pool(config: Dict[str, Any]) -> List[KeyRef]:
-    """Các key Sub-Agent theo thứ tự cố định (nhà cung cấp → thứ tự thêm key)."""
-    ref = parse_key_ref((config.get("settings", {}) or {}).get("coordinator_key"))
-    return [
-        (p, e) for p, e in _all_active_keys(config)
-        if not (ref and p == ref[0] and e.get("id") == ref[1])
-    ]
+    """Các key không phải Điều phối: key trong 5 ô Sub-Agent trước, rồi key dự phòng."""
+    filled, reserves = _assign(config)
+    return [item for _i, item, _s in filled] + reserves
+
+
+def subagent_count(config: Dict[str, Any]) -> int:
+    return len(_assign(config)[0])
+
+
+def rpm_for(config: Dict[str, Any], provider: str, key_id: Any) -> int:
+    """Giới hạn số lần gọi mỗi phút của 1 key; 0 = không giới hạn (hoặc Chế độ Key API đang tắt)."""
+    if not is_enabled(config):
+        return 0
+    settings = config.get("settings", {}) or {}
+    ref = f"{provider}:{key_id}"
+    if parse_key_ref(settings.get("coordinator_key")) == (provider, str(key_id)):
+        return clean_rpm(settings.get("coordinator_rpm"))
+    filled, reserves = _assign(config)
+    for _i, item, slot in filled:
+        if _ref_of(item) == ref:
+            return slot["rpm"]
+    if any(_ref_of(item) == ref for item in reserves):
+        return clean_rpm(settings.get("reserve_rpm"))
+    return 0
+
+
+def model_for(config: Dict[str, Any], provider: str, key_id: Any) -> str:
+    """Model riêng đã chọn cho ô Sub-Agent đang giữ key này ("" = tự động)."""
+    if not is_enabled(config):
+        return ""
+    for _i, item, slot in _assign(config)[0]:
+        if _ref_of(item) == f"{provider}:{key_id}":
+            return slot["model"]
+    return ""
 
 
 def _usable_first(keys: List[KeyRef]) -> List[KeyRef]:
@@ -98,6 +181,7 @@ def route_keys(config: Dict[str, Any], role: str, auto_rotate: bool) -> Optional
     Chế độ Key API: key Điều phối làm MỌI việc (trò chuyện, tìm kiếm, suy nghĩ, code, tạo ảnh,
     đọc ảnh/video, lập kế hoạch và chạy Agent). Key Sub-Agent CHỈ được gọi khi cần:
     - Agent chia việc thành nhánh song song: nhánh i chạy trên key Sub-Agent i (quay vòng nếu thiếu key).
+      Khi key của nhánh hết lượt thì mượn key dự phòng trước, rồi mới tới key của nhánh khác.
     - Key đang dùng hết hạn mức/lỗi và "Tự xoay key" đang bật: chuyển sang key Sub-Agent rảnh.
     """
     if not is_enabled(config):
@@ -115,9 +199,10 @@ def route_keys(config: Dict[str, Any], role: str, auto_rotate: bool) -> Optional
             return _usable_first(pool) if auto_rotate else pool[:1]
         return head + (_usable_first(pool) if auto_rotate else [])
 
-    start = slot % len(pool)
-    rotated = pool[start:] + pool[:start]
-    assigned, rest = rotated[0], rotated[1:]
+    n = subagent_count(config)
+    start = slot % n
+    assigned = pool[start]
+    rest = pool[n:] + pool[start + 1:n] + pool[:start]
     if not auto_rotate:
         return [assigned]
     ordered = [assigned] + _usable_first(rest)
@@ -145,7 +230,7 @@ def ordered_provider_keys(config: Dict[str, Any], provider: str, role: str = "wo
 def describe(config: Dict[str, Any]) -> Dict[str, Any]:
     """Tóm tắt cho giao diện và prompt Điều phối."""
     coord = coordinator_key(config)
-    pool = subagent_pool(config)
+    filled, reserves = _assign(config)
 
     def _info(item: KeyRef) -> Dict[str, Any]:
         provider, entry = item
@@ -154,17 +239,19 @@ def describe(config: Dict[str, Any]) -> Dict[str, Any]:
             "provider": provider,
             "label": entry.get("label") or entry.get("id"),
             "status": entry.get("status"),
+            "rpm": rpm_for(config, provider, entry.get("id")),
         }
 
     return {
         "enabled": is_enabled(config),
         "coordinator": _info(coord) if coord else None,
-        "subagents": [_info(x) for x in pool],
+        "subagents": [{**_info(x), "slot": i + 1, "model": slot["model"]} for i, x, slot in filled],
+        "reserves": [_info(x) for x in reserves],
     }
 
 
-def max_parallel_subtasks(config: Dict[str, Any], default: int = 4, hard_cap: int = 8) -> int:
-    """Khi bật phân vai, cho phép số nhánh song song bằng số key Sub-Agent (tối thiểu default, tối đa hard_cap)."""
+def max_parallel_subtasks(config: Dict[str, Any], default: int = 4) -> int:
+    """Khi bật phân vai, cho phép số nhánh song song bằng số key Sub-Agent (tối thiểu default, tối đa 5 ô)."""
     if not is_enabled(config):
         return default
-    return max(default, min(hard_cap, len(subagent_pool(config))))
+    return max(default, subagent_count(config))
