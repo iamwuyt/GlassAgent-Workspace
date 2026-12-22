@@ -60,7 +60,7 @@ const db = {
         {
           role: 'assistant',
           agent: 'chat',
-          agentName: 'Trợ lý',
+          agentName: 'Lumi',
           target: 'Bạn',
           model: 'gemini-2.5-flash',
           content:
@@ -583,7 +583,7 @@ const agent = {
       sid,
       {
         agent: 'chat',
-        agentName: 'Trợ lý',
+        agentName: 'Lumi',
         target: 'Bạn',
         model: `${role.provider || 'gemini'} · ${role.model || 'gemini-2.5-flash'}`,
         thinking: data.chat_thinking ? 'Người dùng đang hỏi trong chế độ preview. Trả lời ngắn, có ví dụ.' : undefined,

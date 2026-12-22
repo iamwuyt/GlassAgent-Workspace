@@ -393,7 +393,7 @@ export default function App() {
           if (evt.message.artifact) {
             setActiveArtifact(evt.message.artifact);
           }
-          setStatusText(`${evt.message.agentName || 'Trợ lý'}: ${(evt.message.content || '').slice(0, 64)}`);
+          setStatusText(`${evt.message.agentName || 'Lumi'}: ${(evt.message.content || '').slice(0, 64)}`);
         } else if (evt.type === 'plan_created') {
           if (evt.minimize_to_pill && !pillModeRef.current) {
             togglePillMode(true);
