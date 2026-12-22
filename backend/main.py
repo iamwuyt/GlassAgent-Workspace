@@ -26,11 +26,13 @@ from folder_agent import export_result_file, inspect_folder
 from config_store import ConfigStore
 import daily_playbooks
 import key_roles
-from llm_providers import MultiProviderLLM, fetch_provider_models_detailed, test_api_connection
+from llm_providers import MultiProviderLLM, NoApiKeyError, fetch_provider_models_detailed, test_api_connection
 from mcp_manager import MCPManager
 import key_sync
 import lan_doctor
 import run_log
+import ai_problems
+import voice_input
 from mobile_bridge import OUTBOUND_TYPES, MobileBridge, StatusFn
 from mobile_hub import FINAL_STATES
 from scheduler import AgentScheduler
@@ -282,6 +284,10 @@ class SettingsBody(BaseModel):
     kill_switch_hotkey: Optional[str] = None
     step_delay_ms: Optional[int] = None
     max_steps: Optional[int] = None
+    smart_stop_battery: Optional[bool] = None
+    smart_stop_network: Optional[bool] = None
+    smart_stop_captcha: Optional[bool] = None
+    smart_stop_target: Optional[bool] = None
     computer_use_priority: Optional[str] = None
     app_mode: Optional[str] = None
     ai_profile: Optional[str] = None
@@ -1001,6 +1007,23 @@ async def api_backup_import(body: BackupImportBody) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail=f"Không thể nhập sao lưu: {exc}")
 
 
+@app.post("/api/voice/transcribe")
+async def transcribe_voice(request: Request) -> Dict[str, Any]:
+    """Giữ nút gửi để nói. Thân yêu cầu là tệp WAV."""
+    wav = await request.body()
+    if len(wav) > voice_input.MAX_BYTES:
+        raise HTTPException(status_code=413, detail="Đoạn ghi âm quá dài, bạn nói ngắn hơn nhé.")
+    if not wav.startswith(b"RIFF"):
+        raise HTTPException(status_code=400, detail="Đoạn ghi âm không đọc được.")
+    try:
+        return await voice_input.transcribe(llm, wav)
+    except NoApiKeyError:
+        raise HTTPException(status_code=400, detail="Muốn nói thay gõ, bạn thêm một key Groq, OpenAI hoặc Gemini trong Cài đặt.")
+    except Exception as exc:
+        problem = ai_problems.describe(exc, store.config)
+        raise HTTPException(status_code=502, detail=f"Chưa đổi được giọng nói thành chữ: {problem['title'] if problem else str(exc)[:200]}.")
+
+
 @app.post("/api/agent/pause")
 async def pause_agent(session_id: Optional[str] = None) -> Dict[str, Any]:
     paused = await engine.pause(broadcast, session_id)
@@ -1069,6 +1092,8 @@ def _report_run(session_id: str, on_status: StatusFn) -> Callable[[Dict[str, Any
             progress.update(remaining=evt.get("remaining_sec"), limit=max(progress.get("limit", 0), int(evt.get("remaining_sec") or 0)))
             if now and (first or now != state):
                 report = (now, "")
+        elif kind == "status" and evt.get("guard"):
+            report = ("paused", str(evt.get("message") or ""))
         elif kind == "status" and evt.get("status") == "running" and state != "running":
             report = ("running", "")
         elif kind == "run_finished":

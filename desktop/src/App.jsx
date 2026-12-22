@@ -42,6 +42,7 @@ import ThemeBackdrop from './components/ThemeBackdrop';
 import { initGlassMotion } from './utils/glassMotion';
 import { effectiveMaterial } from './utils/system';
 import Lumi from './lumi/Lumi';
+import SendButton from './lumi/SendButton';
 import { LumiBackdrop, LumiDock, LumiHome, LumiModeMenu, LumiPlusMenu } from './lumi/LumiParts';
 import Intro, { nextIntro } from './lumi/Intro';
 import ProblemCard from './lumi/ProblemCard';
@@ -172,6 +173,7 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const [prompt, setPrompt] = useState('');
+  const [voiceState, setVoiceState] = useState(''); // giữ nút gửi để nói: '' | 'listening' | 'writing'
   const [chatMode, setChatMode] = useState('agent');
   const [headlineIdx, setHeadlineIdx] = useState(() => pickRandomHeadlineIdx(-1));
   const [chatSearch, setChatSearch] = useState(false);
@@ -488,6 +490,9 @@ export default function App() {
           setLog((cur) => (cur?.sid === runSid && cur.entries ? { ...cur, entries: [...cur.entries, ...evt.entries] } : cur));
         } else if (evt.type === 'timer_tick') {
           if (evt.remaining_sec > 0 && evt.remaining_sec <= 5) sound.sfx('timer_tick');
+        } else if (evt.type === 'status' && evt.guard) {
+          sound.sfx(evt.guard.kind === 'red' ? 'red' : 'pause');
+          if (!here && !pillModeRef.current) showToast(`“${titleOf(runSid)}”: ${evt.guard.title}.`);
         } else if (evt.type === 'approval_required') {
           sound.sfx('ask');
           if (!here && !pillModeRef.current) showToast(`“${titleOf(runSid)}” đang chờ bạn duyệt.`);
@@ -1491,8 +1496,18 @@ export default function App() {
 
   const lumiMood = pendingApproval ? 'ask'
     : problem ? (problem.retrying ? 'think' : problem.kind === 'auth' ? 'red_lock' : 'ask')
+    : run.guard ? (run.guard.kind === 'red' ? 'red_lock' : 'freeze')
+    : voiceState ? 'voice'
     : agentStatus === 'paused_user' || agentStatus === 'paused_quota' ? 'pause'
       : lumiFlash || (isRunning && activeRunMode === 'agent' ? 'agent_timer' : isRunning ? 'think' : null);
+  useEffect(() => {
+    window.glassElectron?.setTrayState?.({
+      text: run.guard ? run.guard.title : pendingApproval ? 'Lumi đang xin duyệt' : agentStatus === 'paused_user' ? 'Lumi đang tạm dừng' : isRunning ? 'Lumi đang xử lý' : 'Lumi đang rảnh',
+      running: isRunning,
+      paused: agentStatus === 'paused_user',
+      canPause: agentStatus === 'running' && activeRunMode === 'agent',
+    });
+  }, [run.guard, pendingApproval, agentStatus, isRunning, activeRunMode]);
   const leavePill = () => { openSession(runId); togglePillMode(false); };
 
   if (pillMode && isLumi) {
@@ -1663,13 +1678,28 @@ export default function App() {
       }}
     />
   );
-  const sendButton = (
+  const sendButton = isLumi ? (
+    <SendButton
+      running={isRunning}
+      onSend={handleSend}
+      onState={(state) => {
+        setVoiceState(state);
+        if (state === 'listening') cue('voice');
+        else if (state === 'writing') cue('voice_stop');
+      }}
+      onText={(text) => {
+        setPrompt((p) => (p.trim() ? `${p.trimEnd()} ${text}` : text));
+        composerRef.current?.focus();
+      }}
+      onError={showToast}
+    />
+  ) : (
     <button
       className={`send-btn ${isRunning ? 'stopping' : ''}`}
       onClick={handleSend}
       title={isRunning ? 'Dừng ngay' : 'Gửi lệnh'}
     >
-      {isRunning ? <Square size={11} color="currentColor" fill="currentColor" /> : <ArrowUp size={isLumi ? 17 : 14} color="currentColor" strokeWidth={2.2} />}
+      {isRunning ? <Square size={11} color="currentColor" fill="currentColor" /> : <ArrowUp size={14} color="currentColor" strokeWidth={2.2} />}
     </button>
   );
 
@@ -1897,8 +1927,9 @@ export default function App() {
             <LumiDock
               mood={lumiMood}
               light={lumi.lightInk}
-              label={pendingApproval ? 'Lumi đang xin duyệt' : agentStatus === 'paused_user' ? 'Lumi đang tạm dừng' : agentStatus === 'paused_quota' ? 'Đang chờ nguồn AI' : 'Lumi đang xử lý'}
-              detail={statusText}
+              label={pendingApproval ? 'Lumi đang xin duyệt' : run.guard ? run.guard.title : agentStatus === 'paused_user' ? 'Lumi đang tạm dừng' : agentStatus === 'paused_quota' ? 'Đang chờ nguồn AI' : 'Lumi đang xử lý'}
+              detail={run.guard ? run.guard.body : statusText}
+              held={Boolean(run.guard)}
               time={formatTime(run.remaining)}
               paused={agentStatus === 'paused_user'}
               canPause={agentStatus === 'running' || agentStatus === 'paused_user'}
@@ -2205,7 +2236,7 @@ export default function App() {
                   className="ph-input"
                   placeholder={
                     isLumi
-                      ? LUMI_HINTS[chatMode]
+                      ? voiceState === 'listening' ? 'Đang nghe, nói xong thì thả nút...' : voiceState === 'writing' ? 'Đang chép lời nói...' : LUMI_HINTS[chatMode]
                       : chatMode === 'chat'
                       ? 'Nhắn tin bình thường (gõ @ để gắn nhanh tệp/thư mục, /compact để nén ngữ cảnh)...'
                       : chatMode === 'image_gen'

@@ -121,15 +121,16 @@ export function LumiHome({ name, seed, mode, light, mood, onSuggest, onPoke }) {
 }
 
 /** Lumi nổi bên phải khi Agent chạy: thanh trạng thái, vòng Lumi và đồng hồ nằm dưới, ngoài vòng. */
-export function LumiDock({ mood, light, label, detail, time, paused, canPause, onPause, onResume, onStop, onMinimize }) {
+export function LumiDock({ mood, light, label, detail, time, paused, held, canPause, onPause, onResume, onStop, onMinimize }) {
   return (
-    <div className="lumi-dock no-drag">
+    <div className={`lumi-dock no-drag ${held ? 'held' : ''}`}>
       <div className="lumi-dock-bar" role="status">
         <div className="lumi-dock-text">
           <strong>{label}</strong>
           {detail && <span title={detail}>{detail}</span>}
         </div>
-        {canPause && (
+        {held && <button type="button" className="go" onClick={onResume}>Tiếp tục</button>}
+        {canPause && !held && (
           <button type="button" onClick={paused ? onResume : onPause} title={paused ? 'Tiếp tục' : 'Tạm dừng'} aria-label={paused ? 'Tiếp tục' : 'Tạm dừng'}>
             {paused ? <Play size={13} /> : <Pause size={13} />}
           </button>

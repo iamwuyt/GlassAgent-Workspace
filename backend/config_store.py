@@ -217,6 +217,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "kill_switch_hotkey": "Ctrl+Alt+K",
         "step_delay_ms": 500,
         "max_steps": 60,
+        # Smart Stop: Agent tự tạm dừng khi pin dưới 20%, mất mạng, gặp Captcha ; đủ số bước thì hỏi trước khi dừng hẳn
+        "smart_stop_battery": True,
+        "smart_stop_network": True,
+        "smart_stop_captcha": True,
+        "smart_stop_target": False,
         "computer_use_priority": "pure_computer_use",
         "app_mode": "basic",
         "ai_profile": "thorough",

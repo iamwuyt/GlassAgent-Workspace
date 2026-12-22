@@ -55,3 +55,12 @@ test('phiên cũ chưa lưu chế độ thì đoán từ tin nhắn', () => {
   assert.equal(sessionMode({ messages: [{ role: 'agent', agent: 'coord', agentName: 'Lumi' }] }), 'chat');
   assert.equal(sessionMode({ messages: [{ role: 'assistant', artifact: { type: 'web' } }] }), 'web_builder');
 });
+
+test('Tầng Đỏ và Smart Stop giữ lý do tới khi chạy tiếp', () => {
+  const guard = { kind: 'red', title: 'Lumi không tự làm bước này', body: 'Bạn tự làm nhé.' };
+  const held = reduceRun({ ...IDLE, status: 'running' }, { type: 'status', status: 'paused_user', message: 'x', guard }, 1);
+  assert.deepEqual([held.guard, runBadge(held)], [guard, [guard.title, 'ask']]);
+  assert.equal(reduceRun(held, { type: 'timer_tick', remaining_sec: 9 }, 2).guard, guard);
+  assert.equal(reduceRun(held, { type: 'status', status: 'running', message: 'y' }, 3).guard, null);
+  assert.equal(syncRuns({}, [{ session_id: 'a', status: 'paused_user', guard }]).a.guard, guard);
+});

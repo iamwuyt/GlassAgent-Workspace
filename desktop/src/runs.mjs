@@ -10,6 +10,7 @@ export const IDLE = Object.freeze({
   startTs: 0,
   remaining: 300,
   approval: null,
+  guard: null, // Tầng Đỏ hoặc Smart Stop đang giữ việc lại: { kind, title, body }
   quota: null, // dải báo hết quota của giao diện cổ điển
   problem: null, // thẻ báo lỗi của Lumi: { ...problem, paused, text }; paused = việc đang chờ, chưa hỏng
   broken: false, // lượt vừa rồi bị dừng hoặc gặp lỗi
@@ -41,7 +42,7 @@ const quotaOf = (problem) => ({ provider: problem.provider, message: `${problem.
 export function finished(run, text) {
   return {
     ...run,
-    status: 'idle', phase: '', phaseTs: 0, approval: null, quota: null,
+    status: 'idle', phase: '', phaseTs: 0, approval: null, guard: null, quota: null,
     problem: run.problem?.paused ? null : run.problem,
     text: text ?? run.text,
     steps: run.steps.map((s) => ({ ...s, done: true })),
@@ -60,6 +61,7 @@ export function reduceRun(run, evt, now) {
       return { ...run, remaining: evt.remaining_sec ?? 0 };
     case 'status': {
       const next = { ...run, status: evt.status || run.status };
+      if (evt.status) next.guard = evt.guard || null;
       if (evt.message) Object.assign(next, { text: evt.message, steps: addStep(run, evt, now) });
       if (evt.phase) Object.assign(next, { phase: evt.phase, phaseTs: now });
       else if (evt.status === 'idle' || evt.status === 'stopping') Object.assign(next, { phase: '', phaseTs: 0 });
@@ -100,7 +102,7 @@ export function syncRuns(runs, live = []) {
     const status = st.status === 'awaiting_approval' ? 'waiting_approval' : st.status;
     next[st.session_id] = {
       ...(runs[st.session_id] || IDLE),
-      status, mode: st.chat_mode || 'agent', remaining: st.remaining_sec ?? 300, approval: st.approval || null,
+      status, mode: st.chat_mode || 'agent', remaining: st.remaining_sec ?? 300, approval: st.approval || null, guard: st.guard || null,
       problem: st.problem ? { ...st.problem, paused: true } : null, quota: st.problem ? quotaOf(st.problem) : null,
     };
   }
@@ -112,7 +114,7 @@ export function runBadge(run) {
   if (!run) return null;
   if (run.status === 'waiting_approval') return [`Chờ duyệt${run.approval?.step ? ` · Bước ${run.approval.step}` : ''}`, 'ask'];
   if (run.status === 'paused_quota') return [run.problem?.title || 'Chờ nguồn AI', 'ask'];
-  if (run.status === 'paused_user') return ['Đang tạm dừng', 'pause'];
+  if (run.status === 'paused_user') return run.guard ? [run.guard.title, 'ask'] : ['Đang tạm dừng', 'pause'];
   if (run.status === 'running') return [run.mode === 'agent' ? run.text || 'Đang chạy' : 'Đang trả lời', 'live'];
   if (run.problem) return [run.problem.title, 'bad'];
   return run.unseen ? ['Đã xong, chưa xem', 'done'] : null;

@@ -226,6 +226,7 @@ def test_phone_is_told_each_step_and_every_change_of_state(monkeypatch):
         await emit({"type": "timer_tick", "remaining_sec": 290, "status": "running"})
         await emit({"type": "timer_tick", "remaining_sec": 289, "status": "paused_user"})
         await emit({"type": "timer_tick", "remaining_sec": 289, "status": "paused_user"})
+        await emit({"type": "status", "status": "paused_user", "message": "Mất mạng. Chờ có mạng lại.", "guard": {"kind": "smart_stop"}})
         await emit({"type": "agent_message", "content": "Đã gửi"})
         await emit({"type": "run_finished"})
 
@@ -237,6 +238,7 @@ def test_phone_is_told_each_step_and_every_change_of_state(monkeypatch):
         ("approval", "Bấm Gửi", {**done, "remaining": 299, "ask": "q1"}),
         ("running", "", {**done, "remaining": 290}),
         ("paused", "", {**done, "remaining": 289}),
+        ("paused", "Mất mạng. Chờ có mạng lại.", {**done, "remaining": 289}),
         ("done", "Đã gửi", {}),
     ]
 
@@ -245,3 +247,16 @@ def test_phone_control_is_refused_once_the_run_is_over():
     import asyncio
     for action in ("pause", "resume", "stop", "allow", "deny"):
         assert asyncio.run(main._control_mobile_run("không-có", action)) is False
+
+
+def test_voice_needs_a_wav_and_explains_missing_keys(client, monkeypatch):
+    import main
+    from llm_providers import NoApiKeyError
+
+    async def no_key(*_a):
+        raise NoApiKeyError("x")
+    monkeypatch.setattr(main.voice_input, "transcribe", no_key)
+    assert client.post("/api/voice/transcribe", content=b"abc", headers=H).status_code == 400
+    r = client.post("/api/voice/transcribe", content=b"RIFFxxxx", headers=H)
+    assert r.status_code == 400 and "thêm một key" in r.json()["detail"]
+    assert client.post("/api/voice/transcribe", content=b"RIFFxxxx").status_code == 401

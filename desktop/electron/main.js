@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, globalShortcut, screen, dialog, shell, nativeTheme, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, globalShortcut, screen, dialog, shell, nativeTheme, Notification, Tray, Menu, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -226,12 +226,12 @@ function stopSpawnedBackend() {
   backendProcess = null;
 }
 
-function triggerBackendKillSwitch() {
+function postBackend(route) {
   const req = http.request(
     {
       hostname: BACKEND_HOST,
       port: BACKEND_PORT,
-      path: '/api/agent/stop',
+      path: route,
       method: 'POST',
       headers: backendAuthToken ? { 'X-Glass-Token': backendAuthToken } : {},
       timeout: 2000,
@@ -240,6 +240,47 @@ function triggerBackendKillSwitch() {
   );
   req.on('error', () => {});
   req.end();
+}
+
+const triggerBackendKillSwitch = () => postBackend('/api/agent/stop');
+
+// ---------- Icon ở khay hệ thống ----------
+let tray = null; // giữ tham chiếu, nếu không icon biến mất khi dọn bộ nhớ
+let trayState = { text: 'Lumi đang rảnh', running: false, paused: false, canPause: false };
+
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function refreshTray() {
+  if (!tray) return;
+  const { text, running, paused, canPause } = trayState;
+  tray.setToolTip(`GlassAgent · ${text}`);
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: text, enabled: false },
+    { type: 'separator' },
+    { label: 'Mở GlassAgent', click: showMainWindow },
+    { label: 'Ẩn xuống khay', click: () => mainWindow?.hide() },
+    { type: 'separator' },
+    { label: paused ? 'Tiếp tục' : 'Tạm dừng', enabled: paused || canPause, click: () => postBackend(paused ? '/api/agent/resume' : '/api/agent/pause') },
+    { label: 'Dừng ngay', enabled: running, click: triggerBackendKillSwitch },
+    { type: 'separator' },
+    { label: 'Thoát', click: () => app.quit() },
+  ]));
+}
+
+function createTray() {
+  const icon = nativeImage.createFromPath(path.join(__dirname, process.platform === 'win32' ? 'icon.ico' : 'icon.png'));
+  try {
+    tray = new Tray(process.platform === 'win32' ? icon : icon.resize({ width: 22, height: 22 }));
+  } catch (_) {
+    return; // máy không có khay hệ thống thì bỏ qua
+  }
+  tray.on('click', showMainWindow);
+  refreshTray();
 }
 
 // ---------- Cửa sổ chào của giao diện Lumi ----------
@@ -366,6 +407,7 @@ function setPillMode(enabled, expandedHeight = 494) {
       try { mainWindow.setBackgroundMaterial('none'); } catch (_) {}
     }
     mainWindow.setAlwaysOnTop(true, 'screen-saver');
+    if (!mainWindow.isVisible()) mainWindow.showInactive(); // đang ẩn ở khay mà có việc chạy thì phải thấy Mini-Bar
     mainWindow.setResizable(false);
     mainWindow.setMinimumSize(100, 84); // ORB của Lumi nhỏ hơn cửa sổ thường
     mainWindow.setBounds(
@@ -506,6 +548,11 @@ app.whenReady().then(async () => {
   openSplash();
   const backendOk = await ensureBackendRunning();
   createWindow();
+  createTray();
+  ipcMain.on('tray-state', (_evt, state) => {
+    trayState = { ...trayState, ...state, text: String(state?.text || trayState.text).slice(0, 60) };
+    refreshTray();
+  });
   if (!backendOk) {
     dialog.showMessageBox(mainWindow, {
       type: 'warning',

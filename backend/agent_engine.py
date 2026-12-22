@@ -25,6 +25,7 @@ import key_roles
 import rate_limiter
 import ai_problems
 import run_log
+import safety
 from llm_providers import MultiProviderLLM, ai_profile_instruction, effort_from_profile
 from mcp_manager import MCPManager
 
@@ -100,13 +101,13 @@ VISION_SYSTEM_PROMPT = """Bạn là Agent Vision tự chủ điều khiển Wind
 Tọa độ màn hình chuẩn hóa 0..1000 theo x (ngang) và y (dọc).
 
 Các action hợp lệ:
-- {"type": "click", "x": 500, "y": 300}
+- {"type": "click", "x": 500, "y": 300, "label": "chữ trên nút hoặc ô sắp chạm"}
 - {"type": "double_click", "x": 500, "y": 300}
 - {"type": "right_click", "x": 500, "y": 300}
 - {"type": "move_mouse", "x": 500, "y": 300}
 - {"type": "drag", "x": 100, "y": 100, "to_x": 400, "to_y": 400}
 - {"type": "scroll", "amount": -500, "x": 500, "y": 500}
-- {"type": "type_text", "text": "nội dung", "press_enter": true}
+- {"type": "type_text", "text": "nội dung", "press_enter": true, "label": "tên ô đang nhập"}
 - {"type": "press_key", "key": "enter"}
 - {"type": "hotkey", "keys": ["ctrl", "l"]}
 - {"type": "open_url", "url": "https://google.com"}
@@ -126,6 +127,8 @@ Các action hợp lệ:
 QUY TẮC THÍCH ỨNG:
 - Không lặp lại cùng một click thất bại quá 2 lần: nếu giao diện khác dự kiến, tự thử phím tắt, tự mở ứng dụng/lệnh khác qua run_command, hoặc gọi "replan".
 - Hệ thống đã tự chờ tải trang sau click/open_url, hạn chế dùng "wait".
+- Gặp Captcha hoặc bước xác minh "không phải robot" thì KHÔNG tự giải: trả action {"type": "need_human"} để nhờ người dùng.
+- Không tự nhập mật khẩu, OTP, số thẻ và không bấm nút chuyển tiền, thanh toán: hệ thống sẽ khóa các bước đó và nhờ người dùng tự làm.
 
 LUÔN trả về ĐÚNG MỘT khối JSON hợp lệ:
 {
@@ -477,6 +480,9 @@ def _extract_code_artifact(raw_out: str, is_web: bool) -> Optional[tuple]:
     return lang, code.strip(), start, end
 
 
+GUARD_POLL_SEC = 3.0  # nhịp xem lại pin và mạng trong lúc tạm dừng
+
+
 class AgentEngine:
     def __init__(self, store: ConfigStore, llm: MultiProviderLLM, mcp: MCPManager) -> None:
         self.store = store
@@ -502,6 +508,10 @@ class AgentEngine:
         self._approval_event = asyncio.Event()
         self._approval_lock = asyncio.Lock()
         self._approval_decision: Optional[str] = None
+        self._guard: Optional[Dict[str, Any]] = None  # Tầng Đỏ hoặc Smart Stop đang giữ việc lại
+        self._guard_lock = asyncio.Lock()
+        self._holds = 0  # số lần đã tạm dừng để nhờ người dùng, đổi thì phải xem lại trang
+        self._waived: set[str] = set()  # lý do Smart Stop mà người dùng đã bảo cứ làm tiếp trong lượt này
         self._current_task: Optional[asyncio.Task[Any]] = None
         self._timer_task: Optional[asyncio.Task[Any]] = None
         self._deadline: float = 0.0
@@ -525,6 +535,7 @@ class AgentEngine:
             "time_limit_sec": self._time_limit_sec,
             "problem": self._problem,
             "approval": self._asking if self.status == "awaiting_approval" else None,
+            "guard": self._guard if self.status == "paused_user" else None,
         }
 
     def _hold_clock(self) -> None:
@@ -638,6 +649,116 @@ class AgentEngine:
         if not self._pause_event.is_set() and not self._stop_event.is_set():
             await self._pause_event.wait()
 
+    async def _hold(
+        self, emit: EmitFn, kind: str, title: str, body: str, *, still: Optional[Callable[[], bool]] = None, log: Optional[Dict[str, Any]] = None
+    ) -> bool:
+        """Tạm dừng, nói rõ lý do và chờ người dùng bấm Tiếp tục. False nếu phải dừng hẳn.
+
+        `kind`: "red" (Tầng Đỏ) hoặc "smart_stop". Có `still` thì tự chạy tiếp khi lý do không còn.
+        """
+        async with self._guard_lock:  # các nhánh song song: mỗi lúc chỉ hỏi một việc
+            await self._wait_if_paused(emit)
+            if self._stop_event.is_set():
+                return False
+            if still is not None and not await asyncio.to_thread(still):
+                return True
+            await self._log_step(emit, kind, "paused", **{"title": title, "result": body, **(log or {})})
+            if self._unattended and still is None:
+                return False  # chạy theo lịch thì không có ai để chờ
+            self._guard = {"kind": kind, "title": title, "body": body}
+            self._holds += 1
+            self._pause_event.clear()
+            if not self._unattended:
+                self._hold_clock()
+            self.status = "paused_user"
+            await emit({"type": "status", "status": "paused_user", "message": f"{title}. {body}", "guard": self._guard})
+            while not self._stop_event.is_set():
+                try:
+                    await asyncio.wait_for(self._pause_event.wait(), GUARD_POLL_SEC)
+                    break
+                except asyncio.TimeoutError:
+                    if still is not None and not await asyncio.to_thread(still):
+                        await self.resume_user(emit)
+            self._guard = None
+            return not self._stop_event.is_set()
+
+    async def _smart_stop(self, emit: EmitFn, page: Optional[Dict[str, Any]] = None) -> bool:
+        """Kiểm tra trước mỗi bước, mỗi lý do chỉ hỏi một lần trong một lượt chạy. False nếu phải dừng hẳn."""
+        cfg = self.store.config["settings"]
+
+        def battery() -> bool:
+            return "battery" not in self._waived and safety.battery_low()
+
+        def offline() -> bool:
+            return "network" not in self._waived and safety.offline()
+
+        checks = (
+            ("battery", battery, "Pin dưới 20%", "Cắm sạc là Lumi tự làm tiếp, hoặc bấm Tiếp tục để làm luôn."),
+            ("network", offline, "Mất mạng", "Có mạng lại là Lumi tự làm tiếp."),
+        )
+        for name, still, title, body in checks:
+            if not cfg.get(f"smart_stop_{name}", True) or not await asyncio.to_thread(still):
+                continue
+            if not await self._hold(emit, "smart_stop", title, body, still=still):
+                return False
+            if await asyncio.to_thread(still):  # người dùng bấm Tiếp tục dù chưa hết lý do
+                self._waived.add(name)
+        if page and cfg.get("smart_stop_captcha", True) and safety.is_captcha(str(page.get("text") or ""), str(page.get("title") or "")):
+            where = f"captcha:{page.get('url')}"
+            if where not in self._waived:
+                self._waived.add(where)
+                return await self._ask_for_captcha(emit)
+        return True
+
+    async def _reread(self, cdp_client: Optional[ChromeCDPClient], old: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """Đọc lại trang sau khi người dùng vừa tự thao tác."""
+        if old is None:
+            return None
+        try:
+            return await (cdp_client or self.cdp).get_snapshot()
+        except Exception:
+            return old
+
+    async def _ask_for_captcha(self, emit: EmitFn) -> bool:
+        return await self._hold(emit, "smart_stop", "Gặp Captcha hoặc bước xác minh", "Bạn tự xác minh trên màn hình rồi bấm Tiếp tục.")
+
+    def _locked_outcome(self, step_idx: int) -> Dict[str, Any]:
+        if self._stop_event.is_set():
+            return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx}."}
+        return {"status": "failed", "summary": f"Chưa làm xong: bước {step_idx} thuộc loại Lumi không được tự làm và lúc đó không có ai để làm thay."}
+
+    async def _more_steps(self, emit: EmitFn, done_steps: int) -> bool:
+        """Đã đủ số bước mục tiêu: hỏi người dùng có làm tiếp không."""
+        if self._unattended or not self.store.config["settings"].get("smart_stop_target", False):
+            return False
+        return await self._hold(emit, "smart_stop", f"Đã đủ {done_steps} bước", "Bấm Tiếp tục để Lumi làm thêm, hoặc Dừng nếu vậy là đủ.")
+
+    async def _red_lock(
+        self, emit: EmitFn, step_idx: int, action: Dict[str, Any], thought: str, history_lines: List[str], page: Optional[Dict[str, Any]] = None
+    ) -> Optional[bool]:
+        """Tầng Đỏ: None nếu thao tác không bị khóa, True nếu người dùng đã tự làm thay, False nếu phải dừng hẳn.
+
+        Áp dụng cả khi chạy tự động và khi thao tác đã được "luôn cho phép".
+        """
+        if str(action.get("type")).startswith("cdp_"):
+            element = safety.element_of(page, action)
+            reason = safety.red_reason(action, label=safety.label_of(element), field=element.get("field", ""), url=str((page or {}).get("url") or ""))
+        else:
+            window = await asyncio.to_thread(safety.front_window)
+            reason = safety.red_reason(action, label=str(action.get("label") or thought), window=window)
+        if not reason:
+            return None
+        masked = run_log.title_of(action)
+        ok = await self._hold(
+            emit, "red", "Lumi không tự làm bước này", f"Bước này đụng tới {reason}. Bạn tự làm trên màn hình rồi bấm Tiếp tục.",
+            log={"title": masked, "action": action},
+        )
+        history_lines.append(
+            f"Bước {step_idx}: Hệ thống khóa [{masked}] vì đụng tới {reason}. "
+            + ("Người dùng đã tự làm bước này; hãy xem lại trạng thái hiện tại rồi làm bước kế tiếp." if ok else "Không có ai làm thay.")
+        )
+        return ok
+
     async def _log_step(self, emit: EmitFn, tier: str, status: str, **info: Any) -> None:
         if not self._log:
             return
@@ -696,6 +817,8 @@ class AgentEngine:
         self._resume_event.clear()
         self._approval_event.clear()
         self._approval_decision = None
+        self._guard = None
+        self._waived = set()
         self._active_session_id = session_id
         self._active_chat_mode = chat_mode
         self._live_stream = None
@@ -1058,12 +1181,25 @@ class AgentEngine:
         same_action_sig = ""
         same_action_streak = 0
 
-        for step_idx in range(1, max_steps + 1):
+        batch, step_idx = max_steps, 0
+
+        while True:
+            step_idx += 1
+            if step_idx > max_steps:
+                if max_steps_override or not await self._more_steps(emit, max_steps):
+                    break
+                max_steps += batch
             await self._wait_if_paused(emit)
             if self._stop_event.is_set():
                 return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx - 1}."}
             if time.time() >= self._deadline:
                 return {"status": "done", "summary": f"Đã hết giới hạn thời gian ({self._time_limit_sec}s) tại bước {step_idx - 1}."}
+
+            holds = self._holds
+            if not await self._smart_stop(emit, current_snapshot):
+                return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx - 1}."}
+            if self._holds != holds:
+                current_snapshot = await self._reread(cdp_client, current_snapshot)
 
             await emit({"type": "status", "status": "running", "message": f"Bước {step_idx}: Chrome CDP đang đọc DOM..."})
 
@@ -1154,6 +1290,13 @@ class AgentEngine:
             if same_action_streak >= 3:
                 return {"status": "replan", "reason": f"Thao tác {atype} bị lặp 3 lần không tiến triển."}
 
+            locked = await self._red_lock(emit, step_idx, action, thought, history_lines, current_snapshot)
+            if locked is not None:
+                if not locked:
+                    return self._locked_outcome(step_idx)
+                current_snapshot = await self._reread(cdp_client, current_snapshot)
+                continue
+
             action_desc = describe_action(action)
             verdict = await self._request_approval_if_needed(
                 autonomy_mode=autonomy_mode,
@@ -1233,12 +1376,22 @@ class AgentEngine:
         same_action_sig = ""
         same_action_streak = 0
 
-        for step_idx in range(1, max_steps + 1):
+        batch, step_idx = max_steps, 0
+
+        while True:
+            step_idx += 1
+            if step_idx > max_steps:
+                if not await self._more_steps(emit, max_steps):
+                    break
+                max_steps += batch
             await self._wait_if_paused(emit)
             if self._stop_event.is_set():
                 return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx - 1}."}
             if time.time() >= self._deadline:
                 return {"status": "done", "summary": f"Đã hết giới hạn thời gian ({self._time_limit_sec}s) tại bước {step_idx - 1}."}
+
+            if not await self._smart_stop(emit):
+                return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx - 1}."}
 
             await emit({"type": "status", "status": "running", "message": f"Bước {step_idx}: Vision đang quan sát màn hình..."})
             screenshot_b64, sw, sh = await asyncio.to_thread(capture_screen_base64)
@@ -1283,6 +1436,15 @@ class AgentEngine:
             action = decision.get("action") or {}
             atype = action.get("type", "unknown")
 
+            if atype == "need_human":
+                history_lines.append(f"Bước {step_idx}: Gặp bước xác minh trên màn hình.")
+                if not self.store.config["settings"].get("smart_stop_captcha", True):
+                    return {"status": "replan", "reason": "Gặp bước xác minh, cần tìm cách khác."}
+                if not await self._ask_for_captcha(emit):
+                    return self._locked_outcome(step_idx)
+                history_lines.append("Người dùng đã tự xác minh xong.")
+                continue
+
             if atype == "switch_to_cdp":
                 reason = action.get("reason") or thought or "Chuyển về đọc DOM cho nhanh"
                 return {"status": "switch", "next_mode": "browser_cdp", "reason": reason}
@@ -1301,6 +1463,12 @@ class AgentEngine:
 
             if same_action_streak >= 3:
                 return {"status": "replan", "reason": f"Vision lặp lại thao tác {atype} 3 lần không đổi."}
+
+            locked = await self._red_lock(emit, step_idx, action, thought, history_lines)
+            if locked is not None:
+                if not locked:
+                    return self._locked_outcome(step_idx)
+                continue
 
             action_desc = describe_action(action)
             verdict = await self._request_approval_if_needed(

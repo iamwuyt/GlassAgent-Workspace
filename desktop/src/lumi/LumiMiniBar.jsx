@@ -66,10 +66,10 @@ export default function LumiMiniBar({ run, look, light, mood, canPause, exiting,
   const [orb, setOrb] = useState(false);
   const [face, setFace] = useState(() => localStorage.getItem(FACE_KEY) !== 'off');
   const boxRef = useRef(null);
-  const { status, approval, steps } = run;
+  const { status, approval, guard, steps } = run;
   const quota = approval ? null : run.problem?.paused ? { title: run.problem.title, body: run.problem.body } : run.quota ? { title: 'Nguồn AI đang tạm hết lượt', body: run.quota.message } : null;
   const paused = status === 'paused_user';
-  const asking = Boolean(approval || quota);
+  const asking = Boolean(approval || quota || guard);
   const small = orb && !asking; // có việc cần hỏi thì luôn mở thẻ ra
 
   useEffect(() => {
@@ -86,7 +86,7 @@ export default function LumiMiniBar({ run, look, light, mood, canPause, exiting,
     return !v;
   });
 
-  const title = approval ? STATE.waiting_approval : quota ? STATE.paused_quota : STATE[status] || (steps.length ? 'Đã xong việc' : 'Lumi sẵn sàng');
+  const title = guard ? guard.title : approval ? STATE.waiting_approval : quota ? STATE.paused_quota : STATE[status] || (steps.length ? 'Đã xong việc' : 'Lumi sẵn sàng');
   const rows = steps.length ? steps.slice(asking ? -1 : -2) : [{ id: 'ready', title: 'Sẵn sàng nhận việc', desc: 'Bấm Lumi để thu nhỏ, kéo viền vòng để di chuyển.', done: true }];
   const time = clock(run.remaining);
   const size = small ? 104 : 136;
@@ -108,7 +108,7 @@ export default function LumiMiniBar({ run, look, light, mood, canPause, exiting,
               <strong>{title}</strong>
               <span className="no-drag">
                 <button type="button" aria-pressed={face} onClick={toggleFace} title={face ? 'Chỉ hiện đồng hồ' : 'Hiện nét mặt Lumi'} aria-label="Nét mặt Lumi"><FaceIcon /></button>
-                {canPause && (status === 'running' || paused) && (
+                {canPause && !guard && (status === 'running' || paused) && (
                   <button type="button" onClick={paused ? onResume : onPause} title={paused ? 'Tiếp tục' : 'Tạm dừng'} aria-label={paused ? 'Tiếp tục' : 'Tạm dừng'}>
                     {paused ? <Play size={10} fill="currentColor" /> : <Pause size={10} fill="currentColor" />}
                   </button>
@@ -117,7 +117,7 @@ export default function LumiMiniBar({ run, look, light, mood, canPause, exiting,
                 <button type="button" onClick={onStop} title="Dừng ngay (Ctrl+Alt+K)" aria-label="Dừng ngay"><Square size={9} fill="currentColor" /></button>
               </span>
             </div>
-            {rows.map((s) => (
+            {!guard && rows.map((s) => (
               <div key={s.id} className={`lumi-mini-step ${s.done ? 'done' : ''}`}>
                 <div><b>{s.title}</b><time>{s.stamp}</time></div>
                 <p title={s.desc}>{s.desc}</p>
@@ -139,6 +139,15 @@ export default function LumiMiniBar({ run, look, light, mood, canPause, exiting,
                 <div>
                   <button type="button" className="main" onClick={onResumeQuota}>Tiếp tục</button>
                   <button type="button" onClick={onExpand}>Mở để đổi key</button>
+                </div>
+              </div>
+            )}
+            {guard && (
+              <div className="lumi-mini-ask" data-testid="lumi-guard">
+                <p>{guard.body}</p>
+                <div>
+                  <button type="button" className="main" onClick={onResume}>Tiếp tục</button>
+                  <button type="button" onClick={onStop}>Dừng</button>
                 </div>
               </div>
             )}

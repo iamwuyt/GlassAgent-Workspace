@@ -17,6 +17,9 @@ fake_llm.install()
 import uvicorn  # noqa: E402
 
 import main  # noqa: E402
+import voice_input  # noqa: E402
+
+voice_input.transcribe = fake_llm.fake_transcribe
 
 if __name__ == "__main__":
     uvicorn.run(main.app, host="127.0.0.1", port=int(os.environ.get("GLASS_PORT", "8765")), log_level="warning")

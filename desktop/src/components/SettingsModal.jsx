@@ -33,6 +33,7 @@ import { api } from '../services/api';
 import BackupRestoreCard from './BackupRestoreCard';
 import MobileBridgeCard from './MobileBridgeCard';
 import UpdateCard from './UpdateCard';
+import SafetyCard from './SafetyCard';
 import KeyRolesCard from './KeyRolesCard';
 import DailyPlaybooksCard from './DailyPlaybooksCard';
 import { effectiveMaterial, getSystemInfo, supportsSeeThroughGlass } from '../utils/system';
@@ -1097,6 +1098,8 @@ export default function SettingsModal({
                   </div>
                 </div>
               </div>
+
+              <SafetyCard settings={config.settings} onChange={handleSettingPatch} />
 
               <div className="s-card">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 600, fontSize: 13 }}>

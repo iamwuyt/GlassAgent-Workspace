@@ -23,8 +23,8 @@ async function request(path, options = {}) {
   const token = getAuthToken();
   const authHeader = token ? { 'X-Glass-Token': token } : {};
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...authHeader, ...(options.headers || {}) },
     ...options,
+    headers: { 'Content-Type': 'application/json', ...authHeader, ...(options.headers || {}) },
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -55,6 +55,7 @@ const forSession = (sid) => (sid ? `?session_id=${encodeURIComponent(sid)}` : ''
 
 export const api = {
   getRunLog: (sid) => request(`/api/sessions/${encodeURIComponent(sid)}/log`),
+  transcribe: (wav) => request('/api/voice/transcribe', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav }),
   health: () => request('/api/health'),
   getThemeMedia: () => request('/api/media/themes'),
   listGalleryImages: () => request('/api/gallery/images'),

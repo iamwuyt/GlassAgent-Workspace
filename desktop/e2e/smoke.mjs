@@ -38,7 +38,7 @@ async function step(name, fn) {
   }
 }
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
 const pageErrors = [];
 page.on('pageerror', (e) => pageErrors.push(e.message));
@@ -633,6 +633,53 @@ try {
     await page.locator('.lumi-loglist button', { hasText: 'Dọn thư mục' }).click();
     await page.getByRole('dialog', { name: 'Nhật ký Agent' }).getByText('Lượt chạy đã xong').waitFor();
     await page.keyboard.press('Escape');
+  });
+
+  await step('Tầng Đỏ khóa cứng, làm tay xong thì chạy tiếp; công tắc Smart Stop được lưu', async () => {
+    await api('/api/settings', { method: 'PUT', body: JSON.stringify({ auto_minimize_to_pill: false }) });
+    await page.waitForTimeout(700);
+    await newChat();
+    await setMode('Agent');
+    await page.locator('textarea').first().fill('Trả tiền đơn hàng #khoa-do');
+    await page.getByTitle('Gửi lệnh').click();
+    const dock = page.locator('.lumi-dock.held');
+    await dock.getByText('Lumi không tự làm bước này').waitFor();
+    await page.waitForTimeout(500);
+    await shot('17-khoa-do');
+    await page.getByTitle('Thu nhỏ sang thanh Mini-Bar nổi').click();
+    const guard = page.getByTestId('lumi-guard');
+    await guard.waitFor();
+    await page.waitForTimeout(500);
+    await shot('18-mini-khoa-do');
+    await guard.getByRole('button', { name: 'Tiếp tục' }).click();
+    await page.getByTestId('lumi-mini').waitFor({ state: 'detached', timeout: 15000 });
+    await page.getByText('Bạn đã nhập thẻ, mình làm nốt').first().waitFor();
+
+    await page.waitForTimeout(900);
+    await openSettings('Chế độ và An toàn');
+    const card = page.getByTestId('safety-card');
+    await card.scrollIntoViewIfNeeded();
+    await card.getByLabel('Đủ số bước tối đa').click(); // ô tích đổi sau khi backend lưu xong
+    await page.waitForTimeout(400);
+    await shot('19-an-toan');
+    assert.equal((await api('/api/config')).settings.smart_stop_target, true);
+    await page.keyboard.press('Escape');
+  });
+
+  await step('Giữ nút gửi để nói: lời nói vào ô nhập, chưa tự gửi', async () => {
+    await newChat();
+    const box = page.locator('textarea').first();
+    await box.fill('');
+    await page.getByTestId('lumi-send').hover();
+    await page.mouse.down();
+    await page.locator('.send-btn.listening').waitFor();
+    await page.waitForTimeout(1200);
+    await shot('20-dang-nghe');
+    await page.mouse.up();
+    await page.waitForFunction(() => document.querySelector('textarea').value === 'Mở lịch hôm nay');
+    assert.equal(await page.locator('.send-btn.stopping').count(), 0);
+    await page.getByTitle('Gửi lệnh').click();
+    await page.getByText('Mở lịch hôm nay').first().waitFor();
   });
 
   await step('Không có lỗi JavaScript trong suốt phiên', async () => {

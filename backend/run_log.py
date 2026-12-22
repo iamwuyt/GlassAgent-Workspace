@@ -68,7 +68,7 @@ def _detail(action: Dict[str, Any]) -> Dict[str, Any]:
     return detail
 
 
-def _title(action: Dict[str, Any]) -> str:
+def title_of(action: Dict[str, Any]) -> str:
     atype = action.get("type")
     if atype in TYPING:
         where = f" vào ô #{action.get('element_id')}" if atype == "cdp_type" else ""
@@ -109,7 +109,7 @@ class RunLog:
         self._count += 1
         entry: Dict[str, Any] = {
             "kind": "step", "n": self._count, "ts": int(time.time() * 1000), "tier": tier, "status": status, "ms": ms,
-            "title": title or _title(action or {}),
+            "title": title or title_of(action or {}),
         }
         if action:
             entry["action"] = action.get("type", "")
@@ -117,7 +117,7 @@ class RunLog:
         typed = bool(action and action.get("type") in TYPING)
         if thought and not typed:
             entry["thought"] = thought.strip()[:300]
-        if result and (not typed or status == "error"):
+        if result and (not typed or status in ("error", "paused")):
             entry["result"] = result.strip()[:300]
         written.append(entry)
         for item in written:
