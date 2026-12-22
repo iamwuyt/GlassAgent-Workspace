@@ -4143,3 +4143,21 @@ main.hero.has-messages .card { width: 100%; }
   color: var(--p-6ee7b7, #6ee7b7);
   border: 1px solid rgba(52, 211, 153, 0.4);
 }
+
+/* ---------- Cầu nối điện thoại: tường lửa chặn cổng, nhập tay bằng mã PIN ---------- */
+.s-card.lan-doctor { flex-direction: row; align-items: center; gap: 16px; }
+.lan-doctor-face { flex-shrink: 0; }
+.lan-doctor-main { flex: 1; min-width: 0; }
+.lan-doctor h3 { margin: 0 0 4px; font-size: 14.5px; font-weight: 700; }
+.lan-doctor p { margin: 0; font-size: 12.5px; line-height: 1.5; color: rgb(var(--ink, 255 255 255) / .78); }
+.lan-doctor dl { margin: 10px 0; padding: 4px 12px; border-radius: 12px; font-size: 12.5px; background: rgb(var(--ink, 255 255 255) / .05); border: 1px solid rgb(var(--ink, 255 255 255) / .1); }
+.lan-doctor dl > div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
+.lan-doctor dd { margin: 0; font-weight: 600; text-align: right; color: rgb(var(--ink, 255 255 255) / .7); }
+.lan-doctor dd.ok { color: var(--p-34d399, #34d399); }
+.lan-doctor dd.bad { color: var(--p-fdba74, #fdba74); }
+.lan-doctor p.lan-doctor-note { margin-bottom: 9px; color: var(--p-fdba74, #fdba74); }
+.lan-doctor-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.lan-doctor pre { margin: 10px 0 0; padding: 9px 12px; border-radius: 10px; font-size: 11px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: rgb(var(--ink, 255 255 255) / .78); background: rgb(var(--ink, 255 255 255) / .05); }
+.pin-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-top: 9px; border-top: 1px solid rgb(var(--ink, 255 255 255) / .1); }
+.pin-values { display: flex; gap: 18px; margin-top: 3px; font-size: 17px; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) { .s-card.lan-doctor { flex-direction: column; } .lan-doctor-main { width: 100%; } }

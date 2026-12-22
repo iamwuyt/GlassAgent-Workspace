@@ -268,7 +268,7 @@ function createWindow() {
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url && (url.startsWith('http://') || url.startsWith('https://'))) {
+    if (url && (url.startsWith('http://') || url.startsWith('https://') || url === 'ms-settings:network-status')) {
       shell.openExternal(url);
     }
     return { action: 'deny' };

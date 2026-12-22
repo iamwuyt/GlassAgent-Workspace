@@ -115,6 +115,19 @@ Thời gian (`ts`, `timestamp`, `serverTime`) luôn là **epoch mili giây** (s�
 - Người dùng có thể dán chuỗi JSON này bằng tay thay cho quét.
 - Token chỉ đổi khi bấm "Tạo mã mới" trên PC; lúc đó mọi điện thoại đang kết nối bị đóng `4401`.
 
+### 2.1b. Nhập tay địa chỉ và mã PIN (khi không quét được QR)
+
+PC chỉ có mã PIN khi người dùng bấm **Tạo mã PIN** trong tab Kết nối điện thoại: 6 số, hết hạn sau 10 phút, dùng một lần, sai 5 lần thì bỏ. Điện thoại nhận địa chỉ `IP:cổng`, mở `wss://IP:(cổng+2)/mobile-bridge` rồi gửi gói đầu tiên:
+
+```json
+{"type":"pin_hello","payload":{"pin":"482910","deviceName":"SM-S918B"}}
+```
+
+PC trả `pin_ok` với `payload` đúng bằng nội dung mã QR ở 2.1 rồi đóng `1000`. Lỗi thì trả `auth_error {message}` rồi đóng `4401`; hiện nguyên `message` cho người dùng.
+
+- Lúc này điện thoại chưa biết `fp`, nên chấp nhận chứng chỉ bất kỳ **chỉ cho kết nối đổi PIN này**, và phải so `fp` nhận được với chứng chỉ vừa thấy: khác nhau thì bỏ kết quả. Mọi kết nối sau đó ghim `fp` như thường.
+- Qua cổng thường (`ws://`) PC luôn từ chối.
+
 ### 2.2. Tìm PC bằng UDP broadcast
 
 **Android → PC** (PR A#4, UDP tới cổng `port+1` của các địa chỉ: `255.255.255.255`, broadcast của mọi card mạng đang bật trên điện thoại, và `a.b.c.255` đoán từ từng IP trong QR):

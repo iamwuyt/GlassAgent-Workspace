@@ -196,6 +196,9 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(patch),
     }),
+  mobileDoctor: () => request('/api/mobile/doctor'),
+  mobileOpenPort: () => request('/api/mobile/doctor/open-port', { method: 'POST' }),
+  mobileNewPin: () => request('/api/mobile/pin', { method: 'POST' }),
   regenerateMobileToken: () => request('/api/mobile/token/regenerate', { method: 'POST' }),
   mobileSend: (type, payload = {}, deviceId = null) =>
     request('/api/mobile/send', {

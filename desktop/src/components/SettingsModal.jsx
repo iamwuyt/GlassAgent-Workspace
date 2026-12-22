@@ -1236,7 +1236,7 @@ export default function SettingsModal({
               }}
             />
           )}
-          {tab === 'mobile' && <MobileBridgeCard playbooks={playbooks} onConfigChange={onConfigChange} />}
+          {tab === 'mobile' && <MobileBridgeCard playbooks={playbooks} onConfigChange={onConfigChange} lightInk={config.settings.theme_pack === 'lumi' ? lumi.lightInk : null} />}
 
           {tab === 'keyroles' && <KeyRolesCard config={config} onPatch={handleSettingPatch} />}
           {tab === 'update' && <UpdateCard />}

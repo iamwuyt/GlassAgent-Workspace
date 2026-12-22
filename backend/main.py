@@ -28,6 +28,7 @@ import key_roles
 from llm_providers import MultiProviderLLM, fetch_provider_models_detailed, test_api_connection
 from mcp_manager import MCPManager
 import key_sync
+import lan_doctor
 from mobile_bridge import OUTBOUND_TYPES, MobileBridge, StatusFn
 from scheduler import AgentScheduler
 import skill_sync
@@ -1147,6 +1148,31 @@ async def api_mobile_settings(body: MobileSettingsBody) -> Dict[str, Any]:
 @app.post("/api/mobile/token/regenerate")
 async def api_mobile_regenerate_token() -> Dict[str, Any]:
     return await _require_bridge().regenerate_token()
+
+
+@app.post("/api/mobile/pin")
+async def api_mobile_pin() -> Dict[str, Any]:
+    return _require_bridge().new_pin()
+
+
+@app.get("/api/mobile/doctor")
+async def api_mobile_doctor() -> Dict[str, Any]:
+    """Kiểm tra mạng và tường lửa Windows cho cổng của cầu nối."""
+    bridge = _require_bridge()
+    return await asyncio.to_thread(lan_doctor.check, bridge.port, bridge.pairing()["host"])
+
+
+@app.post("/api/mobile/doctor/open-port")
+async def api_mobile_open_port() -> Dict[str, Any]:
+    """Người dùng bấm nút mở cổng: Windows hỏi quyền quản trị rồi mới thêm quy tắc, chỉ cho mạng Riêng."""
+    bridge = _require_bridge()
+    if sys.platform != "win32":
+        raise HTTPException(status_code=400, detail="Chỉ cần mở cổng trên Windows.")
+    try:
+        await asyncio.to_thread(lan_doctor.open_port, bridge.port)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return await api_mobile_doctor()
 
 
 @app.post("/api/mobile/send")

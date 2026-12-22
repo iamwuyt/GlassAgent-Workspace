@@ -57,6 +57,8 @@ MAX_CLIPBOARD_CHARS = 100_000
 MAX_CAMERA_B64 = 4 * 1024 * 1024
 KEY_SYNC_TIMEOUT_SEC = 15.0
 SEND_TIMEOUT_SEC = 8.0
+PIN_TTL_SEC = 600.0
+PIN_MAX_TRIES = 5
 CLOSE_REPLACED = 4409
 INSECURE_KEYS = "Kết nối này chưa mã hóa nên không gửi API key. Hãy cập nhật app GlassAgent trên điện thoại rồi kết nối lại."
 
@@ -298,6 +300,7 @@ class MobileBridge:
         self.tls_error = ""
         self._tls_server = None
         self._tls_task: Optional[asyncio.Task] = None
+        self.pin: Optional[Dict[str, Any]] = None  # mã PIN nhập tay đang hiện trên màn hình PC
         self.hub = Hub(self)
         self.files = FileTransfers(self)
         self.app = self._build_app()
@@ -355,6 +358,39 @@ class MobileBridge:
         qr_json = json.dumps(qr, ensure_ascii=False, separators=(",", ":"))
         return {"hosts": hosts, "host": host, "qr": qr, "qr_json": qr_json, "qr_svg": make_qr_svg(qr_json) if host else ""}
 
+    # ---------- ghép nối bằng địa chỉ và mã PIN, khi không quét được QR ----------
+    def new_pin(self) -> Dict[str, Any]:
+        self.pin = {"code": f"{secrets.randbelow(1_000_000):06d}", "expires_at": time.time() + PIN_TTL_SEC, "tries": 0}
+        return {"code": self.pin["code"], "expires_at": self.pin["expires_at"]}
+
+    def live_pin(self) -> Optional[Dict[str, Any]]:
+        if self.pin and time.time() >= self.pin["expires_at"]:
+            self.pin = None
+        return {"code": self.pin["code"], "expires_at": self.pin["expires_at"]} if self.pin else None
+
+    async def _pair_by_pin(self, ws: WebSocket, code: str, device: str) -> None:
+        """Đổi mã PIN lấy mã ghép nối đầy đủ. Mỗi PIN dùng một lần, sai 5 lần thì bỏ, chỉ nhận qua kết nối mã hóa."""
+        async def refuse(text: str) -> None:
+            await ws.send_text(_frame("auth_error", {"message": text}))
+            await ws.close(code=4401)
+
+        with contextlib.suppress(Exception):
+            if ws.url.scheme != "wss":
+                return await refuse("Mã PIN chỉ dùng được qua kết nối mã hóa. Hãy cập nhật app trên điện thoại.")
+            if not self.live_pin():
+                return await refuse("Mã PIN đã hết hạn. Bấm Tạo mã PIN trên PC để lấy mã mới.")
+            if not secrets.compare_digest(re.sub(r"\D", "", code), self.pin["code"]):
+                self.pin["tries"] += 1
+                if self.pin["tries"] >= PIN_MAX_TRIES:
+                    self.pin = None
+                    return await refuse("Sai mã PIN quá nhiều lần. Bấm Tạo mã PIN trên PC để lấy mã mới.")
+                return await refuse("Sai mã PIN. Hãy xem lại 6 số đang hiện trên PC.")
+            self.pin = None
+            await ws.send_text(_frame("pin_ok", self.pairing()["qr"]))
+            await ws.close(code=1000)
+            await self._emit_log(f"{device or 'Điện thoại'} đã ghép nối bằng mã PIN")
+            await self._emit_status()
+
     def tls_info(self) -> Dict[str, Any]:
         return {"tlsPort": self.tls_port, "fp": self.tls.fingerprint} if self.tls and self.tls_port else {}
 
@@ -369,6 +405,7 @@ class MobileBridge:
             "tls_error": self.tls_error,
             "pc_name": self.pc_name(),
             "settings": pub,
+            "pin": self.live_pin(),
             "clients": [c.public() for c in self.clients.values()],
             "camera": {"ts": self.latest_camera["ts"], "device_id": self.latest_camera["device_id"]} if self.latest_camera else None,
             **self.pairing(),
@@ -615,6 +652,9 @@ class MobileBridge:
             return
         payload = msg.get("payload") if isinstance(msg, dict) else None
         payload = payload if isinstance(payload, dict) else {}
+        if isinstance(msg, dict) and msg.get("type") == "pin_hello":
+            await self._pair_by_pin(ws, str(payload.get("pin") or ""), str(payload.get("deviceName") or "")[:80])
+            return
         tok = str(payload.get("token") or "")
         if msg.get("type") != "auth_hello" or not tok or not secrets.compare_digest(tok, self.token):
             with contextlib.suppress(Exception):

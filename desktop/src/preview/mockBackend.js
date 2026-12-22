@@ -130,6 +130,19 @@ function ensureSession(id) {
   }
   return s;
 }
+function lanDoctor() {
+  const kind = params.get('lan');
+  const rule = 'netsh advfirewall firewall add rule name="GlassAgent LAN 3777" dir=in action=allow';
+  return {
+    supported: Boolean(kind),
+    port: 3777,
+    network: kind === 'public' ? 'public' : 'private',
+    network_name: 'Home_5G',
+    firewall: kind === 'firewall' && !db.lanFixed ? 'blocked' : 'open',
+    commands: [`${rule} protocol=TCP localport=3777,3779 profile=private`, `${rule} protocol=UDP localport=3778 profile=private`],
+  };
+}
+
 function pushMsg(sid, msg) {
   const s = ensureSession(sid);
   s.messages.push(msg);
@@ -317,10 +330,21 @@ const routes = [
     agent.resumeQuota();
     return { ok: true };
   }],
-  ['GET', /^\/api\/mobile\/status$/, () => ({ ...db.mobile, clients: db.mobile.clients.map((c) => ({ ...c, last_seen: nowSec() - 3 })) })],
+  ['GET', /^\/api\/mobile\/status$/, () => ({ ...db.mobile, clients: (params.get('lan') ? [] : db.mobile.clients).map((c) => ({ ...c, last_seen: nowSec() - 3 })) })],
   ['PUT', /^\/api\/mobile\/settings$/, (_m, body) => {
     db.mobile.settings = { ...db.mobile.settings, ...(body || {}) };
     return { ok: true, ...db.mobile };
+  }],
+  // ?lan=firewall | public để xem thẻ báo lỗi cầu nối
+  ['GET', /^\/api\/mobile\/doctor$/, () => lanDoctor()],
+  ['POST', /^\/api\/mobile\/doctor\/open-port$/, async () => {
+    await sleep(900);
+    db.lanFixed = true;
+    return lanDoctor();
+  }],
+  ['POST', /^\/api\/mobile\/pin$/, () => {
+    db.mobile.pin = { code: String(Math.floor(Math.random() * 1e6)).padStart(6, '0'), expires_at: nowSec() + 600 };
+    return db.mobile.pin;
   }],
   ['POST', /^\/api\/mobile\/token\/regenerate$/, () => {
     db.mobile.qr.token = uid() + uid();
