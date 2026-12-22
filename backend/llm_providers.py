@@ -216,7 +216,7 @@ def _raise_for_provider_error(provider: str, model: str, status_code: int, body:
     """Map an HTTP error from any provider to the exception classes the rotator understands."""
     label = "Gemini" if provider == "gemini" else ("Anthropic" if provider == "anthropic" else provider)
     if _is_quota_error(status_code, body):
-        raise QuotaLimitError(provider, f"{label} hết hạn mức/rate limit: {body[:220]}")
+        raise QuotaLimitError(provider, f"{label} hết hạn mức/rate limit: {body[:900]}")
     if (provider == "gemini" and _gemini_auth_error(status_code, body)) or status_code in (401, 403):
         raise ProviderAuthError(f"{label} key không hợp lệ ({status_code}): {body[:220]}")
     if status_code == 400 and "tool_use_failed" in body:
@@ -1132,14 +1132,31 @@ def _is_hard_quota_error(err_text: str) -> bool:
     return any(m in low for m in hard_markers)
 
 
+_RETRY_MARKER = re.compile(r"(?:retry[\s_-]*after|retry[\s_-]*delay|retry in|try again in)[\s\"':=]*", re.I)
+_DURATION_PART = re.compile(
+    r"\s*(\d+(?:\.\d+)?)\s*(?:(ms|milliseconds?|d(?:ays?)?|h(?:ours?|rs?)?|m(?:in(?:ute)?s?)?|s(?:ec(?:ond)?s?)?)(?![a-z]))?",
+    re.I,
+)
+_UNIT_SEC = {"d": 86400.0, "h": 3600.0, "m": 60.0, "s": 1.0}
+
+
 def _extract_retry_after_sec(err_text: str, default_sec: float) -> float:
-    m = re.search(r"(?:retry[\s_-]*after|retry in|try again in)\s*[:=]?\s*(\d+(?:\.\d+)?)\s*s?", err_text or "", re.I)
-    if m:
-        try:
-            return max(2.0, min(15.0, float(m.group(1)) + 0.5))
-        except Exception:
-            pass
-    return default_sec
+    """Số giây nhà cung cấp bảo chờ, vd "try again in 7m12.5s", "retry in 34.07s", "retry-after: 20"."""
+    text = err_text or ""
+    marker = _RETRY_MARKER.search(text)
+    part = _DURATION_PART.match(text, marker.end()) if marker else None
+    if not part:
+        return default_sec
+    total = 0.0
+    while part:
+        unit = (part.group(2) or "s").lower()
+        total += float(part.group(1)) * (0.001 if unit.startswith(("ms", "mil")) else _UNIT_SEC[unit[0]])
+        part = _DURATION_PART.match(text, part.end())
+    return max(1.0, total + 0.5)
+
+
+# Key bị nhà cung cấp chặn lâu hơn mức này thì không ngồi chờ: báo hết hạn mức để người dùng thêm key.
+MAX_COOLDOWN_WAIT_SEC = 65.0
 
 
 class MultiProviderLLM:
@@ -1147,6 +1164,17 @@ class MultiProviderLLM:
         self.store = store
         self._last_key_call: Dict[str, float] = {}
         self.limiter = rate_limiter.RateLimiter()
+        # "provider:key_id:model" -> thời điểm dùng lại được sau khi nhà cung cấp báo 429
+        self._cooldown_until: Dict[str, float] = {}
+
+    def _start_cooldown(self, provider: str, key_id: Any, model: str, wait_sec: float) -> None:
+        self._cooldown_until[f"{provider}:{key_id}:{model}"] = self.limiter.clock() + wait_sec
+
+    def _cooldown_wait(self, provider: str, key_id: Any, model: str) -> float:
+        return max(0.0, self._cooldown_until.get(f"{provider}:{key_id}:{model}", 0.0) - self.limiter.clock())
+
+    def clear_cooldowns(self) -> None:
+        self._cooldown_until.clear()
 
     def _rpm_wait(self, provider: str, key_id: Any) -> float:
         rpm = key_roles.rpm_for(self.store.config, provider, key_id)
@@ -1170,22 +1198,35 @@ class MultiProviderLLM:
         if slot > now:
             await asyncio.sleep(slot - now)
 
-    async def _acquire(self, keys: List[Tuple[str, Dict[str, Any]]], min_interval: float = 1.6) -> int:
+    async def _acquire(
+        self,
+        keys: List[Tuple[str, Dict[str, Any]]],
+        min_interval: float = 1.6,
+        models: Optional[List[str]] = None,
+    ) -> int:
         """Chọn key đầu tiên còn lượt gọi trong phút này và giữ 1 lượt; trả về vị trí của key.
 
         Mọi key đều chạm giới hạn thì chờ tới khi có key hồi lượt. Key đã báo hết hạn mức chỉ được chọn khi
         nó đứng đầu danh sách hoặc không còn key nào khác, để không gọi hụt trong lúc các key tốt đang chờ.
+        Có `models` (model của từng key) thì key vừa bị nhà cung cấp báo 429 cũng được bỏ qua tới khi hết hạn chờ.
         """
         waiting = False
         try:
             while True:
                 waits = [self._rpm_wait(p, k.get("id")) for p, k in keys]
+                cooldowns = [0.0] * len(keys)
+                if models:
+                    cooldowns = [self._cooldown_wait(p, k.get("id"), m) for (p, k), m in zip(keys, models)]
+                    waits = [max(w, c) for w, c in zip(waits, cooldowns)]
                 good = [i for i, (_p, k) in enumerate(keys) if k.get("status") != "quota_exceeded"]
                 candidates = sorted({0, *good}) if good else list(range(len(keys)))
                 ready = next((i for i in candidates if waits[i] <= 0), None)
                 if ready is not None:
                     break
                 soonest = min(candidates, key=lambda i: waits[i])
+                if cooldowns[soonest] > MAX_COOLDOWN_WAIT_SEC:
+                    ready = soonest  # chờ quá lâu: cứ gọi thử để nhận lỗi hạn mức ngay
+                    break
                 if not waiting:
                     waiting = True
                     provider, entry = keys[soonest]
@@ -1195,6 +1236,7 @@ class MultiProviderLLM:
                         "key_label": entry.get("label") or entry.get("id"),
                         "rpm": key_roles.rpm_for(self.store.config, provider, entry.get("id")),
                         "wait_sec": waits[soonest],
+                        "cooldown": cooldowns[soonest] >= waits[soonest],
                     })
                 # Chờ từng nhịp ngắn để nhận ngay giới hạn mới nếu người dùng đổi trong Cài đặt
                 await asyncio.sleep(max(0.05, min(1.0, waits[soonest])))
@@ -1431,6 +1473,7 @@ class MultiProviderLLM:
         max_rounds = 2 if auto_rotate else 1
         last_quota_err: Optional[QuotaLimitError] = None
         last_err: Optional[Exception] = None
+        soft_limit_hits: Dict[Tuple[str, Any, str], int] = {}
 
         for round_idx in range(max_rounds):
             if round_idx > 0:
@@ -1442,7 +1485,7 @@ class MultiProviderLLM:
                 pending = [a for a in pending if a[0] not in skipped_providers]
                 if not pending:
                     break
-                picked = await self._acquire([(p, k) for p, _m, k in pending])
+                picked = await self._acquire([(p, k) for p, _m, k in pending], models=[m for _p, m, _k in pending])
                 provider, model, key_entry = pending.pop(picked)
                 this_key = [(provider, key_entry)]
                 others_left = any(a[0] != provider or a[2]["id"] != key_entry["id"] for a in pending)
@@ -1455,20 +1498,7 @@ class MultiProviderLLM:
                 api_key = key_entry["key"]
                 started = time.perf_counter()
                 try:
-                    text = ""
-                    for rpm_attempt in range(3):
-                        if rpm_attempt > 0:
-                            await self._acquire(this_key)
-                        try:
-                            text = await _attempt(provider, api_key, model)
-                            break
-                        except QuotaLimitError as qerr:
-                            if rpm_attempt < 2 and not _is_hard_quota_error(str(qerr)):
-                                wait_s = _extract_retry_after_sec(str(qerr), 4.0 * (rpm_attempt + 1))
-                                await asyncio.sleep(wait_s)
-                                if self.has_capacity(provider, key_id) or not others_left:
-                                    continue
-                            raise
+                    text = await _attempt(provider, api_key, model)
                     return text, _success(provider, key_entry, model, started)
                 except QuotaLimitError as qerr:
                     if _is_hard_quota_error(str(qerr)):
@@ -1479,6 +1509,15 @@ class MultiProviderLLM:
                             last_error=str(qerr)[:200],
                         )
                     else:
+                        # 429 tạm thời: để key này nghỉ đúng số giây được báo và gọi key khác ngay.
+                        # Key được xếp lại cuối hàng, nên chỉ phải chờ khi không còn key nào rảnh.
+                        hit_key = (provider, key_id, model)
+                        hits = soft_limit_hits.get(hit_key, 0) + 1
+                        soft_limit_hits[hit_key] = hits
+                        wait_s = _extract_retry_after_sec(str(qerr), 4.0 * hits)
+                        self._start_cooldown(provider, key_id, model, wait_s)
+                        if hits < 3 and wait_s <= MAX_COOLDOWN_WAIT_SEC:
+                            pending.append((provider, model, key_entry))
                         self.store.update_api_key(
                             provider,
                             key_id,

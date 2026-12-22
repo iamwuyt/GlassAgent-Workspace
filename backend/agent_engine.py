@@ -2,16 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import datetime
 import html as html_lib
 import json
 import re
+import threading
 import urllib.parse
 
 import httpx
 import time
 import uuid
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, Iterator, List, Optional
 
 from chrome_cdp import ChromeCDPClient, format_snapshot_for_llm
 from computer_use import capture_screen_base64, describe_action, execute_action
@@ -84,7 +86,7 @@ QUY TẮC THÔNG MINH:
 
 LUÔN trả về ĐÚNG MỘT khối JSON hợp lệ:
 {
-  "thought": "Báo cáo ngắn gọn (1 câu tiếng Việt) gửi @Điều phối về kết quả vừa đọc và hướng đi tiếp",
+  "thought": "Báo cáo ngắn gọn (1 câu tiếng Việt) gửi @Điều phối về kết quả vừa đọc và hướng đi tiếp; ghi kèm số liệu cần nhớ vì kết quả đầy đủ chỉ hiện ở bước ngay sau",
   "done": false,
   "action": { ... },
   "final_answer": "Bản tổng hợp đầy đủ bằng tiếng Việt khi done = true"
@@ -124,7 +126,7 @@ QUY TẮC THÍCH ỨNG:
 
 LUÔN trả về ĐÚNG MỘT khối JSON hợp lệ:
 {
-  "thought": "Câu báo cáo ngắn gọn (1 câu tiếng Việt) gửi @Điều phối về điều bạn thấy và hướng xử lý",
+  "thought": "Câu báo cáo ngắn gọn (1 câu tiếng Việt) gửi @Điều phối về điều bạn thấy và hướng xử lý; ghi kèm số liệu cần nhớ vì kết quả đầy đủ chỉ hiện ở bước ngay sau",
   "done": false,
   "action": { ... },
   "final_answer": "Chỉ điền khi done = true"
@@ -145,8 +147,9 @@ Trả về ĐÚNG MỘT khối JSON:
 """
 
 
-def _extract_json(text: str) -> Dict[str, Any]:
-    cleaned = text.strip()
+def _parse_json(text: str) -> Optional[Dict[str, Any]]:
+    """Đọc JSON trong câu trả lời của AI; None nếu không có hoặc bị cắt giữa chừng."""
+    cleaned = (text or "").strip()
     fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, re.DOTALL)
     if fence:
         cleaned = fence.group(1)
@@ -157,17 +160,30 @@ def _extract_json(text: str) -> Dict[str, Any]:
             cleaned = cleaned[start : end + 1]
     cleaned = re.sub(r",\s*([}\]])", r"\1", cleaned)
     try:
-        parsed = json.loads(cleaned)
-        if isinstance(parsed, dict):
-            return parsed
+        parsed = json.loads(cleaned, strict=False)
     except json.JSONDecodeError:
-        pass
-    return {
-        "thought": cleaned[:300] or "Hoàn tất phản hồi.",
-        "done": True,
-        "action": {"type": "done"},
-        "final_answer": text.strip() or "Hoàn tất.",
-    }
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+HISTORY_LINE_LIMIT = 400
+HISTORY_FULL_LIMIT = 7000
+
+
+def _format_history(lines: List[str], count: int) -> str:
+    """Nhật ký đưa cho AI: kết quả dài gần nhất (nội dung tệp, đầu ra lệnh...) giữ đủ, các bước cũ rút gọn."""
+    recent = lines[-count:]
+    full_idx = next((i for i in range(len(recent) - 1, -1, -1) if len(recent[i]) > HISTORY_LINE_LIMIT), -1)
+    out = []
+    for i, line in enumerate(recent):
+        limit = HISTORY_FULL_LIMIT if i == full_idx else HISTORY_LINE_LIMIT
+        out.append(line if len(line) <= limit else line[:limit] + "… (đã rút gọn)")
+    return "\n".join(out)
+
+
+def _history_line(step_idx: int, action_desc: str, thought: str, result: str) -> str:
+    note = f" | Ghi nhận: {thought[:300]}" if thought else ""
+    return f"Bước {step_idx}: {action_desc[:200]}{note} -> {result[:6000]}"
 
 
 def _clean_html_text(raw_html: str, limit: int = 1400) -> str:
@@ -473,6 +489,10 @@ class AgentEngine:
         # chờ giới hạn lượt gọi mỗi phút (các nhánh song song có thể cùng chờ)
         self._paused_at: float = 0.0
         self._hold_count: int = 0
+        # Báo cho lệnh đang chạy ở luồng phụ dừng lại; mỗi lượt chạy có cờ riêng
+        self._cancel_actions = threading.Event()
+        # Lượt chạy theo lịch, có thể không ai ngồi trước máy
+        self._unattended: bool = False
         self._resume_event = asyncio.Event()
         self._approval_event = asyncio.Event()
         self._approval_lock = asyncio.Lock()
@@ -512,6 +532,21 @@ class AgentEngine:
                 self._deadline += max(0.0, time.time() - self._paused_at)
             self._paused_at = 0.0
 
+    @contextlib.contextmanager
+    def _clock_held_for_user(self) -> Iterator[None]:
+        """Ngừng đếm giờ trong lúc chờ người dùng duyệt hoặc thêm key.
+
+        Lượt chạy theo lịch vẫn đếm: không ai trả lời thì hết giờ phải tự dừng, để không chặn các lịch sau.
+        """
+        if self._unattended:
+            yield
+            return
+        self._hold_clock()
+        try:
+            yield
+        finally:
+            self._release_clock()
+
     def _make_rate_wait_hook(self, emit: EmitFn) -> rate_limiter.WaitHook:
         async def _hook(event: Dict[str, Any]) -> None:
             if self._stop_event.is_set():
@@ -521,18 +556,24 @@ class AgentEngine:
                 return
             self._hold_clock()
             if self.status == "running":
+                key_name = f"key {str(event['provider']).upper()} · {event['key_label']}"
+                why = (
+                    f"Nhà cung cấp đang giới hạn {key_name}"
+                    if event.get("cooldown")
+                    else f"Đã đủ {event['rpm']} lần gọi/phút của {key_name}"
+                )
                 await emit({
                     "type": "status",
                     "status": "running",
                     "message": (
-                        f"Đã đủ {event['rpm']} lần gọi/phút của key {str(event['provider']).upper()} · {event['key_label']}, "
-                        f"chờ khoảng {max(1, round(event['wait_sec']))} giây rồi chạy tiếp..."
+                        f"{why}, chờ khoảng {max(1, round(event['wait_sec']))} giây rồi chạy tiếp..."
                     ),
                 })
         return _hook
 
     async def stop(self, reason: str = "Người dùng yêu cầu dừng khẩn cấp.") -> None:
         self._stop_event.set()
+        self._cancel_actions.set()
         self._pause_event.set()
         self._paused_at = 0.0
         self._hold_count = 0
@@ -584,6 +625,7 @@ class AgentEngine:
 
     def resume_after_quota(self) -> None:
         self.store.reset_quota_statuses()
+        self.llm.clear_cooldowns()
         self._resume_event.set()
 
     async def start_run(
@@ -600,12 +642,15 @@ class AgentEngine:
         folder_path: Optional[str] = None,
         reference_images: Optional[List[Dict[str, Any]]] = None,
         aspect_ratio: str = "1:1",
+        unattended: bool = False,
     ) -> None:
         if self.status in ("running", "awaiting_approval", "paused_quota", "paused_user"):
             await emit({"type": "error", "busy": True, "message": "Agent đang chạy một tác vụ khác. Hãy dừng trước khi chạy mới."})
             return
 
         self._stop_event.clear()
+        self._cancel_actions = threading.Event()
+        self._unattended = unattended
         self._pause_event.set()
         self._paused_at = 0.0
         self._hold_count = 0
@@ -652,6 +697,7 @@ class AgentEngine:
                         }
                     )
                     self._stop_event.set()
+                    self._cancel_actions.set()
                     self._approval_decision = "deny"
                     self._approval_event.set()
                     self._resume_event.set()
@@ -743,12 +789,45 @@ class AgentEngine:
                         "detail": str(qerr)[:400],
                     }
                 )
-                await self._resume_event.wait()
+                with self._clock_held_for_user():
+                    await self._resume_event.wait()
                 if self._stop_event.is_set():
                     return None
                 self.status = "running"
                 await emit({"type": "status", "status": "running", "message": "Đã tiếp tục phiên với API key mới."})
         return None
+
+    async def _ask_json(self, *, user_prompt: str, **kwargs: Any) -> Optional[Dict[str, Any]]:
+        """Hỏi AI một câu phải trả về JSON. Trả lời bị cắt hoặc sai định dạng thì hỏi lại, cho phép dài hơn.
+
+        Kết quả có "data" = JSON đã đọc, hoặc None nếu hỏi 3 lần vẫn sai. Trả về None nếu phiên đã dừng.
+        """
+        res: Optional[Dict[str, Any]] = None
+        reminder = ""
+        for max_tokens in (1400, 3000, 4500):
+            res = await self._call_with_quota_pause(user_prompt=user_prompt + reminder, max_tokens=max_tokens, **kwargs)
+            if not res or self._stop_event.is_set():
+                return None
+            res["data"] = _parse_json(res["text"])
+            if res["data"] is not None:
+                return res
+            reminder = (
+                "\n\n[LƯU Ý] Câu trả lời trước của bạn bị cắt giữa chừng hoặc không phải JSON nên không dùng được. "
+                "Hãy trả lời lại bằng đúng 1 đối tượng JSON hoàn chỉnh theo định dạng đã yêu cầu, viết ngắn gọn, "
+                "không thêm chữ nào bên ngoài."
+            )
+        return res
+
+    @staticmethod
+    def _bad_format_outcome(step_idx: int, history_lines: List[str]) -> Dict[str, Any]:
+        history_lines.append(f"Bước {step_idx}: AI trả lời sai định dạng 3 lần liền, phải dừng.")
+        return {
+            "status": "failed",
+            "summary": (
+                f"Chưa làm xong: AI trả lời sai định dạng 3 lần liền ở bước {step_idx} nên mình đã dừng lại. "
+                "Bạn hãy chạy lại, hoặc đổi sang model khác trong Cài đặt."
+            ),
+        }
 
     async def _request_approval_if_needed(
         self,
@@ -786,7 +865,8 @@ class AgentEngine:
                     "screenshot": screenshot,
                 }
             )
-            await self._approval_event.wait()
+            with self._clock_held_for_user():
+                await self._approval_event.wait()
             if self._stop_event.is_set():
                 return "stop"
             self.status = "running"
@@ -843,7 +923,7 @@ class AgentEngine:
                 else f"Không tìm thấy MCP server: {srv_name}"
             )
             return res, None
-        res = await asyncio.to_thread(execute_action, action)
+        res = await asyncio.to_thread(execute_action, action, self._cancel_actions)
         return res, None
 
     async def _replan_from_obstacle(
@@ -861,9 +941,9 @@ class AgentEngine:
             f"Yêu cầu gốc: {user_prompt}\n"
             f"Chế độ đang bị kẹt: {current_mode}\n"
             f"Tình huống bất ngờ / Lý do kẹt: {obstacle_reason}\n"
-            f"Nhật ký các bước vừa qua:\n" + ("\n".join(history_lines[-5:]) if history_lines else "(Trống)")
+            f"Nhật ký các bước vừa qua:\n" + (_format_history(history_lines, 5) if history_lines else "(Trống)")
         )
-        res = await self._call_with_quota_pause(
+        res = await self._ask_json(
             role="coordinator",
             system_prompt=REPLAN_SYSTEM_PROMPT,
             user_prompt=replan_prompt,
@@ -871,7 +951,7 @@ class AgentEngine:
         )
         if not res:
             return {"new_mode": "abort_with_answer", "reason_vi": "Đã dừng phiên.", "new_plan": []}
-        data = _extract_json(res["text"])
+        data = res["data"] or {}
         new_mode = str(data.get("new_mode", "desktop_vision")).strip().lower()
         if new_mode not in ("browser_cdp", "desktop_vision", "abort_with_answer"):
             new_mode = "desktop_vision" if current_mode == "browser_cdp" else "browser_cdp"
@@ -934,11 +1014,11 @@ class AgentEngine:
             cdp_prompt = (
                 f"Yêu cầu gốc: {user_prompt}\n"
                 f"Quy trình dự kiến: {json.dumps(plan, ensure_ascii=False)}\n"
-                f"Lịch sử các bước:\n" + ("\n".join(history_lines[-5:]) if history_lines else "(Chưa có)")
+                f"Lịch sử các bước:\n" + (_format_history(history_lines, 5) if history_lines else "(Chưa có)")
                 + f"\n\nTRẠNG THÁI CHROME HIỆN TẠI:\n{snap_block}"
             )
 
-            res = await self._call_with_quota_pause(
+            res = await self._ask_json(
                 role="coordinator",
                 system_prompt=BROWSER_CDP_SYSTEM_PROMPT,
                 user_prompt=cdp_prompt,
@@ -950,8 +1030,10 @@ class AgentEngine:
             cdp_tag = f"{res['meta']['provider']}/{res['meta']['model']}"
             if res["meta"].get("key_role"):
                 cdp_tag += f" · key {res['meta'].get('key_label', '')}"
-            decision = _extract_json(res["text"])
-            thought = decision.get("thought", "")
+            decision = res["data"]
+            if decision is None:
+                return self._bad_format_outcome(step_idx, history_lines)
+            thought = str(decision.get("thought") or "")
 
             if decision.get("done"):
                 # Verify Gate: reject premature done right after an error when no real final_answer exists
@@ -1049,8 +1131,7 @@ class AgentEngine:
                 consecutive_errors += 1
                 result_str = f"Lỗi Chrome CDP: {exec_err}"
 
-            note_part = f" | Ghi nhận: {thought[:100]}" if thought else ""
-            history_lines.append(f"Bước {step_idx}: {action_desc} -> {result_str[:120]}{note_part}")
+            history_lines.append(_history_line(step_idx, action_desc, thought, result_str))
 
             await self._push_agent_message(
                 session_id,
@@ -1099,10 +1180,10 @@ class AgentEngine:
                 f"Yêu cầu gốc: {user_prompt}\n"
                 f"Quy trình dự kiến: {json.dumps(plan, ensure_ascii=False)}\n"
                 f"Màn hình Windows: {sw}x{sh}\n"
-                f"Lịch sử:\n" + ("\n".join(history_lines[-6:]) if history_lines else "(Chưa có bước nào)")
+                f"Lịch sử:\n" + (_format_history(history_lines, 6) if history_lines else "(Chưa có bước nào)")
             )
 
-            vision_res = await self._call_with_quota_pause(
+            vision_res = await self._ask_json(
                 role="vision",
                 system_prompt=VISION_SYSTEM_PROMPT,
                 user_prompt=vision_prompt,
@@ -1113,8 +1194,10 @@ class AgentEngine:
                 return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx}."}
 
             vis_tag = f"{vision_res['meta']['provider']}/{vision_res['meta']['model']}"
-            decision = _extract_json(vision_res["text"])
-            thought = decision.get("thought", "")
+            decision = vision_res["data"]
+            if decision is None:
+                return self._bad_format_outcome(step_idx, history_lines)
+            thought = str(decision.get("thought") or "")
 
             if decision.get("done"):
                 await self._push_agent_message(
@@ -1193,12 +1276,11 @@ class AgentEngine:
                         else f"Không tìm thấy MCP server: {srv_name}"
                     )
                 else:
-                    result_str = await asyncio.to_thread(execute_action, action)
+                    result_str = await asyncio.to_thread(execute_action, action, self._cancel_actions)
             except Exception as exec_err:
                 result_str = f"Lỗi thực thi: {exec_err}"
 
-            note_part = f" | Ghi nhận: {thought}" if thought else ""
-            history_lines.append(f"Bước {step_idx}: {action_desc} -> {result_str[:160]}{note_part}")
+            history_lines.append(_history_line(step_idx, action_desc, thought, result_str))
             agent_key = "mcp" if atype == "mcp_call" else "vision"
             agent_label = "MCP" if atype == "mcp_call" else "Vision"
             await self._push_agent_message(
@@ -1232,9 +1314,9 @@ class AgentEngine:
             pb_prompt = (
                 f"Yêu cầu gốc: {user_prompt}\n"
                 f"Chế độ hoàn thành cuối: {mode}\n"
-                f"Nhật ký thực thi:\n" + "\n".join(history_lines[-6:])
+                f"Nhật ký thực thi:\n" + _format_history(history_lines, 6)
             )
-            res = await self._call_with_quota_pause(
+            res = await self._ask_json(
                 role="coordinator",
                 system_prompt=PLAYBOOK_SYNTH_PROMPT,
                 user_prompt=pb_prompt,
@@ -1242,7 +1324,7 @@ class AgentEngine:
             )
             if not res:
                 return None
-            pb = _extract_json(res["text"])
+            pb = res["data"] or {}
             if not pb.get("should_save"):
                 return None
             return self.store.save_playbook(
@@ -1832,7 +1914,7 @@ class AgentEngine:
                             f"Khi đó mỗi nhánh trong \"subtasks\" chạy song song trên 1 key riêng, tối đa "
                             f"{key_roles.max_parallel_subtasks(self.store.config)} nhánh."
                         )
-                coord_res = await self._call_with_quota_pause(
+                coord_res = await self._ask_json(
                     role="coordinator",
                     system_prompt=COORDINATOR_SYSTEM_PROMPT,
                     user_prompt=user_prompt + mem_hint + pb_hint + kr_hint,
@@ -1841,7 +1923,7 @@ class AgentEngine:
                 if not coord_res or self._stop_event.is_set():
                     return
 
-                plan_data = _extract_json(coord_res["text"])
+                plan_data = coord_res["data"] or {}
             mode = str(plan_data.get("mode", "")).strip().lower()
             if mode not in ("direct", "browser_cdp", "parallel_subagents", "desktop_vision"):
                 mode = "direct" if plan_data.get("needs_computer_use") is False else "browser_cdp"
@@ -1923,7 +2005,7 @@ class AgentEngine:
                             agent_label=st_name,
                             max_steps_override=8,
                         )
-                        return f"[{st_name}]: {res.get('summary') or '; '.join(sub_hist[-3:])}"
+                        return f"[{st_name}]: {res.get('summary') or _format_history(sub_hist, 3)}"
                     except Exception as exc:
                         return f"[{st_name}]: Lỗi - {exc}"
                     finally:
@@ -1986,6 +2068,7 @@ class AgentEngine:
 
             history_lines: List[str] = []
             final_summary = ""
+            run_failed = False
             replan_count = 0
             max_replans = 3
 
@@ -2002,7 +2085,8 @@ class AgentEngine:
                         session_id, user_prompt, plan, autonomy_mode, history_lines, emit
                     )
 
-                if outcome["status"] == "done":
+                run_failed = outcome["status"] == "failed"
+                if outcome["status"] in ("done", "failed"):
                     final_summary = outcome.get("summary", "")
                     break
 
@@ -2045,7 +2129,7 @@ class AgentEngine:
                     synth_prompt = (
                         f"Yêu cầu gốc của người dùng: {user_prompt}\n"
                         f"Các bước và dữ liệu đã thu thập:\n"
-                        + "\n".join(history_lines[-6:])
+                        + _format_history(history_lines, 6)
                         + "\n\nHãy tổng hợp đầy đủ, rõ ràng bằng tiếng Việt kết quả tốt nhất cho người dùng (viết trực tiếp, không trả JSON)."
                     )
                     synth = await self._call_with_quota_pause(
@@ -2065,7 +2149,7 @@ class AgentEngine:
                     self.store.add_memory("preference", user_prompt[:240], source="auto")
                 except Exception:
                     pass
-            saved_pb = await self._maybe_save_learned_playbook(user_prompt, mode, history_lines, emit)
+            saved_pb = None if run_failed else await self._maybe_save_learned_playbook(user_prompt, mode, history_lines, emit)
 
             if final_summary:
                 if saved_pb:
