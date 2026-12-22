@@ -2,7 +2,10 @@
 // Chuẩn bị: backend/tests/e2e_server.py chạy ở 127.0.0.1:8765 và `vite preview` ở 127.0.0.1:5173,
 // cùng biến GLASS_AUTH_TOKEN. Chạy: node e2e/smoke.mjs
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -44,7 +47,8 @@ page.on('console', (m) => {
   if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) pageErrors.push(m.text());
 });
 await page.addInitScript((tok) => {
-  window.glassElectron = { getAuthToken: () => tok };
+  // Electron thật trả đường dẫn đầy đủ của tệp; trên trình duyệt thì ghép với thư mục tệp mẫu.
+  window.glassElectron = { getAuthToken: () => tok, getPathForFile: (f) => window.__e2eDir + '/' + f.name };
 }, TOKEN);
 
 async function shot(name) {
@@ -202,6 +206,52 @@ try {
     await page.locator('.s-card', { hasText: 'Chế độ Key API' }).locator('input[type=checkbox]').click();
     await page.waitForTimeout(500);
     assert.equal((await api('/api/config')).settings.key_roles_enabled, false);
+    await closeSettings();
+  });
+
+  await step('Chuyển ảnh, video hai chiều với điện thoại giả', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'glass-files-'));
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    writeFileSync(join(dir, 'anh-pc.png'), png);
+    await api('/api/mobile/settings', { method: 'PUT', body: JSON.stringify({ receive_dir: dir }) });
+    const st = await api('/api/mobile/status');
+    const http = `http://127.0.0.1:${st.port}`;
+    const headers = { 'X-Glass-Token': st.qr.token };
+
+    // Mở WebSocket trong trang vì Node 20 chưa có sẵn WebSocket.
+    await page.evaluate(({ port, token }) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/mobile-bridge`);
+      window.__phone = ws;
+      window.__pushed = new Promise((resolve) => {
+        ws.onmessage = (m) => {
+          const f = JSON.parse(m.data);
+          if (f.type === 'file_push') resolve(f.payload);
+        };
+      });
+      ws.onopen = () => ws.send(JSON.stringify({ type: 'auth_hello', payload: { token, deviceName: 'Pixel E2E' } }));
+    }, { port: st.port, token: st.qr.token });
+
+    await openSettings('Kết nối điện thoại');
+    const card = page.getByTestId('mobile-files');
+    await page.evaluate((d) => { window.__e2eDir = d; }, dir);
+    await page.waitForFunction(() => document.body.innerText.includes('Pixel E2E'), null, { timeout: 10000 });
+
+    await card.locator('input[type=file]').setInputFiles(join(dir, 'anh-pc.png'));
+    const push = await page.evaluate(() => window.__pushed);
+    const got = Buffer.from(await (await fetch(http + push.url, { headers })).arrayBuffer());
+    assert.ok(got.equals(png), 'ảnh tải về điện thoại khác ảnh gốc');
+    await fetch(`${http}/files/status/${push.id}`, { method: 'POST', headers, body: JSON.stringify({ state: 'done' }) });
+    await card.getByText('Đã gửi tới Pixel E2E').first().waitFor();
+
+    const video = Buffer.alloc(3_000_000, 7);
+    const up = await fetch(`${http}/files/upload?name=${encodeURIComponent('Kỳ nghỉ.mp4')}&size=${video.length}`, { method: 'POST', headers, body: video });
+    assert.equal(up.status, 200);
+    await card.getByText('Kỳ nghỉ.mp4').first().waitFor();
+    await card.getByText('Đã nhận từ').first().waitFor();
+    assert.ok(readFileSync(join(dir, 'Kỳ nghỉ.mp4')).equals(video));
+    await card.scrollIntoViewIfNeeded();
+    await shot('06-chuyen-anh-video');
+    await page.evaluate(() => window.__phone.close());
     await closeSettings();
   });
 

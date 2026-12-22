@@ -16,7 +16,7 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from fastapi.middleware.cors import CORSMiddleware
 import mimetypes
 import urllib.request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 
 from agent_engine import AgentEngine
@@ -211,6 +211,7 @@ async def verify_local_auth(request: Request, call_next):
         if not tok and request.method == "GET" and (
             request.url.path.startswith("/api/media/themes/")
             or request.url.path.startswith("/api/gallery/file/")
+            or request.url.path.startswith("/api/mobile/files/thumb/")
         ):
             tok = (request.query_params.get("token") or "").strip()
         if not tok or not secrets.compare_digest(tok, AUTH_TOKEN):
@@ -1049,6 +1050,8 @@ class MobileSettingsBody(BaseModel):
     pc_name: Optional[str] = None
     sync_clipboard: Optional[bool] = None
     accept_voice_agent: Optional[bool] = None
+    receive_files: Optional[bool] = None
+    receive_dir: Optional[str] = None
 
 
 class MobileSendBody(BaseModel):
@@ -1068,6 +1071,8 @@ async def api_mobile_settings(body: MobileSettingsBody) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail="Cổng phải trong khoảng 1024-65535.")
     if body.port is not None and 8764 <= body.port <= 8765:
         raise HTTPException(status_code=400, detail="Cổng 8765 (và 8764, vì cổng tìm PC là cổng+1) đã dành cho backend nội bộ.")
+    if body.receive_dir and not Path(body.receive_dir).is_dir():
+        raise HTTPException(status_code=400, detail="Thư mục nhận ảnh, video không tồn tại.")
     return await _require_bridge().update_settings(body.model_dump(exclude_none=True))
 
 
@@ -1147,6 +1152,63 @@ async def api_mobile_sync_keys(body: MobileKeySyncBody) -> Dict[str, Any]:
     if result.get("ok"):
         result["config"] = store.get_public_config()
     return result
+
+
+class MobileFilesSendBody(BaseModel):
+    paths: List[str]
+    device_id: Optional[str] = None
+
+
+@app.get("/api/mobile/files")
+async def api_mobile_files() -> Dict[str, Any]:
+    return _require_bridge().files.public()
+
+
+@app.post("/api/mobile/files/send")
+async def api_mobile_files_send(body: MobileFilesSendBody) -> Dict[str, Any]:
+    """Gửi ảnh, video trên PC xuống một điện thoại đang kết nối."""
+    bridge = _require_bridge()
+    if body.device_id:
+        client = bridge.clients.get(body.device_id)
+    else:
+        client = next(iter(bridge.clients.values()), None)
+    if client is None:
+        raise HTTPException(status_code=409, detail="Chưa có điện thoại nào kết nối.")
+    if not body.paths:
+        raise HTTPException(status_code=400, detail="Chưa chọn tệp nào.")
+    return await bridge.files.send_paths(body.paths, client)
+
+
+@app.post("/api/mobile/files/clear")
+async def api_mobile_files_clear() -> Dict[str, Any]:
+    """Xóa danh sách đã xong khỏi giao diện (không xóa tệp trên ổ đĩa)."""
+    bridge = _require_bridge()
+    bridge.files.clear_finished()
+    return bridge.files.public()
+
+
+@app.post("/api/mobile/files/open-dir")
+async def api_mobile_files_open_dir() -> Dict[str, Any]:
+    """Tạo thư mục nhận nếu chưa có, để giao diện mở được ngay."""
+    folder = _require_bridge().files.receive_dir()
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=f"Không mở được thư mục {folder}: {exc.strerror or exc}")
+    return {"ok": True, "path": str(folder)}
+
+
+@app.post("/api/mobile/files/{transfer_id}/cancel")
+async def api_mobile_files_cancel(transfer_id: str) -> Dict[str, Any]:
+    return {"ok": await _require_bridge().files.cancel(transfer_id)}
+
+
+@app.get("/api/mobile/files/thumb/{transfer_id}")
+async def api_mobile_files_thumb(transfer_id: str) -> Response:
+    data = await asyncio.to_thread(_require_bridge().files.thumbnail, transfer_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Không có ảnh thu nhỏ.")
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
 
 
 @app.get("/api/mobile/camera/latest")

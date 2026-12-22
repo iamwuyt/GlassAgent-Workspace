@@ -8,7 +8,9 @@ Mọi gói tin là JSON {"type": ..., "payload": {...}}.
 Android -> PC: auth_hello, ping, pong, clipboard_sync, remote_voice_cmd,
                remote_camera_frame, skill_sync, key_sync_request, key_sync
 PC -> Android: auth_ok, auth_error, ping, pong, clipboard_sync, skill_sync,
-               agent_dispatch, file_push, key_sync_request, key_sync
+               agent_dispatch, file_push, file_cancel, key_sync_request, key_sync
+
+Ảnh/video đi qua HTTP /files/* trên cùng cổng này (xem file_transfer.py).
 
 Server này chạy riêng trên 0.0.0.0:3777 (mặc định) để điện thoại trong
 cùng mạng Wi-Fi gọi được. API nội bộ ở 127.0.0.1:8765 vẫn chỉ nghe localhost.
@@ -29,6 +31,8 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+
+from file_transfer import FileTransfers
 
 EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
 StartAgentFn = Callable[[str], Awaitable[Dict[str, Any]]]
@@ -55,6 +59,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "pc_name": "",
     "sync_clipboard": True,
     "accept_voice_agent": True,
+    "receive_files": True,
+    "receive_dir": "",  # nơi lưu ảnh/video từ điện thoại; để trống = Downloads/GlassAgent
 }
 
 
@@ -237,6 +243,7 @@ class MobileBridge:
         self._last_clip_text: Optional[str] = None
         self.latest_camera: Optional[Dict[str, Any]] = None
         self._last_camera_emit = 0.0
+        self.files = FileTransfers(self)
         self.app = self._build_app()
 
     # ---------- cấu hình ----------
@@ -365,6 +372,7 @@ class MobileBridge:
             with contextlib.suppress(Exception):
                 await c.ws.close(code=1001)
         self.clients.clear()
+        await self.files.shutdown()
         if self._clip_task:
             self._clip_task.cancel()
             self._clip_task = None
@@ -492,6 +500,7 @@ class MobileBridge:
         async def mobile_ws(websocket: WebSocket) -> None:
             await self._handle_socket(websocket)
 
+        self.files.register(app)
         return app
 
     async def _handle_socket(self, ws: WebSocket) -> None:
@@ -551,6 +560,7 @@ class MobileBridge:
             waiter = self._key_waiters.pop(client.id, None)
             if waiter is not None and not waiter.done():
                 waiter.set_result({"refused": True, "message": "Điện thoại đã ngắt kết nối giữa chừng."})
+            await self.files.on_disconnect(client.id)
             await self._emit_log(f"{client.device_name} đã ngắt kết nối")
             await self._emit_status()
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Smartphone, RefreshCw, Copy, Send, Clipboard, KeyRound, Camera, BookOpen } from 'lucide-react';
 import { api } from '../services/api';
+import MobileFilesCard from './MobileFilesCard';
 
 const rowStyle = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13 };
 const hintStyle = { fontSize: 11.5, color: 'rgba(255,255,255,.74)', lineHeight: 1.45 };
@@ -276,6 +277,8 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
           </div>
         ))}
       </div>
+
+      <MobileFilesCard clients={clients} />
 
       {connected && (
         <div className="s-card">
