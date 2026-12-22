@@ -7,6 +7,14 @@ const ACTIVE = ['sent', 'waiting', 'running', 'saving'];
 const hintStyle = { fontSize: 11.5, color: 'rgba(255,255,255,.74)', lineHeight: 1.45 };
 const ellipsis = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
 
+/** Đang chạy, lỗi, đang chờ (tệp sắp tới lượt trước), rồi tới tệp đã xong mới nhất. */
+function displayOrder(list) {
+  const running = list.filter((t) => t.state === 'running' || t.state === 'saving');
+  const failed = list.filter((t) => t.state === 'error');
+  const waiting = list.filter((t) => t.state === 'sent' || t.state === 'waiting').reverse();
+  return [...running, ...failed, ...waiting, ...list.filter((t) => t.state === 'done' || t.state === 'canceled')];
+}
+
 function fmtSize(n) {
   if (!n) return '0 KB';
   if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
@@ -44,6 +52,7 @@ function Thumb({ t }) {
         <img
           src={buildMediaUrl(`/api/mobile/files/thumb/${t.id}`)}
           alt=""
+          loading="lazy"
           onError={() => setFailed(true)}
           style={{ width: '100%', height: '100%', objectFit: 'cover' }}
         />
@@ -134,7 +143,8 @@ export default function MobileFilesCard({ clients = [] }) {
       await window.glassElectron?.openPath?.(path);
     });
 
-  const transfers = info?.transfers || [];
+  const transfers = displayOrder(info?.transfers || []);
+  const left = transfers.filter((t) => ACTIVE.includes(t.state)).length;
 
   return (
     <div
@@ -157,7 +167,7 @@ export default function MobileFilesCard({ clients = [] }) {
       </div>
       <div style={hintStyle}>
         {connected
-          ? 'Chọn hoặc kéo thả ảnh, video vào đây để gửi xuống điện thoại. Muốn gửi từ điện thoại lên PC thì mở tab Kết nối PC trong app điện thoại.'
+          ? 'Chọn hoặc kéo thả ảnh, video vào đây để gửi xuống điện thoại, mỗi lần tối đa 500 tệp. Muốn gửi từ điện thoại lên PC thì mở tab Kết nối PC trong app điện thoại.'
           : 'Kết nối điện thoại trước để gửi và nhận ảnh, video.'}
       </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -217,6 +227,23 @@ export default function MobileFilesCard({ clients = [] }) {
       )}
 
       {err && <div style={{ fontSize: 12, color: '#fb7185' }}>{err}</div>}
+
+      {left > 1 && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12.5 }}>
+          <span>Còn {left} tệp đang chuyển</span>
+          <button
+            className="mini-btn"
+            onClick={() =>
+              run(async () => {
+                await api.mobileCancelAllFiles();
+                await load();
+              })
+            }
+          >
+            Hủy tất cả
+          </button>
+        </div>
+      )}
 
       {transfers.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 300, overflowY: 'auto' }}>

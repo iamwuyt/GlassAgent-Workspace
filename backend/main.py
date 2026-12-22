@@ -1187,6 +1187,11 @@ async def api_mobile_files_clear() -> Dict[str, Any]:
     return bridge.files.public()
 
 
+@app.post("/api/mobile/files/cancel-all")
+async def api_mobile_files_cancel_all() -> Dict[str, Any]:
+    return {"ok": True, "canceled": await _require_bridge().files.cancel_all()}
+
+
 @app.post("/api/mobile/files/open-dir")
 async def api_mobile_files_open_dir() -> Dict[str, Any]:
     """Tạo thư mục nhận nếu chưa có, để giao diện mở được ngay."""

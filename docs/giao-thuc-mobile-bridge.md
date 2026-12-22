@@ -426,6 +426,8 @@ Mọi yêu cầu HTTP có header `X-Glass-Token` (token trong QR, bắt buộc) 
 | `415` | không phải ảnh/video |
 | `507` | ổ đĩa PC không đủ chỗ |
 
+Mỗi lần chọn tối đa **500 tệp** ở cả hai chiều (`MAX_BATCH` trên PC, `PcFiles.MAX_SEND` trên Android).
+
 Hủy: bên PC gửi `file_cancel`; bên Android gọi `POST /files/status/{id}` `{"state":"canceled"}`.
 
 ### 4.11. `playbook_list` — PC → Android (PR P#3, PR A#3)

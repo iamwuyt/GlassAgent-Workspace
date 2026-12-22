@@ -63,7 +63,7 @@ BLOCK = 1024 * 1024
 EMIT_EVERY_SEC = 0.4
 ACK_TIMEOUT_SEC = 20.0
 MAX_HISTORY = 60
-MAX_BATCH = 200
+MAX_BATCH = 500
 FREE_SPACE_MARGIN = 50 * 1024 * 1024
 ACTIVE_STATES = {"sent", "waiting", "running", "saving"}
 
@@ -244,6 +244,12 @@ class FileTransfers:
         if client:
             await client.send("file_cancel", {"id": tid})
         return True
+
+    async def cancel_all(self) -> int:
+        ids = [t.id for t in self.items.values() if t.active]
+        for tid in ids:
+            await self.cancel(tid)
+        return len(ids)
 
     async def on_disconnect(self, client_id: str) -> None:
         # Tệp đang chạy ("running") có kết nối HTTP riêng, tự báo lỗi khi đứt.
