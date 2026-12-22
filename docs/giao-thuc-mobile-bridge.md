@@ -363,6 +363,8 @@ Ví dụ:
 }}}
 ```
 
+`skill.rounds` (int, 0..500, mặc định 1): số lượt mỗi lần chạy trên điện thoại, `0` = lặp theo mục Thời lượng chạy. PC chỉ giữ nguyên trường này. Khi nhận `skill_sync` cho Kĩ Năng đã có, điện thoại giữ `rounds` của mình.
+
 Tệp `.json` xuất/nhập tay có thêm vỏ ngoài `{"schemaVersion":"1.0","exportedAt":"2026-12-18T03:00:00Z","sourceDevice":"GlassAgent-Android|GlassAgent-Desktop","skill":{...}}`. Qua WebSocket, vỏ này không cần. PC chỉ xuất được tệp này cho playbook có `platform:"android"`.
 
 ### 4.9. `agent_dispatch` — PC → Android
@@ -392,7 +394,8 @@ Tệp `.json` xuất/nhập tay có thêm vỏ ngoài `{"schemaVersion":"1.0","e
 
 - Android bỏ qua gói nếu tắt "Điều khiển LAN" hoặc "Nhận lệnh Agent" (mặc định cả hai bật).
 - `loopConfig` / `smartStop` **ghi đè vĩnh viễn** cài đặt trên điện thoại, không chỉ cho lần chạy này.
-- Lệnh mới dừng lệnh đang chạy rồi chạy lệnh mới.
+- Điện thoại đang bận thì lệnh mới vào hàng chờ và chạy sau khi việc hiện tại xong, không cắt ngang. Bấm Dừng trên điện thoại bỏ cả hàng chờ.
+- Số lượt khi chạy Kĩ Năng: có `loopConfig` → lặp theo `loopConfig`; không có mà `smartStop.targetLimit` > 0 → đúng số lượt đó; không có cả hai → theo `rounds` của Kĩ Năng trên điện thoại (mặc định 1).
 - Không có gói trả kết quả về PC.
 - PC hiện có ô nhập trên giao diện, gửi chỉ `{"prompt": "..."}`; các trường khác gửi được qua `POST /api/mobile/send`.
 

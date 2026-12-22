@@ -5,11 +5,13 @@ import ctypes
 import io
 import os
 import shutil
+import signal
 import subprocess
+import threading
 import time
 import webbrowser
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from PIL import Image
 
@@ -155,7 +157,76 @@ def _open_in_chrome(url: str) -> str:
     return f"Đã mở {url} bằng trình duyệt mặc định."
 
 
-def execute_action(action: Dict[str, Any]) -> str:
+COMMAND_TIMEOUT_SEC = 25.0
+
+
+class ActionCancelled(RuntimeError):
+    """Người dùng bấm Dừng (hoặc hết giờ) trong lúc thao tác đang chạy."""
+
+
+def _kill_tree(proc: "subprocess.Popen[str]") -> None:
+    """Tắt lệnh cùng mọi chương trình con nó mở ra; chỉ tắt shell thì chương trình con vẫn chạy tiếp."""
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                timeout=10,
+                creationflags=0x08000000,
+            )
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+    except Exception:
+        pass
+    try:
+        proc.kill()
+    except Exception:
+        pass
+
+
+def _run_command(cmd: str, cancel: threading.Event) -> str:
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "utf-8"
+    proc = subprocess.Popen(
+        f"chcp 65001 >nul & {cmd}" if os.name == "nt" else cmd,
+        shell=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        **({"creationflags": 0x08000000} if os.name == "nt" else {"start_new_session": True}),
+    )
+    give_up_at = time.monotonic() + COMMAND_TIMEOUT_SEC
+    while True:
+        try:
+            out, err = proc.communicate(timeout=0.15)
+            break
+        except subprocess.TimeoutExpired:
+            timed_out = time.monotonic() >= give_up_at
+            if not cancel.is_set() and not timed_out:
+                continue
+        _kill_tree(proc)
+        try:
+            out, err = proc.communicate(timeout=3)
+        except Exception:
+            out, err = "", ""
+        if cancel.is_set():
+            raise ActionCancelled("Đã dừng lệnh đang chạy.")
+        partial = f"{(out or '').strip()}\n{(err or '').strip()}".strip()
+        raise TimeoutError(
+            f"Lệnh chạy quá {COMMAND_TIMEOUT_SEC:g} giây nên đã bị tắt."
+            + (f" Kết quả tới lúc tắt:\n{partial[-3000:]}" if partial else "")
+        )
+    return f"exit={proc.returncode}\n{(out or '').strip()}\n{(err or '').strip()}".strip()[:4000]
+
+
+def execute_action(action: Dict[str, Any], cancel: Optional[threading.Event] = None) -> str:
+    """Thực hiện 1 thao tác. `cancel` được bật khi người dùng bấm Dừng: lệnh và lượt chờ đang chạy dừng ngay."""
+    cancel = cancel or threading.Event()
+    if cancel.is_set():
+        raise ActionCancelled("Đã dừng trước khi thực hiện thao tác.")
     atype = action.get("type", "")
 
     if atype in ("click", "double_click", "right_click", "move_mouse", "drag", "scroll", "type_text", "press_key", "hotkey"):
@@ -294,28 +365,12 @@ def execute_action(action: Dict[str, Any]) -> str:
         return f"Đã xóa {p}."
 
     if atype == "run_command":
-        cmd = str(action.get("command", ""))
-        run_cmd = f"chcp 65001 >nul & {cmd}" if os.name == "nt" else cmd
-        env = dict(os.environ)
-        env["PYTHONIOENCODING"] = "utf-8"
-        proc = subprocess.run(
-            run_cmd,
-            shell=True,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            env=env,
-            timeout=25,
-            **({"creationflags": 0x08000000} if os.name == "nt" else {}),
-        )
-        out = (proc.stdout or "").strip()
-        err = (proc.stderr or "").strip()
-        return f"exit={proc.returncode}\n{out}\n{err}".strip()[:4000]
+        return _run_command(str(action.get("command", "")), cancel)
 
     if atype == "wait":
         secs = max(0.2, min(15.0, float(action.get("seconds", 1.0))))
-        time.sleep(secs)
+        if cancel.wait(secs):
+            raise ActionCancelled("Đã dừng trong lúc chờ.")
         return f"Đã chờ {secs} giây."
 
     raise ValueError(f"Hành động không được hỗ trợ: {atype}")

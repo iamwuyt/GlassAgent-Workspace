@@ -92,6 +92,7 @@ class AgentScheduler:
             user_prompt=prompt,
             emit=self.broadcast,
             autonomy_mode=effective_autonomy,
+            unattended=True,
         )
         self.store.update_schedule(sid, {"last_status": "Đã kích hoạt"})
         return True
