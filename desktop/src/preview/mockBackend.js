@@ -193,6 +193,7 @@ const routes = [
     await sleep(500);
     const k = body.key_id && findKey(body.provider, body.key_id);
     if (k) Object.assign(k, { status: 'ok', last_latency_ms: 300 + Math.round(Math.random() * 400) });
+    if (body.api_key === 'sai') return { ok: false, status_hint: 'invalid', error: 'preview' };
     return { ok: true, latency_ms: k?.last_latency_ms || 420, message: 'Kết nối OK (preview)' };
   }],
   ['PUT', /^\/api\/roles$/, (_m, body) => {
@@ -531,6 +532,14 @@ const agent = {
         await sleep(700);
         throw new Error('Lỗi giả lập: API trả về 500 (preview).');
       }
+      const failed = low.match(/#(quota|key|mang|ban|nokey)/)?.[1];
+      if (failed && mode === 'chat') {
+        await sleep(400);
+        const problem = this.problem(failed);
+        if (failed === 'ban' || failed === 'nokey') throw Object.assign(new Error(`${problem.title}. ${problem.body}`), { problem });
+        await this.pauseFor(problem);
+        if (!alive()) return;
+      }
       if (mode === 'chat') await this.chat(sid, prompt, data, alive);
       else if (mode === 'image_gen') await this.image(sid, prompt, alive);
       else if (mode === 'web_builder' || mode === 'code_studio') await this.code(sid, prompt, mode, alive);
@@ -541,9 +550,34 @@ const agent = {
     } catch (e) {
       if (!alive()) return;
       this.status = 'idle';
-      emit({ type: 'error', message: e.message });
+      if (e.problem) pushMsg(sid, { role: 'assistant', agent: 'coord', agentName: 'Điều phối', content: e.message, ts: Date.now() });
+      emit({ type: 'error', message: e.message, problem: e.problem });
       emit({ type: 'run_finished', status: 'error', error: true, session_id: sid, message: e.message });
     }
+  },
+
+  // Cùng hình dạng với backend/ai_problems.py
+  problem(name) {
+    const gemini = { provider: 'gemini', label: 'Gemini', retry_at: null, auto_retry_at: null, backup: null };
+    return {
+      quota: { ...gemini, kind: 'quota', code: 'HTTP 429', title: 'Gemini đã hết lượt dùng', body: 'Lumi đã giữ nguyên cuộc trò chuyện. Bạn có thể đổi sang nguồn khác hoặc thêm một key mới.', retry_at: Date.now() + 8048000, backup: { provider: 'groq', label: 'Groq', model: 'openai/gpt-oss-120b' } },
+      key: { ...gemini, kind: 'auth', code: 'HTTP 401', title: 'Key Gemini không dùng được', body: 'Key có thể đã hết hạn, bị thu hồi hoặc dán thiếu ký tự. Dán key mới vào ô bên dưới rồi kiểm tra.' },
+      mang: { ...gemini, kind: 'network', code: 'Không có kết nối', title: 'Mất kết nối tới máy chủ AI', body: 'Lumi giữ nguyên việc đang làm và tự thử lại. Bạn nên kiểm tra Wi-Fi hoặc mạng dây.', auto_retry_at: Date.now() + 5000 },
+      ban: { ...gemini, kind: 'busy', code: 'HTTP 503', title: 'Gemini đang quá tải', body: 'Máy chủ của hãng đang bận, thường chỉ vài phút là hết. Tin nhắn của bạn vẫn còn trong ô nhập.' },
+      nokey: { ...gemini, provider: '', label: 'Nguồn AI', kind: 'no_key', code: '', title: 'Chưa có key AI nào đang bật', body: 'Dán một key vào ô bên dưới để bắt đầu. Groq và Gemini có gói miễn phí.' },
+    }[name];
+  },
+  async pauseFor(problem) {
+    this.status = 'paused_quota';
+    emit({ type: 'quota_paused', provider: problem.provider, message: `${problem.title}. ${problem.body}`, problem });
+    await new Promise((r) => {
+      this.quotaResolver = r;
+      if (problem.auto_retry_at) setTimeout(r, problem.auto_retry_at - Date.now());
+    });
+    this.status = 'running';
+    emit({ type: 'status', status: 'running', message: 'Đang thử lại với nguồn AI.', retrying: true });
+    await sleep(900);
+    emit({ type: 'ai_recovered' });
   },
 
   async stream(sid, base, text, alive) {
@@ -683,12 +717,8 @@ const agent = {
       remaining -= 4;
       emit({ type: 'timer_tick', remaining_sec: remaining, status: 'running' });
       if (i === 1 && /#quota/i.test(prompt)) {
-        this.status = 'paused_quota';
-        emit({ type: 'quota_paused', provider: 'gemini', message: 'Hết quota GEMINI (preview). Bấm Tiếp tục để giả lập đã đổi key.' });
-        await new Promise((r) => (this.quotaResolver = r));
+        await this.pauseFor(this.problem('quota'));
         if (!alive()) return;
-        this.status = 'running';
-        emit({ type: 'status', status: 'running', message: 'Đã tiếp tục phiên với API key mới.' });
       }
       const needApproval = (data.autonomy_mode || db.config.settings.autonomy_mode) === 'approve_each' && i === 1;
       if (needApproval) {

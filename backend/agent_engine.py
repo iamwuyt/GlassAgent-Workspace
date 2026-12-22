@@ -23,7 +23,8 @@ from folder_agent import build_folder_context, export_result_file
 import daily_playbooks
 import key_roles
 import rate_limiter
-from llm_providers import MultiProviderLLM, NoApiKeyError, QuotaLimitError, ai_profile_instruction, effort_from_profile
+import ai_problems
+from llm_providers import MultiProviderLLM, ai_profile_instruction, effort_from_profile
 from mcp_manager import MCPManager
 
 EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
@@ -495,6 +496,7 @@ class AgentEngine:
         # Lượt chạy theo lịch, có thể không ai ngồi trước máy
         self._unattended: bool = False
         self._resume_event = asyncio.Event()
+        self._problem: Optional[Dict[str, Any]] = None  # lỗi nguồn AI đang chờ xử lý, xem ai_problems.py
         self._approval_event = asyncio.Event()
         self._approval_lock = asyncio.Lock()
         self._approval_decision: Optional[str] = None
@@ -517,6 +519,7 @@ class AgentEngine:
             "session_id": self._active_session_id,
             "remaining_sec": remaining,
             "time_limit_sec": self._time_limit_sec,
+            "problem": self._problem,
         }
 
     def _hold_clock(self) -> None:
@@ -764,6 +767,8 @@ class AgentEngine:
         on_delta: Optional[Callable[[str], Awaitable[None]]] = None,
         on_reset: Optional[Callable[[], Awaitable[None]]] = None,
     ) -> Optional[Dict[str, Any]]:
+        network_tries = 0
+        had_problem = False
         while not self._stop_event.is_set():
             try:
                 eff_sys = system_prompt if "[CHẾ ĐỘ AI:" in system_prompt else (system_prompt + self._ai_profile_instruction())
@@ -778,29 +783,43 @@ class AgentEngine:
                     on_delta=on_delta,
                     on_reset=on_reset,
                 )
+                if had_problem:
+                    await emit({"type": "ai_recovered"})
                 return {"text": text, "meta": meta}
-            except QuotaLimitError as qerr:
+            except Exception as exc:
+                problem = ai_problems.describe(exc, self.store.config, self.llm._pick_fallback_model)
                 auto_pause = self.store.config["settings"].get("auto_pause_on_quota", True)
-                if not auto_pause:
+                if not auto_pause or not problem or problem["kind"] not in ("quota", "auth", "network"):
                     raise
+                wait_sec: Optional[float] = None
+                if problem["kind"] == "network":
+                    if network_tries < len(ai_problems.NETWORK_RETRY_SEC):
+                        wait_sec = ai_problems.NETWORK_RETRY_SEC[network_tries]
+                        problem["auto_retry_at"] = int((time.time() + wait_sec) * 1000)
+                    network_tries += 1
                 self.status = "paused_quota"
+                self._problem = problem
+                had_problem = True
                 self._resume_event.clear()
-                prov_up = str(qerr.provider or "").upper()
                 await emit(
                     {
                         "type": "quota_paused",
-                        "provider": qerr.provider,
+                        "provider": problem["provider"],
                         "role": role,
-                        "message": f"Key {prov_up} đã hết hạn mức (quota/rate limit). Hãy thêm hoặc bật key khác trong Cài đặt rồi bấm Tiếp tục.",
-                        "detail": str(qerr)[:400],
+                        "message": f"{problem['title']}. {problem['body']}",
+                        "problem": problem,
                     }
                 )
                 with self._clock_held_for_user():
-                    await self._resume_event.wait()
+                    try:
+                        await asyncio.wait_for(self._resume_event.wait(), wait_sec)
+                    except asyncio.TimeoutError:
+                        pass
+                self._problem = None
                 if self._stop_event.is_set():
                     return None
                 self.status = "running"
-                await emit({"type": "status", "status": "running", "message": "Đã tiếp tục phiên với API key mới."})
+                await emit({"type": "status", "status": "running", "message": "Đang thử lại với nguồn AI.", "retrying": True})
         return None
 
     async def _ask_json(self, *, user_prompt: str, **kwargs: Any) -> Optional[Dict[str, Any]]:
@@ -2190,7 +2209,8 @@ class AgentEngine:
                 )
 
         except Exception as exc:
-            err_msg = str(exc) if isinstance(exc, NoApiKeyError) else f"Lỗi phiên làm việc: {exc}"
+            problem = ai_problems.describe(exc, self.store.config, self.llm._pick_fallback_model)
+            err_msg = f"{problem['title']}. {problem['body']}" if problem else f"Lỗi phiên làm việc: {exc}"
             await self._push_agent_message(
                 session_id,
                 emit,
@@ -2200,7 +2220,7 @@ class AgentEngine:
                 model=coord_tag,
                 content=err_msg,
             )
-            await emit({"type": "error", "message": err_msg})
+            await emit({"type": "error", "message": err_msg, "problem": problem})
         finally:
             live = self._live_stream
             self._live_stream = None

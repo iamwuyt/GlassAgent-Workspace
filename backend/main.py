@@ -1047,7 +1047,7 @@ def _report_run(session_id: str, on_status: StatusFn) -> Callable[[Dict[str, Any
         elif kind == "approval_required":
             report = ("approval", str(evt.get("description") or "Cần duyệt một thao tác trên PC"))
         elif kind == "quota_paused":
-            report = ("approval", "PC hết lượt gọi API, cần thêm key hoặc bấm Tiếp tục trên PC")
+            report = ("approval", str((evt.get("problem") or {}).get("title") or "PC hết lượt gọi AI") + ", cần xử lý trên PC")
         elif kind == "status" and evt.get("status") == "running" and state != "running":
             report = ("running", "")
         elif kind == "run_finished":

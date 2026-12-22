@@ -394,3 +394,49 @@
 .lumi-replay { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 460px) { .lumi-tour-card { flex-direction: column; } }
 @media (prefers-reduced-motion: reduce) { .lumi-tour-spot, .lumi-tour-card { transition: none; } }
+
+/* ---------- Lumi báo lỗi nguồn AI ---------- */
+.lumi-problem {
+  display: flex; align-items: center; gap: 22px; width: 100%; max-width: 720px; align-self: center; margin: 6px 0 10px;
+  padding: 20px 22px; border-radius: 26px; color: var(--t1); background: var(--panel); border: 1px solid var(--line); box-shadow: var(--panel-shadow);
+  animation: lumiPopIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.lumi-problem-face { display: flex; flex-direction: column; align-items: center; gap: 6px; flex: 0 0 132px; font-size: 11.5px; font-weight: 600; color: var(--t2); text-align: center; }
+.lumi-problem-main { flex: 1; min-width: 0; }
+.lumi-problem h2 { margin: 0 0 5px; font-size: 17px; font-weight: 700; line-height: 1.35; text-wrap: balance; }
+.lumi-problem p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--t2); }
+.lumi-problem dl { margin: 12px 0 0; padding: 4px 14px; border-radius: 14px; background: var(--panel-soft); border: 1px solid var(--line); font-size: 12.5px; }
+.lumi-problem dl:empty { display: none; }
+.lumi-problem dl > div { display: flex; justify-content: space-between; gap: 14px; padding: 5px 0; }
+.lumi-problem dt { color: var(--t2); }
+.lumi-problem dd { margin: 0; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.lumi-problem dd.code { color: var(--accent-ink); }
+.lumi-problem.auth dd.code { color: var(--p-fb7185, #fb7185); }
+.lumi-problem dd.ok { color: var(--p-34d399, #34d399); }
+.lumi-problem-key { display: flex; gap: 8px; margin-top: 12px; }
+.lumi-problem-key select,
+.lumi-problem-key input { height: 38px; padding: 0 12px; border-radius: 12px; font: inherit; font-size: 13px; color: var(--t1); background: var(--field); border: 1px solid rgb(var(--ink, 255 255 255) / 0.2); }
+.lumi-problem-key select option { color: #0f172a; background: #ffffff; }
+.lumi-problem-key input { flex: 1; min-width: 0; }
+.lumi-problem-key input::placeholder { color: var(--t3); }
+.lumi-problem p.lumi-problem-note { margin-top: 8px; color: var(--accent-ink); }
+.lumi-problem-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.lumi-problem-actions button,
+.lumi-problem-strip button { min-height: 36px; padding: 0 15px; border-radius: 12px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; color: var(--t1); background: var(--panel-soft); border: 1px solid var(--line); }
+.lumi-problem-actions button:hover:not(:disabled) { background: rgb(var(--ink, 255 255 255) / 0.13); }
+.lumi-problem-actions button.main { color: #fff; background: var(--accent-solid); border-color: transparent; }
+.lumi-problem-actions button.main:hover:not(:disabled) { background: #b93c08; }
+.lumi-problem-actions button:disabled { opacity: 0.55; cursor: default; }
+.lumi-problem :is(button, input, select):focus-visible,
+.lumi-problem-strip button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lumi-problem-strip {
+  display: flex; align-items: center; gap: 12px; align-self: center; max-width: 100%; margin: 4px 0 8px; padding: 6px 7px 6px 16px;
+  border-radius: 18px; font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--t1); background: var(--panel); border: 1px solid var(--line);
+}
+.lumi-problem-strip button { min-height: 30px; color: #fff; background: var(--accent-solid); border-color: transparent; white-space: nowrap; }
+@media (max-width: 720px) {
+  .lumi-problem { flex-direction: column; gap: 10px; padding: 16px; }
+  .lumi-problem-face { flex-basis: auto; }
+  .lumi-problem-main { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { .lumi-problem { animation: none; } }

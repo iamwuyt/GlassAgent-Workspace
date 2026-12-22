@@ -43,6 +43,7 @@ import { effectiveMaterial } from './utils/system';
 import Lumi from './lumi/Lumi';
 import { LumiBackdrop, LumiDock, LumiHome, LumiModeMenu, LumiPlusMenu } from './lumi/LumiParts';
 import Intro, { nextIntro } from './lumi/Intro';
+import ProblemCard from './lumi/ProblemCard';
 import Tour from './lumi/Tour';
 import { lumiSettings } from './lumi/looks';
 import { sound, soundOptions } from './lumi/sound';
@@ -193,6 +194,11 @@ export default function App() {
   const [remainingSec, setRemainingSec] = useState(300);
   const [pendingApproval, setPendingApproval] = useState(null);
   const [quotaInfo, setQuotaInfo] = useState(null);
+  // Lỗi nguồn AI đang hiện trên thẻ của Lumi: { ...problem, paused, text }. paused = việc đang chờ, chưa hỏng.
+  const [problem, setProblem] = useState(null);
+  const problemRef = useRef(null);
+  const isLumiRef = useRef(true);
+  const lastSentRef = useRef('');
 
   const [pillMode, setPillMode] = useState(false);
   const [pillTransition, setPillTransition] = useState('');
@@ -228,6 +234,7 @@ export default function App() {
   const dragDepthRef = useRef(0);
   const toastTimerRef = useRef(null);
   const pillModeRef = useRef(false);
+  useEffect(() => { setProblem((p) => (p?.paused ? p : null)); }, [activeSessionId]);
   const pillAnimTimerRef = useRef(null);
   const runStartTsRef = useRef(0);
 
@@ -438,6 +445,7 @@ export default function App() {
           setRemainingSec(evt.time_limit_sec || 300);
           setPendingApproval(null);
           setQuotaInfo(null);
+          setProblem(null);
           setStatusText('Agent đang bắt đầu...');
           setMiniSteps([
             {
@@ -453,6 +461,10 @@ export default function App() {
           if (evt.remaining_sec > 0 && evt.remaining_sec <= 5) sound.sfx('timer_tick');
         } else if (evt.type === 'status') {
           if (evt.status) setAgentStatus(evt.status);
+          if (evt.retrying) {
+            setQuotaInfo(null);
+            setProblem((p) => (p?.paused ? { ...p, retrying: true } : p));
+          }
           if (evt.message) {
             setStatusText(evt.message);
             const elapsedSec = runStartTsRef.current ? Math.max(0, Math.floor((Date.now() - runStartTsRef.current) / 1000)) : 0;
@@ -494,11 +506,15 @@ export default function App() {
           });
           setStatusText(`Xin duyệt: ${evt.description}`);
         } else if (evt.type === 'quota_paused') {
-          sound.sfx('pause');
           setAgentStatus('paused_quota');
-          setQuotaInfo({ provider: evt.provider, message: evt.message });
-          setStatusText(`Tạm dừng do hết quota ${String(evt.provider || '').toUpperCase()}`);
-          showToast(evt.message || 'Hết quota API — hãy đổi key trong Cài đặt.');
+          setQuotaInfo({ provider: evt.provider, message: evt.message, kind: evt.problem?.kind || 'quota' });
+          setStatusText(evt.problem?.title || `Tạm dừng do hết quota ${String(evt.provider || '').toUpperCase()}`);
+          if (!problemRef.current?.retrying) sound.sfx('pause');
+          if (evt.problem) setProblem({ ...evt.problem, paused: true });
+          if (!isLumiRef.current || !evt.problem) showToast(evt.message || 'Hết quota API — hãy đổi key trong Cài đặt.');
+        } else if (evt.type === 'ai_recovered') {
+          setProblem(null);
+          flashLumi('smile', 1600);
         } else if (evt.type === 'run_finished') {
           setAgentStatus('idle');
           if (!runBrokenRef.current && !evt.error) {
@@ -513,6 +529,7 @@ export default function App() {
           setPhaseElapsedSec(0);
           setPendingApproval(null);
           setQuotaInfo(null);
+          setProblem((p) => (p?.paused ? null : p));
           setStatusText(evt.message || 'Đã hoàn tất.');
           setMiniSteps((prev) => prev.map((item) => ({ ...item, done: true })));
           setSessions((prev) =>
@@ -550,6 +567,8 @@ export default function App() {
           if (!st.running) {
             setAgentStatus((prev) => (prev === 'idle' ? prev : 'idle'));
             setPendingApproval(null);
+            setQuotaInfo(null);
+            setProblem((p) => (p?.paused ? null : p));
             setSessions((prev) =>
               prev.map((s) =>
                 (s.messages || []).some((m) => m.streaming)
@@ -560,6 +579,10 @@ export default function App() {
           } else if (st.status) {
             setAgentStatus(st.status);
             if (typeof st.remaining_sec === 'number') setRemainingSec(st.remaining_sec);
+            if (st.problem) {
+              setQuotaInfo({ provider: st.problem.provider, message: `${st.problem.title}. ${st.problem.body}`, kind: st.problem.kind });
+              setProblem({ ...st.problem, paused: true });
+            }
           }
         } else if (evt.type === 'error' && evt.busy) {
           // Bị từ chối vì đang có tác vụ khác chạy: chỉ báo, không đổi trạng thái của tác vụ đang chạy
@@ -580,7 +603,12 @@ export default function App() {
                 .map((m) => (m.streaming ? { ...m, streaming: false } : m)),
             }))
           );
-          showToast(evt.message || 'Đã xảy ra lỗi.');
+          if (evt.problem) {
+            setProblem({ ...evt.problem, paused: false, text: evt.message });
+            // Tin chưa được trả lời thì trả lại ô nhập để không phải gõ lại.
+            setPrompt((cur) => cur || lastSentRef.current);
+          }
+          if (!isLumiRef.current || !evt.problem) showToast(evt.message || 'Đã xảy ra lỗi.');
         }
       },
       (connected) => setWsConnected(connected)
@@ -594,6 +622,7 @@ export default function App() {
       setAgentStatus('idle');
       setPendingApproval(null);
       setQuotaInfo(null);
+      setProblem(null);
       showToast('Đã kích hoạt dừng khẩn cấp (Ctrl+Alt+K).');
     });
     return () => {
@@ -655,6 +684,7 @@ export default function App() {
     setHeadlineIdx((prev) => pickRandomHeadlineIdx(prev));
     setPendingApproval(null);
     setQuotaInfo(null);
+    setProblem(null);
     setPrompt('');
     setAttachedFile(null);
     setSelectedFolder(null);
@@ -1135,6 +1165,8 @@ export default function App() {
       }
     }
 
+    lastSentRef.current = text;
+    setProblem(null);
     const sentRefs = chatMode === 'image_gen' ? refImages : [];
     appendMessageToSession(sid, {
       role: 'user',
@@ -1187,6 +1219,7 @@ export default function App() {
     setPhaseElapsedSec(0);
     setPendingApproval(null);
     setQuotaInfo(null);
+    setProblem(null);
   }
 
   async function handleApprovalDecision(decision) {
@@ -1213,6 +1246,37 @@ export default function App() {
     } catch (err) {
       showToast(err.message);
     }
+  }
+
+  async function handleSwitchSource() {
+    try {
+      const res = await api.updateSettings({ auto_rotate_until_done: true });
+      setConfig(res.config);
+      await handleResumeQuota();
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  /** Dán key ngay trên thẻ báo lỗi: kiểm tra trước, key dùng được mới lưu. Trả về lời báo lỗi, hoặc '' khi xong. */
+  async function handleProblemKey(provider, apiKey) {
+    const check = await api.testConnection(provider, null, apiKey);
+    if (!check?.ok) {
+      if (check?.status_hint === 'busy') return 'Chưa kiểm tra được vì mạng hoặc máy chủ của hãng đang bận. Bạn thử lại sau ít giây.';
+      return check?.status_hint === 'quota_exceeded'
+        ? 'Key này đúng nhưng cũng đã hết lượt dùng.'
+        : 'Key này chưa dùng được. Bạn kiểm tra lại xem đã chép đủ ký tự và chọn đúng hãng chưa.';
+    }
+    await api.addKey(provider, 'Key thêm khi báo lỗi', apiKey);
+    // Phải bật tự đổi nguồn thì key vừa thêm mới được dùng tới.
+    const res = await api.updateSettings({ auto_rotate_until_done: true });
+    setConfig(res.config);
+    if (problem?.paused) await handleResumeQuota();
+    else {
+      setProblem(null);
+      showToast('Key dùng được. Bạn bấm Gửi để thử lại.');
+    }
+    return '';
   }
 
   function handleComposerMove(e) {
@@ -1255,6 +1319,8 @@ export default function App() {
   const isProMode = config?.settings?.app_mode === 'pro';
   const themePack = config?.settings?.theme_pack || 'lumi';
   const isLumi = themePack === 'lumi';
+  isLumiRef.current = isLumi;
+  problemRef.current = problem;
   const lumi = lumiSettings(config?.settings);
   // Giao diện Lumi có hình nền riêng nên cửa sổ luôn đặc, không dùng chất liệu kính của bản cũ.
   const glassMaterial = isLumi ? 'video' : effectiveMaterial(config?.settings?.glass_material);
@@ -1494,7 +1560,9 @@ export default function App() {
   }
 
   const agentRunning = isRunning && activeRunMode === 'agent';
+  const showProblem = isLumi && problem && !pendingApproval;
   const lumiMood = pendingApproval ? 'ask'
+    : problem ? (problem.retrying ? 'think' : problem.kind === 'auth' ? 'red_lock' : 'ask')
     : agentStatus === 'paused_user' || agentStatus === 'paused_quota' ? 'pause'
       : lumiFlash || (agentRunning ? 'agent_timer' : isRunning ? 'think' : null);
   const lumiModes = [
@@ -1819,11 +1887,11 @@ export default function App() {
           </header>
           )}
 
-          {isLumi && agentRunning && (
+          {isLumi && agentRunning && !(showProblem && !problem.later) && (
             <LumiDock
               mood={lumiMood}
               light={lumi.lightInk}
-              label={pendingApproval ? 'Lumi đang xin duyệt' : agentStatus === 'paused_user' ? 'Lumi đang tạm dừng' : agentStatus === 'paused_quota' ? 'Đang chờ đổi key' : 'Lumi đang xử lý'}
+              label={pendingApproval ? 'Lumi đang xin duyệt' : agentStatus === 'paused_user' ? 'Lumi đang tạm dừng' : agentStatus === 'paused_quota' ? 'Đang chờ nguồn AI' : 'Lumi đang xử lý'}
               detail={statusText}
               time={formatTime(remainingSec)}
               paused={agentStatus === 'paused_user'}
@@ -1869,6 +1937,8 @@ export default function App() {
               {hasMessages && (
                 <div className="chat-feed no-drag">
                   {messages.map((m, i) => {
+                    // Thẻ của Lumi đang nói đúng nội dung này, không lặp lại ngay phía trên.
+                    if (showProblem && problem.text && i === messages.length - 1 && m.content === problem.text) return null;
                     if (m.role === 'user') {
                       return (
                         <div className="msg user" key={i}>
@@ -2016,10 +2086,23 @@ export default function App() {
                     </div>
                   )}
 
-                  {quotaInfo && (
+                  {showProblem && (
+                    <ProblemCard
+                      key={problem.kind}
+                      problem={problem}
+                      light={lumi.lightInk}
+                      onSwitch={handleSwitchSource}
+                      onRetry={problem.paused ? handleResumeQuota : handleSend}
+                      onCheckKey={handleProblemKey}
+                      onLater={(later) => (problem.paused ? setProblem({ ...problem, later }) : setProblem(null))}
+                    />
+                  )}
+                  {!isLumi && quotaInfo && (
                     <div className="quota-strip">
                       <span>
-                        Hết quota {String(quotaInfo.provider || '').toUpperCase()} — Đổi API key rồi bấm Tiếp tục.
+                        {quotaInfo.kind === 'quota'
+                          ? `Hết quota ${String(quotaInfo.provider || '').toUpperCase()} — Đổi API key rồi bấm Tiếp tục.`
+                          : quotaInfo.message}
                       </span>
                       <div style={{ display: 'flex', gap: 8 }}>
                         <button
@@ -2037,7 +2120,7 @@ export default function App() {
                       </div>
                     </div>
                   )}
-                  {isRunning && !(activePhase === 'answering' && messages.length > 0 && messages[messages.length - 1]?.streaming && (messages[messages.length - 1]?.content?.length || 0) > 0) && (
+                  {isRunning && !showProblem && !(activePhase === 'answering' && messages.length > 0 && messages[messages.length - 1]?.streaming && (messages[messages.length - 1]?.content?.length || 0) > 0) && (
                     <div className={`typing-pill ${activePhase || ''}`}>
                       {activePhase === 'searching' ? (
                         <Globe size={13} className="typing-icon" />

@@ -464,6 +464,47 @@ try {
     await closeSettings();
   });
 
+  await step('Hết lượt, sai key: Lumi báo dễ hiểu, giữ cuộc trò chuyện, xử lý xong thì trả lời tiếp', async () => {
+    const card = page.getByTestId('problem-card');
+    const only = (patch) => api('/api/settings', { method: 'PUT', body: JSON.stringify({ auto_rotate_until_done: false, ...patch }) });
+    const ask = async (text) => {
+      await page.locator('textarea').first().fill(text);
+      await page.getByTitle('Gửi lệnh').click();
+      await card.waitFor();
+      assert.ok(!/[{}]|invalid_api_key|Rate limit/.test(await card.innerText()), 'không được lộ lỗi thô');
+    };
+    const answered = (n) => page.waitForFunction((was) => document.body.innerText.split('[giả lập').length - 1 > was, n);
+    await newChat();
+    await setMode('Trò chuyện');
+
+    await only();
+    let before = await countReplies();
+    await ask('Kể tên ba loại trà #het-luot');
+    await card.getByText(/^02:1[34]:\d\d$/).waitFor();
+    await page.waitForTimeout(400);
+    await shot('10-het-luot');
+    await card.getByRole('button', { name: 'Để sau' }).click();
+    await page.getByTestId('problem-strip').getByRole('button', { name: 'Xử lý ngay' }).click();
+    await card.getByRole('button', { name: 'Chuyển sang Gemini ngay' }).click();
+    await answered(before);
+    await card.waitFor({ state: 'detached' });
+
+    await newChat(); // lịch sử của cuộc trước còn chữ #het-luot
+    await only();
+    before = await countReplies();
+    await ask('Kể tên ba loại bánh #sai-key');
+    await card.getByLabel('API Key mới').fill('sai');
+    await card.getByRole('button', { name: 'Kiểm tra và dùng key này' }).click();
+    await card.getByText('Key này chưa dùng được').waitFor();
+    await shot('11-sai-key');
+    await card.getByLabel('Hãng của key').selectOption('groq');
+    await card.getByLabel('API Key mới').fill('gsk_e2e_moi');
+    await card.getByRole('button', { name: 'Kiểm tra và dùng key này' }).click();
+    await answered(before);
+    await card.waitFor({ state: 'detached' });
+    assert.equal((await api('/api/config')).settings.auto_rotate_until_done, true);
+  });
+
   await step('Không có lỗi JavaScript trong suốt phiên', async () => {
     assert.deepEqual(pageErrors, []);
   });

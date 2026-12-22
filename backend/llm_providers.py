@@ -1029,6 +1029,14 @@ async def test_api_connection(provider: str, api_key: str, model: Optional[str] 
             "latency_ms": latency_ms,
             "error": f"Model đang quá tải tạm thời (key vẫn hợp lệ — hãy chọn model khác rồi test lại): {exc}",
         }
+    except httpx.TransportError as exc:
+        # Mất mạng thì chưa biết key đúng hay sai, không được đánh dấu key hỏng.
+        return {
+            "ok": False,
+            "status_hint": "busy",
+            "latency_ms": int((time.perf_counter() - started) * 1000),
+            "error": f"Không kết nối được tới máy chủ của hãng, chưa kiểm tra được key. Hãy xem lại mạng rồi thử lại. ({type(exc).__name__})",
+        }
     except QuotaLimitError as exc:
         latency_ms = int((time.perf_counter() - started) * 1000)
         return {
@@ -1406,6 +1414,14 @@ class MultiProviderLLM:
                 await on_delta(visible)
 
         async def _attempt(provider: str, api_key: str, model: str) -> str:
+            try:
+                return await _attempt_raw(provider, api_key, model)
+            except Exception as exc:
+                if not getattr(exc, "provider", ""):
+                    exc.provider = provider  # type: ignore[attr-defined]  # để báo lỗi đúng tên hãng
+                raise
+
+        async def _attempt_raw(provider: str, api_key: str, model: str) -> str:
             use_media = provider == "gemini"
             if on_delta is None:
                 text = await _call_single_key(

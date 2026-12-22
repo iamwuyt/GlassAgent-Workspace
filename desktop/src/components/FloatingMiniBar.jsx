@@ -494,8 +494,12 @@ export default function FloatingMiniBar({
             {quotaInfo && !pendingApproval && (
               <div className="lmb-approval-strip no-drag">
                 <div className="lmb-approval-text">
-                  <strong>Hết hạn mức {String(quotaInfo.provider || '').toUpperCase()}:</strong>{' '}
-                  Đổi API key để chạy tiếp.
+                  {quotaInfo.kind && quotaInfo.kind !== 'quota' ? quotaInfo.message : (
+                    <>
+                      <strong>Hết hạn mức {String(quotaInfo.provider || '').toUpperCase()}:</strong>{' '}
+                      Đổi API key để chạy tiếp.
+                    </>
+                  )}
                 </div>
                 <div className="lmb-approval-btns">
                   <button type="button" className="lmb-app-btn" onClick={onExpand}>

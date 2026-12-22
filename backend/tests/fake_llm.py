@@ -3,6 +3,7 @@
 - Ghi lại mọi lượt gọi (nhà cung cấp, key, model, system prompt) vào CALLS.
 - Prompt Điều phối → trả JSON mode "direct".
 - Key có giá trị trong QUOTA_KEYS → báo hết hạn mức (để thử tự xoay key).
+- Prompt có "#het-luot" → Groq báo hết hạn mức; "#sai-key" → chỉ GOOD_KEY dùng được; key "sai" luôn hỏng.
 """
 from __future__ import annotations
 
@@ -10,10 +11,11 @@ import json
 from typing import Any, Dict, List, Optional, Set
 
 import llm_providers
-from llm_providers import QuotaLimitError
+from llm_providers import ProviderAuthError, QuotaLimitError
 
 CALLS: List[Dict[str, Any]] = []
 QUOTA_KEYS: Set[str] = set()
+GOOD_KEY = "gsk_e2e_moi"
 
 
 def _reply(provider: str, api_key: str, model: str, system_prompt: str, user_prompt: str) -> str:
@@ -27,6 +29,10 @@ def _reply(provider: str, api_key: str, model: str, system_prompt: str, user_pro
     })
     if api_key in QUOTA_KEYS:
         raise QuotaLimitError(provider, "429 quota exceeded per day (giả lập)")
+    if "#het-luot" in (user_prompt or "") and provider == "groq":
+        raise QuotaLimitError(provider, '{"error": {"message": "Rate limit reached: requests per day. Please try again in 2h14m8s."}}')
+    if api_key == "sai" or ("#sai-key" in (user_prompt or "") and api_key != GOOD_KEY):
+        raise ProviderAuthError(f'{provider} key không hợp lệ (401): {{"error": {{"code": "invalid_api_key"}}}}')
     if "Agent Điều phối (Coordinator)" in (system_prompt or ""):
         return json.dumps({
             "mode": "direct",
@@ -50,7 +56,12 @@ async def fake_stream_single_key(provider: str, api_key: str, model: str, system
     return text
 
 
+async def fake_fetch_models(provider: str, _api_key: str) -> Any:
+    return [llm_providers.DEFAULT_FALLBACK_MODELS[provider]["chat"]], []
+
+
 def install() -> None:
+    llm_providers.fetch_provider_models_detailed = fake_fetch_models
     llm_providers._call_single_key = fake_call_single_key
     llm_providers._stream_single_key = fake_stream_single_key
 
