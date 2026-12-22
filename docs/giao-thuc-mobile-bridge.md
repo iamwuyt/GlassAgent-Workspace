@@ -159,7 +159,8 @@ Byte thô ASCII; PC chỉ kiểm tra **tiền tố** `GLASSAGENT_DISCOVER`, ph�
 | `skill_sync` | 2 chiều | theo thao tác người dùng | PR A#3 | ✅ | ✅ (chỉ gửi trả Kĩ Năng gốc từ điện thoại) | ✅ |
 | `playbook_list` | P → A | sau `auth_ok`, và mỗi khi lưu/xoá playbook | — | PR A#3 | PR P#3 + P#5 | — |
 | `agent_dispatch` | P → A | theo thao tác người dùng | — | ✅ | ✅ | — |
-| `file_push` | P → A | theo thao tác người dùng | — | ⚠️ chỉ log tên | qua API (chưa có UI) | — |
+| `file_push` | P → A | mỗi ảnh/video PC gửi | — | ✅ | ✅ | — |
+| `file_cancel` | P → A | PC bấm hủy | — | ✅ | ✅ | — |
 | `key_sync_request` | 2 chiều | khi bấm đồng bộ key | ✅ | ✅ | ✅ | ✅ |
 | `key_sync` | 2 chiều | trả lời `key_sync_request` | ✅ | ✅ | ✅ | ✅ |
 
@@ -395,18 +396,37 @@ Tệp `.json` xuất/nhập tay có thêm vỏ ngoài `{"schemaVersion":"1.0","e
 - Không có gói trả kết quả về PC.
 - PC hiện có ô nhập trên giao diện, gửi chỉ `{"prompt": "..."}`; các trường khác gửi được qua `POST /api/mobile/send`.
 
-### 4.10. `file_push` — PC → Android (chưa hoàn thiện)
+### 4.10. Chuyển ảnh, video hai chiều (`file_push`, `file_cancel` + HTTP `/files/*`)
+
+WebSocket chỉ báo tin; dữ liệu đi bằng HTTP trên **cùng cổng cầu nối** (mặc định 3777), không giới hạn dung lượng, giữ nguyên byte gốc. Chỉ nhận ảnh và video (danh sách đuôi tệp: `MEDIA_TYPES` trong `backend/file_transfer.py`).
+
+Mọi yêu cầu HTTP có header `X-Glass-Token` (token trong QR, bắt buộc) và `X-Glass-Device` (`deviceId` trong `auth_ok`, để PC biết tên máy). Lỗi trả JSON `{"ok":false,"error":"<câu tiếng Việt hiện thẳng được>"}`.
+
+**PC → Android**
 
 ```json
-{"type":"file_push","payload":{"name":"bao-cao.pdf"}}
+{"type":"file_push","payload":{"id":"7fb0...","name":"Ảnh.png","size":3500000,"mime":"image/png","url":"/files/download/7fb0..."}}
+{"type":"file_cancel","payload":{"id":"7fb0..."}}
 ```
 
-| Trường | Kiểu | Trạng thái |
-| --- | --- | --- |
-| `name` | string | Android chỉ ghi log "Nhận tệp <name> từ PC" |
-| nội dung tệp | — | ⚠️ chưa định nghĩa |
+1. PC gửi `file_push` cho từng tệp. Android trả `POST /files/status/{id}` `{"state":"waiting"}` ngay; sau 20 giây không có trả lời thì PC báo "Hãy cập nhật app" (app cũ chỉ ghi log).
+2. Android tải lần lượt `GET /files/download/{id}`. Rớt mạng thì tải tiếp bằng `Range: bytes=N-` (trả `206`), tối đa 5 lần liên tiếp không nhận thêm byte nào.
+3. Lưu vào `Pictures/GlassAgent` hoặc `Movies/GlassAgent` (MediaStore) rồi báo `{"state":"done"}`; lỗi thì `{"state":"error","message":"..."}`.
+4. Android tắt "Chuyển video và tệp qua Wi-Fi" → báo `error` ngay, không tải.
 
-Đề xuất cho bản sau: `{"name","mime","size","sha256","dataBase64"}` cho tệp < 8 MB; tệp lớn hơn chia khúc `{"fileId","index","total","chunkBase64"}` hoặc để điện thoại tải qua HTTP từ PC.
+**Android → PC:** `POST /files/upload?id=<uuid>&name=<tên>&size=<byte, 0 = không biết>`, thân gói là byte của tệp, kèm `Expect: 100-continue` để PC từ chối trước khi điện thoại đẩy dữ liệu. PC ghi vào tệp `.part`, đủ byte mới đổi tên; trùng tên thì thêm ` (1)`. Trả `{"ok":true,"name":"<tên đã lưu>"}`. Đứt giữa chừng thì phải gửi lại từ đầu.
+
+| Mã HTTP | Ý nghĩa |
+| --- | --- |
+| `401` | sai mã ghép nối |
+| `403` | PC đang tắt nhận ảnh, video |
+| `404` | không có tệp này; không kèm `error` nghĩa là PC bản cũ |
+| `409` | tệp trùng id đang gửi, hoặc PC đã hủy nhận |
+| `410` | PC đã hủy gửi, hoặc tệp nguồn đã đổi/xóa |
+| `415` | không phải ảnh/video |
+| `507` | ổ đĩa PC không đủ chỗ |
+
+Hủy: bên PC gửi `file_cancel`; bên Android gọi `POST /files/status/{id}` `{"state":"canceled"}`.
 
 ### 4.11. `playbook_list` — PC → Android (PR P#3, PR A#3)
 
@@ -456,7 +476,7 @@ Quy tắc (Quýt, 19/12): **bên nào bấm đồng bộ thì lấy key của b�
 
 Không đi qua mạng LAN, chỉ để giao diện PC điều khiển cầu nối.
 
-**Cài đặt** (`<data_dir>/mobile_bridge.json`): `enabled` (true), `port` (3777, chỉ 1024–65535, cấm 8764–8765), `host` (IP in vào QR, trống = tự chọn), `pc_name`, `sync_clipboard` (true), `accept_voice_agent` (true), `token`.
+**Cài đặt** (`<data_dir>/mobile_bridge.json`): `enabled` (true), `port` (3777, chỉ 1024–65535, cấm 8764–8765), `host` (IP in vào QR, trống = tự chọn), `pc_name`, `sync_clipboard` (true), `accept_voice_agent` (true), `receive_files` (true), `receive_dir` (trống = `Downloads/GlassAgent`), `token`.
 
 | API (127.0.0.1:8765) | Việc |
 | --- | --- |
@@ -467,9 +487,12 @@ Không đi qua mạng LAN, chỉ để giao diện PC điều khiển cầu nố
 | `POST /api/mobile/push-playbooks` | (PR P#5) gửi `playbook_list` rồi gửi trả mọi Kĩ Năng điện thoại đã lưu bằng `skill_sync`; trả `{ok, playbooks, skills}` |
 | `POST /api/mobile/run-on-phone/{playbook_id}` | (PR P#5) gửi `agent_dispatch {skillId}` cho playbook `platform:"android"`; playbook PC thường → lỗi |
 | `POST /api/mobile/sync-keys` `{device_id?}` | (đồng bộ key) gửi `key_sync_request`, chờ điện thoại trả `key_sync`, thêm key chưa có; trả `{ok, added, skipped, unsupported, device, config}` hoặc `{ok:false, error}` |
+| `GET /api/mobile/files` | thư mục nhận, công tắc nhận, danh sách tệp đang/đã chuyển |
+| `POST /api/mobile/files/send` `{paths,device_id?}` | gửi ảnh/video trên PC xuống điện thoại; trả `{ok, sent, rejected}` |
+| `POST /api/mobile/files/{id}/cancel`, `POST /api/mobile/files/clear`, `POST /api/mobile/files/open-dir`, `GET /api/mobile/files/thumb/{id}` | hủy, xóa danh sách đã xong, tạo thư mục nhận, ảnh thu nhỏ |
 | `GET /api/mobile/camera/latest` | khung camera mới nhất |
 
-**Sự kiện PC đẩy lên giao diện** qua `/ws/agent`: `mobile_status`, `mobile_log`, `mobile_clipboard`, `mobile_voice`, `mobile_camera_frame`, `mobile_skill`, `mobile_keys` (`direction`: `phone_to_pc` hoặc `pc_to_phone`).
+**Sự kiện PC đẩy lên giao diện** qua `/ws/agent`: `mobile_status`, `mobile_log`, `mobile_clipboard`, `mobile_voice`, `mobile_camera_frame`, `mobile_skill`, `mobile_keys` (`direction`: `phone_to_pc` hoặc `pc_to_phone`), `mobile_file` (`transfer`: tiến độ một ảnh/video).
 
 ---
 
@@ -481,7 +504,7 @@ Không đi qua mạng LAN, chỉ để giao diện PC điều khiển cầu nố
 | 2 | Chưa có nút "Tìm PC" riêng; UDP chỉ chạy khi mọi IP trong QR hỏng | — | thêm nút nếu cần |
 | 3 | Không tự kết nối lại | rớt Wi-Fi là mất kết nối | thử lại có giãn cách (1, 2, 4… tối đa 30 s) |
 | 4 | Token đi dạng rõ trong LAN | ai nghe lén LAN lấy được token | chấp nhận cho LAN gia đình; về sau dùng `wss://` |
-| 5 | `file_push` chưa có nội dung | không gửi được tệp | xem 4.10 |
+| 5 | Gửi video từ điện thoại lên PC bị đứt thì phải gửi lại từ đầu | tốn thời gian với video rất dài | thêm gửi tiếp theo vị trí như chiều PC → điện thoại |
 | 6 | `remote_voice_cmd target:"input"` chưa làm | — | — |
 | 7 | Không có gói báo trạng thái Agent điện thoại về PC | PC không biết lệnh chạy xong chưa | thêm `agent_status {state, title, roundsDone}` |
 | 8 | Đồng bộ API Key (có trong spec) chưa có gói | — | cần thiết kế mã hoá trước khi làm |

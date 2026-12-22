@@ -42,6 +42,13 @@ const db = {
   config: clone(fixtures.config),
   usage: clone(fixtures.usage),
   mobile: clone(fixtures.mobile),
+  mobileFiles: {
+    receive_dir: 'C:\\Users\\Demo\\Downloads\\GlassAgent',
+    receive_files: true,
+    transfers: [
+      { id: 'demo-f1', direction: 'in', name: 'Bữa tiệc.mp4', size: 48_300_000, done: 48_300_000, state: 'done', error: '', device: 'Pixel 8 (demo)', kind: 'video', path: 'C:\\Users\\Demo\\Downloads\\GlassAgent\\Bữa tiệc.mp4' },
+    ],
+  },
   sessions: [
     {
       id: 'demo-s1',
@@ -320,6 +327,34 @@ const routes = [
       added = 1;
     }
     return { ok: true, added, skipped: 2 - added, unsupported: [], device: 'Pixel 8 (demo)', config: clone(db.config) };
+  }],
+  ['GET', /^\/api\/mobile\/files$/, () => clone(db.mobileFiles)],
+  ['POST', /^\/api\/mobile\/files\/send$/, (_m, body) => {
+    const sent = (body.paths || []).map((path) => ({
+      id: uid(), direction: 'out', name: path.split('\\').pop(), size: 6_000_000, done: 0, state: 'running', error: '', device: 'Pixel 8 (demo)', kind: 'image', path,
+    }));
+    for (const t of sent) {
+      db.mobileFiles.transfers.unshift(t);
+      for (let i = 1; i <= 5; i += 1) {
+        setTimeout(() => {
+          if (t.state !== 'running') return;
+          t.done = (t.size * i) / 5;
+          if (i === 5) t.state = 'done';
+          emit({ type: 'mobile_file', transfer: { ...t } });
+        }, i * 500);
+      }
+    }
+    return { ok: sent.length > 0, sent: clone(sent), rejected: [] };
+  }],
+  ['POST', /^\/api\/mobile\/files\/clear$/, () => {
+    db.mobileFiles.transfers = db.mobileFiles.transfers.filter((t) => t.state === 'running');
+    return clone(db.mobileFiles);
+  }],
+  ['POST', /^\/api\/mobile\/files\/open-dir$/, () => ({ ok: true, path: db.mobileFiles.receive_dir })],
+  ['POST', /^\/api\/mobile\/files\/(.+)\/cancel$/, (m) => {
+    const t = db.mobileFiles.transfers.find((x) => x.id === m[1]);
+    if (t) t.state = 'canceled';
+    return { ok: Boolean(t) };
   }],
   ['GET', /^\/api\/mobile\/camera\/latest$/, () => ({ ok: true, frame: null })],
 ];
