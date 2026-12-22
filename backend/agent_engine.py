@@ -19,6 +19,7 @@ from config_store import ConfigStore
 from file_analyzer import analyze_attachment
 from folder_agent import build_folder_context, export_result_file
 import key_roles
+import rate_limiter
 from llm_providers import MultiProviderLLM, NoApiKeyError, QuotaLimitError, ai_profile_instruction, effort_from_profile
 from mcp_manager import MCPManager
 
@@ -208,6 +209,7 @@ async def _gemini_google_search_grounding(
     api_key: str,
     today_str: str,
     cached_models: Optional[List[str]] = None,
+    take_request: Optional[Callable[[], bool]] = None,
 ) -> str:
     """Use Gemini native Google Search Grounding tool to fetch real, live Google Search facts & URLs."""
     if not api_key:
@@ -234,6 +236,8 @@ async def _gemini_google_search_grounding(
             if fb not in cand_models:
                 cand_models.append(fb)
         for model_name in cand_models[:5]:
+            if take_request is not None and not take_request():
+                break
             try:
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
                 resp = await client.post(url, json=payload)
@@ -465,7 +469,10 @@ class AgentEngine:
         self._stop_event = asyncio.Event()
         self._pause_event = asyncio.Event()
         self._pause_event.set()
+        # Đồng hồ giới hạn thời gian ngừng đếm khi có ít nhất 1 lý do: người dùng tạm dừng hoặc
+        # chờ giới hạn lượt gọi mỗi phút (các nhánh song song có thể cùng chờ)
         self._paused_at: float = 0.0
+        self._hold_count: int = 0
         self._resume_event = asyncio.Event()
         self._approval_event = asyncio.Event()
         self._approval_lock = asyncio.Lock()
@@ -480,7 +487,7 @@ class AgentEngine:
         self._live_stream: Optional[Dict[str, Any]] = None
 
     def get_state(self) -> Dict[str, Any]:
-        now_ref = self._paused_at if (self.status == "paused_user" and self._paused_at > 0) else time.time()
+        now_ref = self._paused_at if self._paused_at > 0 else time.time()
         remaining = max(0, int(self._deadline - now_ref)) if self._deadline > 0 else 0
         return {
             "status": self.status,
@@ -491,10 +498,44 @@ class AgentEngine:
             "time_limit_sec": self._time_limit_sec,
         }
 
+    def _hold_clock(self) -> None:
+        self._hold_count += 1
+        if self._hold_count == 1:
+            self._paused_at = time.time()
+
+    def _release_clock(self) -> None:
+        if self._hold_count <= 0:
+            return
+        self._hold_count -= 1
+        if self._hold_count == 0:
+            if self._paused_at > 0 and self._deadline > 0:
+                self._deadline += max(0.0, time.time() - self._paused_at)
+            self._paused_at = 0.0
+
+    def _make_rate_wait_hook(self, emit: EmitFn) -> rate_limiter.WaitHook:
+        async def _hook(event: Dict[str, Any]) -> None:
+            if self._stop_event.is_set():
+                return
+            if event["state"] == "end":
+                self._release_clock()
+                return
+            self._hold_clock()
+            if self.status == "running":
+                await emit({
+                    "type": "status",
+                    "status": "running",
+                    "message": (
+                        f"Đã đủ {event['rpm']} lần gọi/phút của key {str(event['provider']).upper()} · {event['key_label']}, "
+                        f"chờ khoảng {max(1, round(event['wait_sec']))} giây rồi chạy tiếp..."
+                    ),
+                })
+        return _hook
+
     async def stop(self, reason: str = "Người dùng yêu cầu dừng khẩn cấp.") -> None:
         self._stop_event.set()
         self._pause_event.set()
         self._paused_at = 0.0
+        self._hold_count = 0
         self._approval_decision = "deny"
         self._approval_event.set()
         self._resume_event.set()
@@ -509,7 +550,7 @@ class AgentEngine:
         if self.status != "running" or self._active_chat_mode != "agent":
             return False
         self._pause_event.clear()
-        self._paused_at = time.time()
+        self._hold_clock()
         self.status = "paused_user"
         if emit:
             await emit({
@@ -522,9 +563,7 @@ class AgentEngine:
     async def resume_user(self, emit: Optional[EmitFn] = None) -> bool:
         if self.status != "paused_user":
             return False
-        if self._paused_at > 0 and self._deadline > 0:
-            self._deadline += max(0.0, time.time() - self._paused_at)
-        self._paused_at = 0.0
+        self._release_clock()
         self.status = "running"
         self._pause_event.set()
         if emit:
@@ -569,6 +608,7 @@ class AgentEngine:
         self._stop_event.clear()
         self._pause_event.set()
         self._paused_at = 0.0
+        self._hold_count = 0
         self._resume_event.clear()
         self._approval_event.clear()
         self._approval_decision = None
@@ -596,9 +636,8 @@ class AgentEngine:
     async def _countdown_loop(self, emit: EmitFn) -> None:
         try:
             while not self._stop_event.is_set() and self.status != "idle":
-                if self.status == "paused_user":
-                    frozen_ref = self._paused_at if self._paused_at > 0 else time.time()
-                    remaining = max(0, int(self._deadline - frozen_ref))
+                if self._paused_at > 0:
+                    remaining = max(0, int(self._deadline - self._paused_at))
                     await emit({"type": "timer_tick", "remaining_sec": remaining, "status": self.status})
                     await asyncio.sleep(1.0)
                     continue
@@ -1285,6 +1324,7 @@ class AgentEngine:
     ) -> None:
         coord_cfg = self.store.config["model_roles"]["coordinator"]
         coord_tag = f"{coord_cfg['provider']}/{coord_cfg['model']}"
+        rate_limiter.set_wait_hook(self._make_rate_wait_hook(emit))
         try:
             await emit(
                 {
@@ -1399,13 +1439,21 @@ class AgentEngine:
                     await emit({"type": "status", "status": "running", "phase": "searching", "message": f"Đang tìm kiếm Google: {search_q[:54]}..."})
                     search_res = ""
                     gem_keys = key_roles.ordered_provider_keys(self.store.config, "gemini", "search") or self.store.get_active_keys("gemini")
+                    # Tìm kiếm có nguồn thay thế miễn phí nên không chờ: chỉ dùng key còn lượt gọi trong phút này
+                    gem_keys = [k for k in gem_keys if self.llm.has_capacity("gemini", k.get("id"))]
                     if gem_keys:
                         for gk in gem_keys[:2]:
+                            def _take(key_id: Any = gk.get("id")) -> bool:
+                                if not self.llm.has_capacity("gemini", key_id):
+                                    return False
+                                self.llm.note_request("gemini", key_id)
+                                return True
+
                             gem_cached = list(self.store.config.get("providers", {}).get("gemini", {}).get("cached_models") or [])
                             s_role = self.store.config.get("model_roles", {}).get("search") or {}
                             if s_role.get("provider") == "gemini" and s_role.get("model"):
                                 gem_cached.insert(0, s_role["model"])
-                            search_res = await _gemini_google_search_grounding(search_q, gk["key"], today_str, cached_models=gem_cached)
+                            search_res = await _gemini_google_search_grounding(search_q, gk["key"], today_str, cached_models=gem_cached, take_request=_take)
                             if search_res:
                                 break
                     if not search_res:
@@ -1776,10 +1824,10 @@ class AgentEngine:
 
                 kr_hint = ""
                 if key_roles.is_enabled(self.store.config):
-                    n_sub = len(key_roles.subagent_pool(self.store.config))
+                    n_sub = key_roles.subagent_count(self.store.config)
                     if n_sub >= 2:
                         kr_hint = (
-                            f"\n\n[CHẾ ĐỘ KEY API] Bạn là key Điều phối và tự xử lý phần lớn công việc; đang có {n_sub} key Sub-Agent dự bị. "
+                            f"\n\n[CHẾ ĐỘ KEY API] Bạn là key Điều phối và tự xử lý phần lớn công việc; đang có {n_sub} Sub-Agent dự bị. "
                             f"Chỉ chọn \"parallel_subagents\" khi THẬT SỰ cần (việc tách được thành các phần độc lập, nhiều nguồn cùng lúc). "
                             f"Khi đó mỗi nhánh trong \"subtasks\" chạy song song trên 1 key riêng, tối đa "
                             f"{key_roles.max_parallel_subtasks(self.store.config)} nhánh."

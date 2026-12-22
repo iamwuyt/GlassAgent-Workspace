@@ -230,6 +230,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "glass_sound": True,
         "key_roles_enabled": False,
         "coordinator_key": "",
+        # Số lần gọi mỗi phút, 0 = không giới hạn. subagents: 5 ô {key, model, rpm}, key rỗng = tự động
+        "coordinator_rpm": 0,
+        "reserve_rpm": 0,
+        "subagents": [],
     },
     "always_allowed_actions": [],
     "mcp_servers": [],

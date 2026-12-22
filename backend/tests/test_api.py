@@ -161,7 +161,8 @@ def test_search_mode_uses_coordinator_key_for_grounding(client, keys, monkeypatc
     import agent_engine
     seen = []
 
-    async def fake_grounding(q, key, today, cached_models=None):
+    async def fake_grounding(q, key, today, cached_models=None, take_request=None):
+        assert take_request()
         seen.append(key)
         return "Kết quả tìm kiếm giả lập: trời nắng."
 
@@ -182,3 +183,18 @@ def test_compact_and_stop(client):
     assert r.status_code == 200
     assert client.post("/api/agent/stop", headers=H).status_code == 200
     client.delete(f"/api/sessions/{s['id']}", headers=H)
+
+
+def test_rpm_and_five_subagent_slots_are_saved_and_cleaned(client, keys):
+    refs = [f"{p}:{i}" for p, i in keys]
+    r = client.put("/api/settings", json={
+        "key_roles_enabled": True, "coordinator_key": refs[0], "coordinator_rpm": -4, "reserve_rpm": 8,
+        "subagents": [{"key": refs[2], "model": " gemini-2.5-pro ", "rpm": 12, "thừa": 1}],
+    }, headers=H)
+    s = r.json()["config"]["settings"]
+    assert (s["coordinator_rpm"], s["reserve_rpm"]) == (0, 8)
+    assert len(s["subagents"]) == 5
+    assert s["subagents"][0] == {"key": refs[2], "model": "gemini-2.5-pro", "rpm": 12}
+    d = client.get("/api/key-roles", headers=H).json()
+    assert [x["ref"] for x in d["subagents"]] == [refs[2], refs[1]]
+    client.put("/api/settings", json={"reserve_rpm": 0, "subagents": []}, headers=H)

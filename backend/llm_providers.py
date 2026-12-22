@@ -16,6 +16,7 @@ import httpx
 
 from config_store import ConfigStore
 import key_roles
+import rate_limiter
 
 ANTHROPIC_FALLBACK_MODELS = [
     "claude-sonnet-4-5",
@@ -172,6 +173,18 @@ def gemini_generation_config(model: str, max_tokens: int, temperature: float = 0
             cfg["thinkingConfig"] = {"thinkingLevel": effort}
         cfg["maxOutputTokens"] = max_tokens + {"low": 2048, "medium": 4096, "high": 8192}.get(effort, 4096)
     return cfg
+
+
+# Xin thêm 1 lượt gọi trên key đang dùng, khi một lần thử phải gửi lại yêu cầu (tính vào giới hạn mỗi phút).
+_extra_request_gate: contextvars.ContextVar[Optional[Callable[[], Awaitable[None]]]] = contextvars.ContextVar(
+    "glass_extra_request_gate", default=None
+)
+
+
+async def _before_extra_request() -> None:
+    gate = _extra_request_gate.get()
+    if gate is not None:
+        await gate()
 
 
 def _drop_reasoning_if_rejected(payload: Dict[str, Any], status_code: int, body_text: str) -> bool:
@@ -537,6 +550,7 @@ async def _call_single_key(
 
             resp = await client.post(url, json=payload)
             if resp.status_code != 200 and _drop_gemini_thinking_if_rejected(payload, resp.status_code, resp.text):
+                await _before_extra_request()
                 resp = await client.post(url, json=payload)
             if resp.status_code != 200:
                 _raise_for_provider_error(provider, model, resp.status_code, resp.text)
@@ -611,6 +625,7 @@ async def _call_single_key(
                 json=payload,
             )
             if resp.status_code != 200 and _drop_reasoning_if_rejected(payload, resp.status_code, resp.text):
+                await _before_extra_request()
                 resp = await client.post(base_url, headers=headers, json=payload)
             if resp.status_code != 200:
                 _raise_for_provider_error(provider, model, resp.status_code, resp.text)
@@ -748,6 +763,7 @@ async def _stream_single_key(
                             continue
             out_txt = strip_reasoning("".join(chunks))
             if not out_txt:
+                await _before_extra_request()
                 out_txt = await _call_single_key(
                     provider=provider,
                     api_key=api_key,
@@ -809,6 +825,8 @@ async def _stream_single_key(
             }
             headers = {"Authorization": f"Bearer {auth_token}", **extra_headers}
             for _try in range(2):
+                if _try:
+                    await _before_extra_request()
                 async with client.stream("POST", base_url, headers=headers, json=payload) as resp:
                     if resp.status_code != 200:
                         body = (await resp.aread()).decode("utf-8", errors="ignore")
@@ -845,6 +863,7 @@ async def _stream_single_key(
                 break
             out_txt = strip_reasoning("".join(chunks))
             if not out_txt:
+                await _before_extra_request()
                 # stream produced nothing visible (reasoning only / gateway quirk) -> ask once without streaming
                 out_txt = await _call_single_key(
                     provider=provider,
@@ -1127,18 +1146,63 @@ class MultiProviderLLM:
     def __init__(self, store: ConfigStore) -> None:
         self.store = store
         self._last_key_call: Dict[str, float] = {}
-        self._pace_lock = asyncio.Lock()
+        self.limiter = rate_limiter.RateLimiter()
 
-    async def _pace_key(self, provider: str, key_id: str, min_interval: float = 1.6) -> None:
+    def _rpm_wait(self, provider: str, key_id: Any) -> float:
+        rpm = key_roles.rpm_for(self.store.config, provider, key_id)
+        return self.limiter.wait_time(f"{provider}:{key_id}", rpm)
+
+    def has_capacity(self, provider: str, key_id: Any) -> bool:
+        """Key còn lượt gọi trong phút này không."""
+        return self._rpm_wait(provider, key_id) <= 0
+
+    def note_request(self, provider: str, key_id: Any) -> None:
+        """Ghi 1 lượt gọi được gửi ngay, không qua hàng chờ."""
+        self.limiter.record(f"{provider}:{key_id}")
+
+    async def _reserve(self, provider: str, key_id: Any, min_interval: float) -> None:
         """Space out calls on the same key (free tiers have low RPM) without blocking calls on other keys."""
         bucket = f"{provider}:{key_id}"
-        async with self._pace_lock:
-            now = time.monotonic()
-            slot = max(now, self._last_key_call.get(bucket, 0.0) + min_interval)
-            self._last_key_call[bucket] = slot
-        wait_s = slot - now
-        if wait_s > 0:
-            await asyncio.sleep(wait_s)
+        now = self.limiter.clock()
+        slot = max(now, self._last_key_call.get(bucket, now - min_interval) + min_interval)
+        self._last_key_call[bucket] = slot
+        self.limiter.record(bucket, slot - now)
+        if slot > now:
+            await asyncio.sleep(slot - now)
+
+    async def _acquire(self, keys: List[Tuple[str, Dict[str, Any]]], min_interval: float = 1.6) -> int:
+        """Chọn key đầu tiên còn lượt gọi trong phút này và giữ 1 lượt; trả về vị trí của key.
+
+        Mọi key đều chạm giới hạn thì chờ tới khi có key hồi lượt. Key đã báo hết hạn mức chỉ được chọn khi
+        nó đứng đầu danh sách hoặc không còn key nào khác, để không gọi hụt trong lúc các key tốt đang chờ.
+        """
+        waiting = False
+        try:
+            while True:
+                waits = [self._rpm_wait(p, k.get("id")) for p, k in keys]
+                good = [i for i, (_p, k) in enumerate(keys) if k.get("status") != "quota_exceeded"]
+                candidates = sorted({0, *good}) if good else list(range(len(keys)))
+                ready = next((i for i in candidates if waits[i] <= 0), None)
+                if ready is not None:
+                    break
+                soonest = min(candidates, key=lambda i: waits[i])
+                if not waiting:
+                    waiting = True
+                    provider, entry = keys[soonest]
+                    await rate_limiter.notify_wait({
+                        "state": "start",
+                        "provider": provider,
+                        "key_label": entry.get("label") or entry.get("id"),
+                        "rpm": key_roles.rpm_for(self.store.config, provider, entry.get("id")),
+                        "wait_sec": waits[soonest],
+                    })
+                # Chờ từng nhịp ngắn để nhận ngay giới hạn mới nếu người dùng đổi trong Cài đặt
+                await asyncio.sleep(max(0.05, min(1.0, waits[soonest])))
+        finally:
+            if waiting:
+                await rate_limiter.notify_wait({"state": "end"})
+        await self._reserve(keys[ready][0], keys[ready][1].get("id"), min_interval)
+        return ready
 
     def _pick_fallback_model(self, provider: str, role: str) -> str:
         prov_cfg = self.store.config.get("providers", {}).get(provider, {})
@@ -1266,6 +1330,10 @@ class MultiProviderLLM:
         if routed:
             routed = [x for x in routed if x[1].get("status") != "invalid"] or routed
             for r_provider, r_entry in routed:
+                own_model = key_roles.model_for(self.store.config, r_provider, r_entry.get("id"))
+                if own_model and tested_model_usable(r_provider, own_model, effective_role):
+                    attempts.append((r_provider, own_model, r_entry))
+                    continue
                 r_model = primary_model if (r_provider == primary_provider and not (media_base64 and primary_provider != "gemini")) else self._pick_fallback_model(r_provider, effective_role)
                 if media_base64 and r_provider == "gemini" and not r_model:
                     r_model = "gemini-2.5-flash"
@@ -1369,16 +1437,28 @@ class MultiProviderLLM:
                 await asyncio.sleep(10.0)
 
             skipped_providers: set = set()
-            for provider, model, key_entry in attempts:
-                if provider in skipped_providers:
-                    continue
+            pending = list(attempts)
+            while True:
+                pending = [a for a in pending if a[0] not in skipped_providers]
+                if not pending:
+                    break
+                picked = await self._acquire([(p, k) for p, _m, k in pending])
+                provider, model, key_entry = pending.pop(picked)
+                this_key = [(provider, key_entry)]
+                others_left = any(a[0] != provider or a[2]["id"] != key_entry["id"] for a in pending)
+
+                async def _extra(key: List[Tuple[str, Dict[str, Any]]] = this_key) -> None:
+                    await self._acquire(key, min_interval=0.0)
+
+                _extra_request_gate.set(_extra)
                 key_id = key_entry["id"]
                 api_key = key_entry["key"]
                 started = time.perf_counter()
                 try:
                     text = ""
                     for rpm_attempt in range(3):
-                        await self._pace_key(provider, key_id, min_interval=1.6)
+                        if rpm_attempt > 0:
+                            await self._acquire(this_key)
                         try:
                             text = await _attempt(provider, api_key, model)
                             break
@@ -1386,7 +1466,8 @@ class MultiProviderLLM:
                             if rpm_attempt < 2 and not _is_hard_quota_error(str(qerr)):
                                 wait_s = _extract_retry_after_sec(str(qerr), 4.0 * (rpm_attempt + 1))
                                 await asyncio.sleep(wait_s)
-                                continue
+                                if self.has_capacity(provider, key_id) or not others_left:
+                                    continue
                             raise
                     return text, _success(provider, key_entry, model, started)
                 except QuotaLimitError as qerr:
@@ -1409,7 +1490,10 @@ class MultiProviderLLM:
                     last_err = terr
                     # Model 503/high-demand: keep key healthy and slide to an alternate model on same provider immediately
                     for alt_model in self._same_provider_backup_models(provider, model, effective_role):
+                        if others_left and not self.has_capacity(provider, key_id):
+                            break
                         try:
+                            await _extra()
                             text = await _attempt(provider, api_key, alt_model)
                             return text, _success(provider, key_entry, alt_model, started, rotated_from=f"{provider}/{model} (503)")
                         except Exception as alt_exc:
@@ -1430,6 +1514,7 @@ class MultiProviderLLM:
                     last_err = qkerr
                     if provider == "groq" and model != "llama-3.3-70b-versatile":
                         try:
+                            await _extra()
                             text = await _attempt(provider, api_key, "llama-3.3-70b-versatile")
                             return text, _success(provider, key_entry, "llama-3.3-70b-versatile", started, rotated_from=f"{provider}/{model}")
                         except Exception:
@@ -1569,7 +1654,9 @@ class MultiProviderLLM:
             raise RuntimeError("AI Horde hàng đợi quá thời gian chờ.")
 
         async with httpx.AsyncClient(timeout=httpx.Timeout(90.0)) as client:
-            for key_entry in keys:
+            pending = list(keys)
+            while pending:
+                key_entry = pending.pop(await self._acquire([(provider, k) for k in pending], min_interval=0.0))
                 api_key = key_entry.get("key") or key_entry.get("api_key") or ""
                 key_id = key_entry.get("id") or "no_key_free"
                 started = time.perf_counter()
@@ -1738,9 +1825,13 @@ class MultiProviderLLM:
                                 # Auto-fallback 2: Gemini image model nếu người dùng đã có Gemini key đang bật
                                 gem_keys = key_roles.ordered_provider_keys(self.store.config, "gemini") or self.store.get_active_keys("gemini")
                                 gem_ok = False
-                                if gem_keys:
-                                    gk = gem_keys[0].get("key") or gem_keys[0].get("api_key") or ""
+                                gem_entry = next((k for k in gem_keys if self.has_capacity("gemini", k.get("id"))), None)
+                                if gem_entry:
+                                    gk = gem_entry.get("key") or gem_entry.get("api_key") or ""
                                     for gm in ("gemini-2.5-flash-image", "gemini-2.0-flash-preview-image-generation"):
+                                        if not self.has_capacity("gemini", gem_entry.get("id")):
+                                            break
+                                        self.note_request("gemini", gem_entry.get("id"))
                                         try:
                                             g_url = f"https://generativelanguage.googleapis.com/v1beta/models/{gm}:generateContent?key={gk}"
                                             g_payload = {

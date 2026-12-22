@@ -288,6 +288,9 @@ class SettingsBody(BaseModel):
     glass_sound: Optional[bool] = None
     key_roles_enabled: Optional[bool] = None
     coordinator_key: Optional[str] = None
+    coordinator_rpm: Optional[int] = None
+    reserve_rpm: Optional[int] = None
+    subagents: Optional[List[Dict[str, Any]]] = None
 
 
 class ApprovalBody(BaseModel):
@@ -571,6 +574,7 @@ async def api_test_connection(body: TestConnectionBody) -> Dict[str, Any]:
     raw_key = _resolve_raw_key(body.provider, body.key_id, body.api_key)
     result = await test_api_connection(body.provider, raw_key, body.model)
     if body.key_id:
+        llm.note_request(body.provider, body.key_id)  # lượt kiểm tra cũng tính vào giới hạn mỗi phút
         store.update_api_key(
             body.provider,
             body.key_id,
@@ -598,6 +602,11 @@ async def update_roles(body: RolesBody) -> Dict[str, Any]:
 @app.put("/api/settings")
 async def update_settings(body: SettingsBody) -> Dict[str, Any]:
     payload = {k: v for k, v in body.model_dump().items() if v is not None}
+    for field in ("coordinator_rpm", "reserve_rpm"):
+        if field in payload:
+            payload[field] = key_roles.clean_rpm(payload[field])
+    if "subagents" in payload:
+        payload["subagents"] = key_roles.normalize_slots(payload["subagents"])
     store.update_settings(payload)
     return {"ok": True, "config": store.get_public_config()}
 
