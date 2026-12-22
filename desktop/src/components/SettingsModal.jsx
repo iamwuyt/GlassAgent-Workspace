@@ -39,6 +39,7 @@ import { effectiveMaterial, getSystemInfo, supportsSeeThroughGlass } from '../ut
 import { LUMI_LOOKS, LUMI_WALLPAPERS, lumiSettings } from '../lumi/looks';
 import { sound } from '../lumi/sound';
 import SoundCard from '../lumi/SoundCard';
+import { LogList, SettingsTabs } from '../lumi/settingsTabs';
 
 const SKILL_CONVERTER_PROMPT = `Hãy đóng vai Kỹ sư chuyển đổi Skill cho GlassAgent (Windows 10/11 Desktop Agent).
 Dưới đây là Skill / Quy trình thao tác có sẵn từ AI khác (Claude in Chrome, Antigravity, hoặc hướng dẫn công việc của tôi).
@@ -105,6 +106,8 @@ export default function SettingsModal({
   onMinimizeToPill,
   onRunPlaybook,
   onReplayTour,
+  logSessions = [],
+  onOpenLog,
 }) {
   const [tab, setTab] = useState(initialTab);
   const [selectedProvider, setSelectedProvider] = useState('gemini');
@@ -526,6 +529,7 @@ export default function SettingsModal({
         </div>
 
         <div className="settings-layout">
+          {lumiOn ? <SettingsTabs tab={tab} onPick={setTab} /> : (
           <aside className="settings-nav">
             <div className="settings-nav-group">Trí tuệ nhân tạo</div>
             <button className={`settings-nav-btn ${tab === 'keys' ? 'active' : ''}`} onClick={() => setTab('keys')}>
@@ -578,6 +582,7 @@ export default function SettingsModal({
               <span className="settings-nav-label"><Download size={14} /> Cập nhật</span>
             </button>
           </aside>
+          )}
 
           <div className="settings-pane">
             <div className="settings-pane-head">
@@ -595,6 +600,7 @@ export default function SettingsModal({
                 {tab === 'mobile' && 'Kết nối điện thoại'}
                 {tab === 'keyroles' && 'Chế độ Key API'}
                 {tab === 'update' && 'Cập nhật'}
+                {tab === 'logs' && 'Việc đã chạy'}
               </div>
               <div className="settings-pane-sub">
                 {tab === 'keys' && 'Kết nối nhà cung cấp AI, kiểm tra key và xem danh sách model sẵn có.'}
@@ -610,6 +616,7 @@ export default function SettingsModal({
                 {tab === 'mobile' && 'Quét mã QR bằng app GlassAgent Android để đồng bộ clipboard, Kĩ Năng và lệnh Agent qua Wi-Fi.'}
                 {tab === 'keyroles' && '1 key làm Điều phối cho mọi chế độ, 5 Sub-Agent chỉ được gọi khi cần. Đặt số lần gọi mỗi phút cho từng key.'}
                 {tab === 'update' && 'Tải bản mới nhất từ GitHub. Cập nhật xong, tắt và mở lại app là dùng bản mới.'}
+                {tab === 'logs' && 'Chọn một việc để xem lại từng bước Agent đã làm, đã hỏi và đã dừng.'}
               </div>
             </div>
 
@@ -1240,6 +1247,7 @@ export default function SettingsModal({
 
           {tab === 'keyroles' && <KeyRolesCard config={config} onPatch={handleSettingPatch} />}
           {tab === 'update' && <UpdateCard />}
+          {tab === 'logs' && <LogList sessions={logSessions} onOpen={onOpenLog} />}
 
           {tab === 'mcp' && (
             <div className="s-card">

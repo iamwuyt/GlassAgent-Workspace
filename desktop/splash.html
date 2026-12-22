@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <title>GlassAgent</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; }
+      html, body { height: 100%; overflow: hidden; background: transparent; user-select: none; }
+      body { padding: 12px; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; }
+      main {
+        position: relative; height: 100%; border-radius: 24px; overflow: hidden;
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        color: #0f172a; background: #fff; border: 1px solid rgba(15, 23, 42, 0.12);
+        box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
+      }
+      .dark main, .liquid main { color: #f8fafc; border-color: rgba(255, 255, 255, 0.16); }
+      .dark main { background: radial-gradient(circle at 30% 20%, rgba(249, 115, 22, 0.12), transparent 55%), #07090e; }
+      .liquid main {
+        background: radial-gradient(circle at 22% 18%, rgba(249, 115, 22, 0.34), transparent 52%),
+          radial-gradient(circle at 82% 80%, rgba(56, 189, 248, 0.28), transparent 56%),
+          linear-gradient(145deg, #131826, #0d111a 55%, #1c131d);
+      }
+      .ring { position: relative; width: 104px; height: 104px; display: grid; place-items: center; }
+      .ring > * { grid-area: 1 / 1; }
+      canvas { width: 104px; height: 104px; animation: show 0.5s ease 0.36s both; }
+      .dot { width: 14px; height: 14px; border-radius: 50%; background: #f97316; animation: dot 0.3s ease 0.36s both; }
+      .bloom {
+        width: 180px; height: 180px; border-radius: 50%; margin: -38px;
+        background: radial-gradient(circle, transparent 42%, rgba(251, 146, 60, 0.42) 58%, transparent 70%);
+        animation: bloom 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.14s both;
+      }
+      h1 { margin-top: 6px; font-size: 16px; font-weight: 600; animation: show 0.4s ease 0.6s both; }
+      p { margin-top: 3px; font-size: 12.5px; opacity: 0.78; animation: soft 0.4s ease 0.6s both; }
+      .bar { width: 128px; height: 3px; margin-top: 12px; border-radius: 9px; overflow: hidden; background: rgba(127, 127, 127, 0.18); }
+      .bar i { display: block; height: 100%; border-radius: 9px; background: linear-gradient(90deg, #f97316, #fcd34d, #38bdf8); animation: bar 12s cubic-bezier(0.05, 0.75, 0.2, 1) both; }
+      @keyframes show { from { opacity: 0; } to { opacity: 1; } }
+      @keyframes soft { from { opacity: 0; } to { opacity: 0.78; } }
+      @keyframes dot { to { opacity: 0; transform: scale(2.5); } }
+      @keyframes bloom { 0% { opacity: 0; transform: scale(0.15); } 30% { opacity: 1; } 100% { opacity: 0; transform: scale(1.25); } }
+      @keyframes bar { from { width: 8%; } to { width: 94%; } }
+      @media (prefers-reduced-motion: reduce) { *, .bloom { animation-duration: 0.01s !important; animation-delay: 0s !important; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="ring"><div class="bloom"></div><div class="dot"></div><canvas width="208" height="208"></canvas></div>
+      <h1>GlassAgent</h1>
+      <p id="hello">Lumi đang chuẩn bị</p>
+      <div class="bar"><i></i></div>
+    </main>
+    <script type="module" src="/src/splash.js"></script>
+  </body>
+</html>

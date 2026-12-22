@@ -12,7 +12,7 @@ const FILTERS = [
   ['code', 'Code Web', ['web_builder', 'code_studio']],
 ];
 
-function ago(sec) {
+export function ago(sec) {
   const d = Math.max(0, Date.now() / 1000 - (sec || 0));
   if (d < 60) return 'Mới đây';
   if (d < 3600) return `${Math.floor(d / 60)} phút trước`;

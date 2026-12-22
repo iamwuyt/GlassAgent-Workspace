@@ -52,7 +52,8 @@ import { lumiSettings } from './lumi/looks';
 import { sound, soundOptions } from './lumi/sound';
 import SettingsModal from './components/SettingsModal';
 import FloatingMiniBar from './components/FloatingMiniBar';
-import ChatSidebar from './components/ChatSidebar';
+import LumiMiniBar from './lumi/LumiMiniBar';
+import ChatSidebar, { ago } from './components/ChatSidebar';
 import AtMentionMenu from './components/AtMentionMenu';
 import MarkdownView from './components/MarkdownView';
 import CanvasPanel from './components/CanvasPanel';
@@ -704,8 +705,7 @@ export default function App() {
     }
   }
 
-  async function openLog() {
-    const sid = activeSessionId;
+  async function openLog(sid = activeSessionId) {
     setLog({ sid, entries: null });
     try {
       const { entries } = await api.getRunLog(sid);
@@ -1286,10 +1286,15 @@ export default function App() {
   })();
   const isFullAuto = config?.settings?.autonomy_mode === 'full_auto';
   const isProMode = config?.settings?.app_mode === 'pro';
-  const themePack = config?.settings?.theme_pack || 'lumi';
+  // Cài đặt nằm ở backend nên đến sau khung hình đầu; nhớ giao diện lần trước để không nháy sai màu.
+  const [lastLook] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('glass.lastLook')) || {}; } catch { return {}; }
+  });
+  const lookSettings = config?.settings || lastLook;
+  const themePack = lookSettings.theme_pack || 'lumi';
   const isLumi = themePack === 'lumi';
   isLumiRef.current = isLumi;
-  const lumi = lumiSettings(config?.settings);
+  const lumi = lumiSettings(lookSettings);
   // Giao diện Lumi có hình nền riêng nên cửa sổ luôn đặc, không dùng chất liệu kính của bản cũ.
   const glassMaterial = isLumi ? 'video' : effectiveMaterial(config?.settings?.glass_material);
   // below ~70% the whole window (text included) fades into the desktop behind it
@@ -1350,6 +1355,15 @@ export default function App() {
   useEffect(() => {
     window.glassElectron?.setWindowOpacity?.(glassOpacity / 100);
   }, [glassOpacity]);
+
+  const splashName = String(config?.settings?.user_name || '').trim();
+  useEffect(() => {
+    // Màn chào hiện trước khi giao diện chạy nên màu và tên phải nhớ từ lần trước.
+    if (!config) return;
+    const kept = Object.entries(config.settings || {}).filter(([k]) => k === 'theme_pack' || k.startsWith('lumi_'));
+    try { localStorage.setItem('glass.lastLook', JSON.stringify(Object.fromEntries(kept))); } catch { /* không lưu được thì chỉ nháy màu */ }
+    window.glassElectron?.rememberSplash?.({ lumi: isLumi, look: lumi.look, name: splashName });
+  }, [Boolean(config), isLumi, lumi.look, lumi.wallpaper, splashName]);
 
   useEffect(() => {
     window.glassElectron?.setAlwaysOnTop?.(glassAlwaysOnTop);
@@ -1475,6 +1489,31 @@ export default function App() {
     }
   }, [isProMode, chatMode]);
 
+  const lumiMood = pendingApproval ? 'ask'
+    : problem ? (problem.retrying ? 'think' : problem.kind === 'auth' ? 'red_lock' : 'ask')
+    : agentStatus === 'paused_user' || agentStatus === 'paused_quota' ? 'pause'
+      : lumiFlash || (isRunning && activeRunMode === 'agent' ? 'agent_timer' : isRunning ? 'think' : null);
+  const leavePill = () => { openSession(runId); togglePillMode(false); };
+
+  if (pillMode && isLumi) {
+    return (
+      <LumiMiniBar
+        run={run}
+        look={lumi.look}
+        light={lumi.lightInk}
+        mood={lumiMood}
+        canPause={activeRunMode === 'agent'}
+        exiting={pillTransition === 'from-pill'}
+        onDecision={handleApprovalDecision}
+        onResumeQuota={handleResumeQuota}
+        onPause={handlePauseAgent}
+        onResume={handleResumeUserAgent}
+        onStop={handleStop}
+        onExpand={leavePill}
+      />
+    );
+  }
+
   if (pillMode) {
     return (
       <FloatingMiniBar
@@ -1492,7 +1531,7 @@ export default function App() {
         onResume={handleResumeUserAgent}
         onStop={handleStop}
         exiting={pillTransition === 'from-pill'}
-        onExpand={() => { openSession(runId); togglePillMode(false); }}
+        onExpand={leavePill}
       />
     );
   }
@@ -1530,10 +1569,6 @@ export default function App() {
 
   const agentRunning = isRunning && activeRunMode === 'agent';
   const showProblem = isLumi && problem && !pendingApproval;
-  const lumiMood = pendingApproval ? 'ask'
-    : problem ? (problem.retrying ? 'think' : problem.kind === 'auth' ? 'red_lock' : 'ask')
-    : agentStatus === 'paused_user' || agentStatus === 'paused_quota' ? 'pause'
-      : lumiFlash || (agentRunning ? 'agent_timer' : isRunning ? 'think' : null);
   const lumiModes = [
     { id: 'chat', label: 'Chat', hint: 'Trò chuyện, tìm kiếm, đọc tệp', icon: MessageCircle },
     { id: 'image_gen', label: 'Tạo ảnh', hint: 'Vẽ ảnh từ mô tả', icon: ImageIcon },
@@ -1906,7 +1941,7 @@ export default function App() {
               )}
 
               {isLumi && hasMessages && activeSession && (sessionMode(activeSession) === 'agent' || agentRunning) && (
-                <button type="button" className="lumi-log-open no-drag" onClick={openLog}><ListChecks size={14} /> Nhật ký Agent</button>
+                <button type="button" className="lumi-log-open no-drag" onClick={() => openLog()}><ListChecks size={14} /> Nhật ký Agent</button>
               )}
 
               {hasMessages && (
@@ -2447,6 +2482,8 @@ export default function App() {
         onConfigChange={setConfig}
         onMinimizeToPill={() => togglePillMode(true)}
         onRunPlaybook={handleRunPlaybook}
+        logSessions={isLumi && settingsOpen ? sessions.filter((s) => sessionMode(s) === 'agent').map((s) => ({ id: s.id, title: s.title, when: ago(s.updated_at) })) : []}
+        onOpenLog={(id) => { setSettingsOpen(false); openSession(id); openLog(id); }}
         onReplayTour={() => { setSettingsOpen(false); handleNewChat(); setTouring(true); }}
       />
 

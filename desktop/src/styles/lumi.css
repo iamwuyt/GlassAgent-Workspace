@@ -238,6 +238,9 @@
   color: var(--t1) !important; background: var(--panel) !important; border-color: var(--line) !important; box-shadow: var(--panel-shadow) !important;
   backdrop-filter: none; -webkit-backdrop-filter: none;
 }
+.theme-pack-lumi .s-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.theme-pack-lumi .s-row .s-input { flex: 1; min-width: 200px; width: auto; }
+.theme-pack-lumi .s-row .s-select { width: auto; }
 .theme-pack-lumi .s-input, .theme-pack-lumi .s-select { background: var(--field); border-color: rgb(var(--ink, 255 255 255) / 0.2); }
 .theme-pack-lumi .s-select option { background: var(--panel); color: var(--t1); }
 .stage.theme-pack-lumi .modal .agent-to, .stage.theme-pack-lumi .modal .timing-chip { color: var(--t2) !important; }
@@ -537,3 +540,68 @@
   align-self: center; display: inline-flex; align-items: center; gap: 6px; min-height: 30px; margin: 2px 0 8px; padding: 0 13px; border-radius: 999px;
   border: 1px solid var(--line); background: var(--panel); color: var(--t1); font-size: 12px; font-weight: 600; cursor: pointer;
 }
+
+/* ---------- Mini-Bar nổi và ORB ---------- */
+.lumi-mini { width: 312px; padding: 12px; user-select: none; --accent-solid: #d4470c; animation: lumiPopIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.lumi-mini.orb { width: 136px; }
+.lumi-mini.leaving { opacity: 0; transform: scale(0.94); transition: opacity 0.18s ease, transform 0.18s ease; }
+.lumi-mini-box { display: flex; flex-direction: column; align-items: center; color: var(--t1); }
+.lumi-mini:not(.orb) .lumi-mini-box { padding: 12px; border-radius: 34px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12); }
+.lumi-mini-ring { position: relative; display: grid; place-items: center; }
+/* Chỉ phần lòng vòng nhận cú bấm, phần viền để nắm kéo cửa sổ. */
+.lumi-mini-ring button { position: absolute; inset: 20%; border-radius: 50%; cursor: pointer; font-size: 21px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--t1); }
+.lumi-mini.orb .lumi-mini-ring button { font-size: 16px; }
+/* ORB không có khung nên cần một lớp lót để mắt Lumi vẫn rõ trên mọi hình nền máy. */
+.lumi-mini.orb .lumi-mini-ring::before { content: ''; grid-area: 1 / 1; width: 64%; height: 64%; border-radius: 50%; background: var(--panel); }
+.lumi-mini.orb .lumi-mini-ring > canvas { grid-area: 1 / 1; z-index: 1; }
+.lumi-mini.orb .lumi-mini-ring button { z-index: 2; }
+.lumi-mini button:focus-visible { outline: 2px solid #f97316; outline-offset: 2px; }
+.lumi-mini .lumi-timer { margin-top: -6px; position: relative; }
+.lumi-mini-card { width: 100%; margin-top: 10px; padding: 11px 12px 10px; border-radius: 22px; background: var(--panel-soft); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.lumi-mini.lumi-ink-dark .lumi-mini-card { background: #f8fafc; }
+.lumi-mini-head { display: flex; align-items: center; gap: 7px; margin-bottom: 2px; }
+.lumi-mini-head i { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--t3); }
+.lumi-mini-head i.on { background: #10b981; }
+.lumi-mini-head i.ask { background: #f97316; }
+.lumi-mini-head strong { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lumi-mini-head span { display: flex; gap: 4px; }
+.lumi-mini-head button { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; color: var(--t2); background: rgb(var(--ink, 255 255 255) / 0.07); }
+.lumi-mini-head button:hover { background: rgb(var(--ink, 255 255 255) / 0.14); }
+.lumi-mini-head button[aria-pressed="true"] { color: var(--accent-ink); background: rgba(249, 115, 22, 0.16); }
+.lumi-mini-step { padding: 7px 10px; border-radius: 12px; font-size: 11.5px; line-height: 1.4; background: var(--panel); border: 1px solid rgba(249, 115, 22, 0.42); animation: lumiStep 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.lumi-mini-step.done { border-color: var(--line); }
+.lumi-mini-step div { display: flex; justify-content: space-between; gap: 8px; }
+.lumi-mini-step b { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lumi-mini-step.done b { font-weight: 500; color: var(--t2); }
+.lumi-mini-step time { font-variant-numeric: tabular-nums; color: var(--accent-ink); }
+.lumi-mini-step.done time { color: var(--t3); }
+.lumi-mini-step p { color: var(--t2); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.lumi-mini-step.done p { -webkit-line-clamp: 1; color: var(--t3); }
+@keyframes lumiStep { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.lumi-mini-ask { display: flex; flex-direction: column; gap: 9px; padding: 10px; border-radius: 14px; font-size: 12px; line-height: 1.45; background: rgba(249, 115, 22, 0.10); border: 1px solid rgba(249, 115, 22, 0.38); }
+.lumi-mini-ask p { overflow-wrap: anywhere; max-height: 7.3em; overflow-y: auto; }
+.lumi-mini-ask div { display: flex; flex-wrap: wrap; gap: 6px; }
+.lumi-mini-ask button { flex: 1 0 auto; height: 30px; padding: 0 10px; border-radius: 10px; font-size: 11.5px; font-weight: 600; cursor: pointer; color: var(--t1); background: var(--panel); border: 1px solid var(--line); }
+.lumi-mini-ask button:hover { border-color: #f97316; }
+.lumi-mini-ask button.main { color: #fff; background: var(--accent-solid); border-color: transparent; }
+.lumi-mini-wave { width: 100%; height: 18px; display: block; margin-top: 2px; }
+
+/* ---------- Cài đặt 6 mục ---------- */
+.theme-pack-lumi .settings-layout { flex-direction: column; }
+.lumi-tabs { flex-shrink: 0; padding: 12px 20px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
+.lumi-tab-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.lumi-tab-grid button { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; border-radius: 12px; font-size: 13px; font-weight: 500; color: var(--t2); background: rgb(var(--ink, 255 255 255) / 0.04); border: 1px solid transparent; cursor: pointer; }
+.lumi-tab-grid button:hover { background: rgb(var(--ink, 255 255 255) / 0.08); color: var(--t1); }
+.lumi-tab-grid button[aria-current] { font-weight: 600; color: var(--t1); background: rgba(249, 115, 22, 0.12); border-color: rgba(249, 115, 22, 0.55); }
+.lumi-tab-grid button[aria-current] svg { color: var(--accent-ink); }
+.lumi-subtabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.lumi-subtabs button { height: 30px; padding: 0 13px; border-radius: 999px; font-size: 12.5px; color: var(--t2); cursor: pointer; }
+.lumi-subtabs button:hover { background: rgb(var(--ink, 255 255 255) / 0.06); }
+.lumi-subtabs button[aria-current] { font-weight: 600; color: var(--t1); background: rgb(var(--ink, 255 255 255) / 0.09); }
+.lumi-loglist { display: flex; flex-direction: column; gap: 6px; }
+.lumi-loglist button { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 44px; padding: 8px 14px; border-radius: 12px; font-size: 13px; text-align: left; cursor: pointer; color: var(--t1); border: 1px solid var(--line); }
+.lumi-loglist button:hover { border-color: var(--accent); }
+.lumi-loglist span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lumi-loglist small { flex-shrink: 0; font-size: 12px; color: var(--t3); }
+.lumi-loglist-none { font-size: 13px; color: var(--t2); }
+@media (prefers-reduced-motion: reduce) { .lumi-mini, .lumi-mini-step { animation: none; } }
