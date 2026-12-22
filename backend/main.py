@@ -282,6 +282,8 @@ class SettingsBody(BaseModel):
     ai_profile: Optional[str] = None
     user_name: Optional[str] = None
     theme_pack: Optional[str] = None
+    lumi_look: Optional[str] = None
+    lumi_wallpaper: Optional[str] = None
     glass_material: Optional[str] = None
     glass_opacity: Optional[int] = None
     glass_blur: Optional[int] = None

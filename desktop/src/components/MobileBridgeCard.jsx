@@ -4,7 +4,7 @@ import { api } from '../services/api';
 import MobileFilesCard from './MobileFilesCard';
 
 const rowStyle = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13 };
-const hintStyle = { fontSize: 11.5, color: 'rgba(255,255,255,.74)', lineHeight: 1.45 };
+const hintStyle = { fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .74)', lineHeight: 1.45 };
 
 function timeAgo(ts) {
   if (!ts) return '';
@@ -197,8 +197,8 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
           <input type="checkbox" checked={Boolean(settings.enabled)} onChange={(e) => patch({ enabled: e.target.checked })} />
         </label>
 
-        {st.tls_error && <div style={{ fontSize: 12, color: '#fb7185' }}>{st.tls_error}. API key sẽ không đồng bộ được.</div>}
-        {st.error && <div style={{ fontSize: 12, color: '#fb7185' }}>{st.error}</div>}
+        {st.tls_error && <div style={{ fontSize: 12, color: 'var(--p-fb7185, #fb7185)' }}>{st.tls_error}. API key sẽ không đồng bộ được.</div>}
+        {st.error && <div style={{ fontSize: 12, color: 'var(--p-fb7185, #fb7185)' }}>{st.error}</div>}
 
         {st.running && st.host && (
           <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start', flexWrap: 'wrap' }}>
@@ -244,7 +244,7 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
           </div>
         )}
         {st.running && !st.host && (
-          <div style={{ fontSize: 12, color: '#fb7185' }}>Không tìm thấy địa chỉ mạng LAN. Hãy kết nối máy tính vào Wi-Fi.</div>
+          <div style={{ fontSize: 12, color: 'var(--p-fb7185, #fb7185)' }}>Không tìm thấy địa chỉ mạng LAN. Hãy kết nối máy tính vào Wi-Fi.</div>
         )}
 
         <div className="grid-2">
@@ -296,8 +296,8 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
           </span>
           <input type="checkbox" checked={Boolean(settings.allow_relay)} onChange={(e) => patch({ allow_relay: e.target.checked })} />
         </label>
-        {err && <div style={{ fontSize: 12, color: '#fb7185' }}>{err}</div>}
-        {msg && <div style={{ fontSize: 12, color: '#7dd3fc' }}>{msg}</div>}
+        {err && <div style={{ fontSize: 12, color: 'var(--p-fb7185, #fb7185)' }}>{err}</div>}
+        {msg && <div style={{ fontSize: 12, color: 'var(--p-7dd3fc, #7dd3fc)' }}>{msg}</div>}
       </div>
 
       <div className="s-card">
@@ -320,7 +320,7 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
                     : 'Chưa mã hóa, không gửi API key'}
               </span>
             </span>
-            <span style={{ color: 'rgba(255,255,255,.74)' }}>
+            <span style={{ color: 'rgb(var(--ink, 255 255 255) / .74)' }}>
               {c.latency_ms ? `${c.latency_ms} ms · ` : ''}
               {timeAgo(c.last_seen)}
             </span>
@@ -374,7 +374,7 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
             </button>
           </div>
           {runs.map((x) => (
-            <div key={x.id} data-testid="mobile-run" style={{ ...hintStyle, ...(['error', 'rejected'].includes(x.state) ? { color: '#fb7185' } : null) }}>
+            <div key={x.id} data-testid="mobile-run" style={{ ...hintStyle, ...(['error', 'rejected'].includes(x.state) ? { color: 'var(--p-fb7185, #fb7185)' } : null) }}>
               <b>{x.device}</b> · {STATE_TEXT[x.state]}
               {x.message ? `: ${x.message.slice(0, 300)}` : ''}
             </div>
@@ -397,7 +397,7 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
             </button>
             <DeviceSelect clients={clients} value={keyFrom} onChange={setKeyTarget} />
           </div>
-          {keyMsg && <div style={{ fontSize: 12, color: '#7dd3fc' }}>{keyMsg}</div>}
+          {keyMsg && <div style={{ fontSize: 12, color: 'var(--p-7dd3fc, #7dd3fc)' }}>{keyMsg}</div>}
         </div>
       )}
 

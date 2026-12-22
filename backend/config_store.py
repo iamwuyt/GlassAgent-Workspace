@@ -221,7 +221,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "app_mode": "basic",
         "ai_profile": "thorough",
         "user_name": "",
-        "theme_pack": "classic",
+        "theme_pack": "lumi",  # "lumi" | "classic" | "studio_trio"
+        "lumi_look": "light",  # "light" | "liquid" | "dark"
+        "lumi_wallpaper": "white",
         "glass_material": "video",
         "glass_opacity": 100,
         "glass_blur": 14,
@@ -265,8 +267,9 @@ class ConfigStore:
         if self.config_path.exists():
             try:
                 raw = json.loads(self.config_path.read_text(encoding="utf-8"))
+                switched = self._switch_to_lumi_once(raw)
                 merged = self._deep_merge(DEFAULT_CONFIG, raw)
-                if self._migrate_config(merged):
+                if self._migrate_config(merged) or switched:
                     try:
                         _atomic_write_json(self.config_path, merged)
                     except Exception:
@@ -282,6 +285,15 @@ class ConfigStore:
         cfg = json.loads(json.dumps(DEFAULT_CONFIG))
         _atomic_write_json(self.config_path, cfg)
         return cfg
+
+    @staticmethod
+    def _switch_to_lumi_once(raw: Dict[str, Any]) -> bool:
+        """Lần đầu mở bản có Lumi thì đổi sang Lumi; sau đó giữ nguyên bộ giao diện người dùng chọn."""
+        settings = raw.setdefault("settings", {})
+        if "lumi_look" in settings:
+            return False
+        settings["theme_pack"] = "lumi"
+        return True
 
     @staticmethod
     def _migrate_config(cfg: Dict[str, Any]) -> bool:

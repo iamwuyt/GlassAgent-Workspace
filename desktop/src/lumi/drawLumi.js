@@ -1,0 +1,271 @@
+// Vẽ Lumi bằng Canvas 2D: vòng kính 5 lớp và đôi mắt. Mọi số đo theo khung thiết kế 260 đơn vị.
+// Bản Android (LumiRenderer.kt) và iPhone (LumiView.swift) dùng cùng công thức; sửa một nơi thì sửa cả ba.
+const TAU = Math.PI * 2;
+const SEGMENTS = 104;
+
+const HALO = {
+  light: ['56,189,248', 0.22],
+  dark: ['139,92,246', 0.28],
+  amber: ['249,115,22', 0.4],
+  crimson: ['244,63,94', 0.44],
+  frozen: ['125,211,252', 0.3],
+};
+
+// [lệch pha, lệch bán kính, bề rộng, màu đầu, màu cuối]
+const RIBBONS = {
+  prism: [
+    [0, -4.5, 9.5, 'rgba(56,189,248,0.86)', 'rgba(244,114,182,0.78)'],
+    [1.5, 3.5, 8.5, 'rgba(167,139,250,0.80)', 'rgba(251,146,60,0.76)'],
+    [3, 0, 6.5, 'rgba(255,255,255,0.94)', 'rgba(253,224,71,0.60)'],
+  ],
+  amber: [
+    [0, -4, 9, 'rgba(249,115,22,0.92)', 'rgba(251,191,36,0.84)'],
+    [1.5, 4, 8, 'rgba(255,255,255,0.90)', 'rgba(251,146,60,0.82)'],
+  ],
+  crimson: [
+    [0, -4, 9.5, 'rgba(244,63,94,0.94)', 'rgba(251,113,133,0.85)'],
+    [1.5, 4, 8, 'rgba(255,228,230,0.90)', 'rgba(225,29,72,0.86)'],
+  ],
+  frozen: [[0, -4, 8, 'rgba(224,242,254,0.88)', 'rgba(125,211,252,0.75)']],
+};
+
+export function toneOf(mood) {
+  if (mood === 'red_lock') return 'crimson';
+  if (mood === 'freeze') return 'frozen';
+  if (mood === 'ask' || mood === 'voice' || mood === 'done') return 'amber';
+  return 'prism';
+}
+
+function drawRing(ctx, size, t, { baseR, tone, light, speed, glow }) {
+  const c = size / 2;
+  const sc = size / 260;
+  const R = baseR * sc;
+  const frozen = tone === 'frozen';
+  const spd = frozen ? 0 : speed;
+  const wob = (frozen ? 1.2 : 4.8) * sc;
+  const thick = 1.04 * sc;
+
+  const [rgb, alpha] = HALO[tone === 'prism' ? (light ? 'light' : 'dark') : tone];
+  const halo = ctx.createRadialGradient(c, c, R - 14 * sc, c, c, R + 28 * sc);
+  halo.addColorStop(0, `rgba(${rgb},0)`);
+  halo.addColorStop(0.55, `rgba(${rgb},${Math.min(1, alpha * glow)})`);
+  halo.addColorStop(1, `rgba(${rgb},0)`);
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(c, c, R + 28 * sc, 0, TAU);
+  ctx.fill();
+
+  const path = (po, ro, k) => {
+    ctx.beginPath();
+    for (let i = 0; i < SEGMENTS; i += 1) {
+      const a = (i / SEGMENTS) * TAU;
+      const r = R + ro * sc
+        + Math.sin(a * 3 + t * 1.45 * spd + po) * wob * k
+        + Math.cos(a * 5 - t * 1.1 * spd + po * 1.7) * wob * 0.55 * k
+        + Math.sin(a * 7 + t * 0.8 * spd) * wob * 0.24 * k;
+      ctx.lineTo(c + Math.cos(a) * r, c + Math.sin(a) * r);
+    }
+    ctx.closePath();
+  };
+
+  path(0, 0, 1);
+  ctx.lineWidth = 22 * thick;
+  ctx.strokeStyle = light ? 'rgba(203,213,225,0.72)' : frozen ? 'rgba(186,230,253,0.32)' : 'rgba(220,232,255,0.18)';
+  ctx.stroke();
+
+  ctx.save();
+  ctx.globalCompositeOperation = light ? 'source-over' : 'screen';
+  RIBBONS[tone].forEach(([po, ro, w, c1, c2], i) => {
+    path(po, ro, 1.04);
+    const g = t * 0.45 * spd + i * 1.1;
+    const gx = Math.cos(g) * R;
+    const gy = Math.sin(g) * R;
+    const grad = ctx.createLinearGradient(c + gx, c + gy, c - gx, c - gy);
+    grad.addColorStop(0, c1);
+    grad.addColorStop(1, c2);
+    ctx.lineWidth = w * thick;
+    ctx.strokeStyle = grad;
+    ctx.stroke();
+  });
+  ctx.restore();
+
+  path(-0.4, 8, 1);
+  ctx.lineWidth = 3 * thick;
+  ctx.strokeStyle = 'rgba(255,255,255,0.82)';
+  ctx.stroke();
+}
+
+function pill(ctx, x, y, w, h) {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, Math.min(w, h) / 2);
+  ctx.fill();
+}
+
+function arcs(ctx, y, r, up) {
+  const [from, to] = up ? [1.15 * Math.PI, 1.85 * Math.PI] : [0.15 * Math.PI, 0.85 * Math.PI];
+  [-17, 17].forEach((x) => {
+    ctx.beginPath();
+    ctx.arc(x, y, r, from, to);
+    ctx.stroke();
+  });
+}
+
+function drawInfinity(ctx, t, light) {
+  const point = (u) => {
+    const d = 1 + Math.sin(u) ** 2;
+    return [(44 * Math.cos(u)) / d, (22 * Math.sin(u) * Math.cos(u)) / d];
+  };
+  const g = ctx.createLinearGradient(-44, -22, 44, 22);
+  g.addColorStop(0, light ? '#0284c7' : '#38bdf8');
+  g.addColorStop(0.5, light ? '#ea580c' : '#fb923c');
+  g.addColorStop(1, light ? '#7c3aed' : '#e879f9');
+  ctx.beginPath();
+  for (let i = 0; i < 96; i += 1) ctx.lineTo(...point((i / 96) * TAU));
+  ctx.closePath();
+  ctx.strokeStyle = g;
+  ctx.lineWidth = 7.5;
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(...point((t * 2.1) % TAU), 4.4, 0, TAU);
+  ctx.fill();
+}
+
+/**
+ * @param {CanvasRenderingContext2D} ctx  Canvas vuông, đã đặt kích thước theo điểm ảnh thật.
+ * @param {number} t  Thời gian tính bằng giây.
+ * @param {object} o  mood, light, speed, glow, gaze [x, y] trong -1..1, blink 0..1, baseR, symbols
+ */
+export function drawLumi(ctx, t, {
+  mood = 'happy', light = true, speed = 0.65, glow = 1, gaze = [0, 0], blink = 0, baseR = 88, symbols = true,
+} = {}) {
+  const size = ctx.canvas.width;
+  const s = size / 260;
+  const tone = toneOf(mood);
+  ctx.clearRect(0, 0, size, size);
+  drawRing(ctx, size, t, { baseR, tone, light, speed, glow });
+
+  const ink = tone === 'frozen' ? (light ? '#0284c7' : '#bae6fd') : light ? '#0b0f19' : '#ffffff';
+  const autoBlink = Math.sin(t * 1.5) > 0.968 ? 0.16 : 1;
+  const sy = Math.max(0.08, (1 - blink * 0.92) * autoBlink);
+  const sx = 1 + blink * 0.14;
+
+  ctx.save();
+  ctx.translate(size / 2 + gaze[0] * 14 * s, size / 2 + Math.sin(t * 2.2) * 2.8 * s + gaze[1] * 10 * s);
+  ctx.scale(s, s);
+  if (mood === 'curious') ctx.rotate(gaze[0] * 0.1);
+  ctx.fillStyle = ink;
+  ctx.strokeStyle = ink;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 4.6;
+  ctx.shadowColor = tone === 'crimson' ? 'rgba(244,63,94,0.85)'
+    : tone === 'amber' ? 'rgba(249,115,22,0.68)'
+      : light ? 'rgba(15,23,42,0.18)' : 'rgba(56,189,248,0.48)';
+  ctx.shadowBlur = (light ? 4 : 10 * glow) * s;
+
+  switch (mood) {
+    case 'red_lock':
+      ctx.lineWidth = 6.2;
+      if (light) ctx.strokeStyle = '#e11d48';
+      [-20, 20].forEach((x) => {
+        ctx.beginPath();
+        ctx.moveTo(x - 9, -9); ctx.lineTo(x + 9, 9);
+        ctx.moveTo(x + 9, -9); ctx.lineTo(x - 9, 9);
+        ctx.stroke();
+      });
+      break;
+    case 'done':
+    case 'smile':
+      arcs(ctx, 4, 9, true);
+      break;
+    case 'zen':
+      arcs(ctx, -1, 8.5, false);
+      break;
+    case 'sleepy': {
+      const y = 2 + Math.sin(t * 1.4) * 2;
+      pill(ctx, -24, y, 14, 8);
+      pill(ctx, 10, y, 14, 8);
+      break;
+    }
+    case 'sleep':
+      arcs(ctx, 2, 8.5, false);
+      if (symbols) {
+        const z = Math.sin(t * 2.2) * 3;
+        ctx.fillStyle = light ? '#0284c7' : '#38bdf8';
+        ctx.font = '700 18px Inter, sans-serif';
+        ctx.fillText('z', 64, -66 + z);
+        ctx.font = '700 13px Inter, sans-serif';
+        ctx.fillText('Z', 78, -80 - z);
+      }
+      break;
+    case 'ask':
+      pill(ctx, -24, -12 * sy, 13, 24 * sy);
+      pill(ctx, 11, -8 * sy, 13, 16 * sy);
+      if (symbols) {
+        const y = -84 + Math.sin(t * 3.4) * 3.5;
+        ctx.fillStyle = light ? '#fff7ed' : '#1c1917';
+        ctx.strokeStyle = '#f97316';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.arc(84, y, 20, 0, TAU);
+        ctx.fill();
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+        ctx.font = '700 23px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#f97316';
+        ctx.fillText('?', 84, y + 1.5);
+      }
+      break;
+    case 'think': {
+      const x = Math.sin(t * 2.1) * 6;
+      pill(ctx, -24 + x, -10 * sy, 12, 18 * sy);
+      pill(ctx, 12 + x, -15 * sy, 12, 23 * sy);
+      break;
+    }
+    case 'wink':
+      pill(ctx, -24, -11 * sy, 13, 22 * sy);
+      ctx.beginPath();
+      ctx.arc(17, 2, 9, 1.15 * Math.PI, 1.85 * Math.PI);
+      ctx.stroke();
+      break;
+    case 'voice':
+      for (let i = -1; i <= 1; i += 1) {
+        const h = 14 + Math.abs(Math.sin(t * 6.5 + i * 1.2)) * 20;
+        pill(ctx, i * 18 - 4.5, -h / 2, 9, h);
+      }
+      break;
+    case 'infinite':
+      drawInfinity(ctx, t, light);
+      break;
+    case 'freeze':
+      pill(ctx, -22, -7, 12, 14);
+      pill(ctx, 10, -7, 12, 14);
+      break;
+    case 'pause':
+      pill(ctx, -23, -22, 14, 44);
+      pill(ctx, 9, -22, 14, 44);
+      break;
+    case 'resume':
+      ctx.translate(4 + Math.sin(t * 5) * 2.5, 0);
+      ctx.lineWidth = 7.5;
+      ctx.beginPath();
+      ctx.moveTo(-18, -21);
+      ctx.lineTo(22, 0);
+      ctx.lineTo(-18, 21);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      break;
+    default: {
+      // happy, blink_calm, look_left, curious, agent_timer
+      const x = mood === 'look_left' ? -7 : 0;
+      const h = (mood === 'curious' ? 27 : 24) * sy;
+      pill(ctx, -24 + x, -h / 2, 13 * sx, h);
+      pill(ctx, 11 + x, -h / 2, 13 * sx, h);
+    }
+  }
+  ctx.restore();
+}

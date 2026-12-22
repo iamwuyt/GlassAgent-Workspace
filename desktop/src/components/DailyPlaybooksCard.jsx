@@ -3,7 +3,7 @@ import { Play, ChevronRight } from 'lucide-react';
 import { api } from '../services/api';
 
 // Tab Cài đặt > Quy trình có sẵn: 100 việc hằng ngày (backend/daily_playbooks.py).
-const soft = { fontSize: 11.5, color: 'rgba(255,255,255,.74)', lineHeight: 1.5 };
+const soft = { fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .74)', lineHeight: 1.5 };
 
 // Bỏ dấu để gõ "gia vang" vẫn ra "Giá vàng".
 function plain(s) {
@@ -39,8 +39,8 @@ function DailyRow({ pb, onRun }) {
         gap: 7,
         padding: '9px 12px',
         borderRadius: 12,
-        background: 'rgba(255,255,255,0.06)',
-        border: '1px solid rgba(255,255,255,0.12)',
+        background: 'rgb(var(--ink, 255 255 255) / 0.06)',
+        border: '1px solid rgb(var(--ink, 255 255 255) / 0.12)',
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -66,7 +66,7 @@ function DailyRow({ pb, onRun }) {
       {open && (
         <>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12 }}>
-            <span style={missing && !detail.trim() ? { color: '#FBBC94', fontWeight: 600 } : undefined}>
+            <span style={missing && !detail.trim() ? { color: 'var(--p-fbbc94, #fbbc94)', fontWeight: 600 } : undefined}>
               {pb.ask || 'Thông tin thêm (không bắt buộc)'}
             </span>
             <input
@@ -82,7 +82,7 @@ function DailyRow({ pb, onRun }) {
           <ol style={{ ...soft, margin: 0, paddingLeft: 18 }}>
             {pb.steps.map((st) => <li key={st}>{st}</li>)}
           </ol>
-          {pb.fallback_notes && <div style={{ fontSize: 11, color: '#FBBC94' }}>Dự phòng: {pb.fallback_notes}</div>}
+          {pb.fallback_notes && <div style={{ fontSize: 11, color: 'var(--p-fbbc94, #fbbc94)' }}>Dự phòng: {pb.fallback_notes}</div>}
         </>
       )}
     </div>
@@ -134,7 +134,7 @@ export default function DailyPlaybooksCard({ onRun }) {
           ))}
         </div>
       )}
-      {err && <div style={{ ...soft, color: '#FBBC94' }}>Không tải được danh sách: {err}</div>}
+      {err && <div style={{ ...soft, color: 'var(--p-fbbc94, #fbbc94)' }}>Không tải được danh sách: {err}</div>}
       {!err && words.length > 0 && !list.length && <div style={soft}>Không có quy trình nào khớp.</div>}
       {list.map((pb) => <DailyRow key={pb.id} pb={pb} onRun={onRun} />)}
     </div>
