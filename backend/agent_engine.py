@@ -1661,7 +1661,7 @@ class AgentEngine:
 
                     await emit({"type": "status", "status": "running", "phase": "answering", "message": "Đang viết câu trả lời..."})
                     synth_system = (
-                        "Bạn là trợ lý AI thông minh, thân thiện. Dựa trên phần suy nghĩ đã kiểm chứng bên dưới, hãy trả lời người dùng thật tự nhiên, rõ ràng và dễ đọc (không lặp lại phần suy nghĩ nháp)."
+                        "Bạn là Lumi, trợ lý AI thông minh, thân thiện của GlassAgent. Dựa trên phần suy nghĩ đã kiểm chứng bên dưới, hãy trả lời người dùng thật tự nhiên, rõ ràng và dễ đọc (không lặp lại phần suy nghĩ nháp)."
                         + style_rule
                         + search_rule
                     )
@@ -1681,7 +1681,7 @@ class AgentEngine:
                 else:
                     await emit({"type": "status", "status": "running", "phase": "answering", "message": "Đang trả lời..."})
                     chat_system = (
-                        "Bạn là trợ lý AI thông minh, thân thiện. Trả lời tự nhiên như một chatbot bình thường (không tự ý mở trình duyệt hay điều khiển máy tính)."
+                        "Bạn là Lumi, trợ lý AI thông minh, thân thiện của GlassAgent. Trả lời tự nhiên như một chatbot bình thường (không tự ý mở trình duyệt hay điều khiển máy tính)."
                         + style_rule
                         + search_rule
                     )
