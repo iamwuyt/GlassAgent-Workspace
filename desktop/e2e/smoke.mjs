@@ -89,13 +89,36 @@ async function newChat() {
   await page.waitForTimeout(300);
 }
 
+const isLumi = async () => (await page.getByTestId('lumi-mode').count()) > 0;
+
 async function setMode(label) {
+  if (await isLumi()) {
+    await page.getByTestId('lumi-mode').click();
+    await page.getByRole('menuitemradio', { name: label === 'Trò chuyện' ? /^Chat/ : new RegExp(`^${label}`) }).click();
+    await page.getByRole('menuitemradio').first().waitFor({ state: 'detached' });
+    return;
+  }
   const btn = page.locator('button[title^="Nhấn để chuyển"]');
   for (let i = 0; i < 6; i += 1) {
     if (((await btn.innerText()) || '').includes(label)) return;
     await btn.click();
   }
   throw new Error(`Không chuyển được sang chế độ ${label}`);
+}
+
+/** Giao diện Lumi gom các nút phụ vào nút "+"; giao diện cổ điển để thẳng trên thanh chat. */
+async function openPlus() {
+  if (await isLumi()) await page.getByTestId('lumi-plus').click();
+}
+
+async function closePlus() {
+  if ((await isLumi()) && (await page.getByRole('menu').count())) await page.keyboard.press('Escape');
+}
+
+async function toggleThinking() {
+  await openPlus();
+  await page.getByTitle('Suy nghĩ chuyên sâu từng bước trước khi trả lời').click();
+  await closePlus();
 }
 
 try {
@@ -114,10 +137,18 @@ try {
     await shot('01-home');
   });
 
-  await step('Nút Key API hiện trên thanh chat, đang tắt', async () => {
+  await step('Mặc định là giao diện Lumi: nền trắng, có lời chào', async () => {
+    const { settings } = await api('/api/config');
+    assert.deepEqual([settings.theme_pack, settings.lumi_look, settings.lumi_wallpaper], ['lumi', 'light', 'white']);
+    await page.locator('.stage.theme-pack-lumi.lumi-light .lumi-greeting').waitFor();
+  });
+
+  await step('Nút Key API có trong menu của thanh chat, đang tắt', async () => {
+    await openPlus();
     const chip = page.getByTestId('key-mode-chip');
     await chip.waitFor();
     assert.ok(!(await chip.getAttribute('class')).includes('active'));
+    await closePlus();
   });
 
   await step('Mở mọi tab Cài đặt không lỗi', async () => {
@@ -153,6 +184,7 @@ try {
   });
 
   await step('Bật Chế độ Key API từ nút trên thanh chat', async () => {
+    await openPlus();
     await page.getByTestId('key-mode-chip').click();
     await page.getByText('Chế độ Key API', { exact: false }).first().waitFor();
     const card = page.locator('.s-card', { hasText: 'Chế độ Key API' });
@@ -166,7 +198,9 @@ try {
     assert.equal(cfg.settings.key_roles_enabled, true);
     assert.equal(cfg.settings.coordinator_key, keys[0]);
     await closeSettings();
+    await openPlus();
     assert.ok((await page.getByTestId('key-mode-chip').getAttribute('class')).includes('active'));
+    await closePlus();
   });
 
   await step('Cài 5 Sub-Agent và số lần gọi mỗi phút', async () => {
@@ -211,9 +245,9 @@ try {
   });
 
   await step('Trò chuyện + Suy nghĩ', async () => {
-    await page.getByTitle('Suy nghĩ chuyên sâu từng bước trước khi trả lời').click();
+    await toggleThinking();
     await sendAndWait('Câu hỏi cần suy nghĩ kỹ');
-    await page.getByTitle('Suy nghĩ chuyên sâu từng bước trước khi trả lời').click();
+    await toggleThinking();
   });
 
   await step('Agent: gửi lệnh và nhận trả lời của Điều phối', async () => {
@@ -344,6 +378,35 @@ try {
     await card.scrollIntoViewIfNeeded();
     await shot('07-noi-cheo');
     await page.evaluate(() => Object.values(window.__peers).forEach((p) => p.ws.close()));
+    await closeSettings();
+  });
+
+  await step('Đổi màu, hình nền Lumi rồi đổi về giao diện cổ điển, vẫn trò chuyện được', async () => {
+    await openSettings('Giao diện');
+    await page.locator('.mode-choice-card', { hasText: 'Kính lỏng' }).click();
+    await page.getByRole('button', { name: 'Hoàng hôn', exact: true }).click();
+    await page.locator('.stage.lumi-liquid.lumi-wp-dark').waitFor();
+    await closeSettings();
+    await shot('08-lumi-kinh-long');
+
+    await openSettings('Giao diện');
+    await page.locator('.mode-choice-card', { hasText: 'Cổ điển' }).click();
+    await page.locator('.stage.theme-pack-classic').waitFor();
+    await closeSettings();
+    assert.equal(await isLumi(), false);
+    await page.getByTestId('key-mode-chip').waitFor();
+    await newChat();
+    await setMode('Trò chuyện');
+    await toggleThinking();
+    await sendAndWait('Xin chào từ giao diện cổ điển');
+    await toggleThinking();
+    await shot('09-co-dien');
+    await page.reload();
+    await page.locator('.stage.theme-pack-classic textarea').first().waitFor();
+
+    await openSettings('Giao diện');
+    await page.locator('.mode-choice-card', { hasText: 'trợ lý Lumi' }).click();
+    await page.locator('.stage.theme-pack-lumi').waitFor();
     await closeSettings();
   });
 

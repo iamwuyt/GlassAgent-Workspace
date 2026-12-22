@@ -40,6 +40,9 @@ import WaterCanvas from './components/WaterCanvas';
 import ThemeBackdrop from './components/ThemeBackdrop';
 import { initGlassMotion } from './utils/glassMotion';
 import { effectiveMaterial } from './utils/system';
+import Lumi from './lumi/Lumi';
+import { LumiBackdrop, LumiDock, LumiHome, LumiModeMenu, LumiPlusMenu } from './lumi/LumiParts';
+import { lumiSettings } from './lumi/looks';
 import SettingsModal from './components/SettingsModal';
 import FloatingMiniBar from './components/FloatingMiniBar';
 import ChatSidebar from './components/ChatSidebar';
@@ -102,6 +105,14 @@ function playCrystalSound(enabled, freq = 1220, dur = 0.13) {
     osc.stop(ctx.currentTime + dur + 0.02);
   } catch (_) {}
 }
+
+const LUMI_HINTS = {
+  chat: 'Hỏi Lumi bất cứ điều gì...',
+  image_gen: 'Mô tả ảnh muốn tạo...',
+  agent: 'Giao việc cho Lumi làm trên máy...',
+  web_builder: 'Mô tả trang web muốn dựng...',
+  code_studio: 'Mô tả đoạn mã cần viết...',
+};
 
 const HEADLINE_TEMPLATES = [
   (n) => (n ? `Bắt đầu công việc nào, ${n}` : 'Bắt đầu công việc nào'),
@@ -189,6 +200,7 @@ export default function App() {
   const [lensPrompt, setLensPrompt] = useState('');
   const [capturingScreen, setCapturingScreen] = useState(false);
   const [themeSwitching, setThemeSwitching] = useState(false);
+  const [lumiFlash, setLumiFlash] = useState(null);
   const [themeMediaUrls, setThemeMediaUrls] = useState({});
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [galleryImages, setGalleryImages] = useState([]);
@@ -201,6 +213,9 @@ export default function App() {
   const socketRef = useRef(null);
   const feedEndRef = useRef(null);
   const fileInputRef = useRef(null);
+  const composerRef = useRef(null);
+  const lumiFlashTimerRef = useRef(null);
+  const runBrokenRef = useRef(false); // lượt chạy vừa bị dừng hoặc gặp lỗi
   const refInputRef = useRef(null);
   const classicVidRef = useRef(null);
   const dragDepthRef = useRef(0);
@@ -213,6 +228,13 @@ export default function App() {
   const messages = activeSession?.messages || [];
   const hasMessages = messages.length > 0;
   const isRunning = agentStatus === 'running' || agentStatus === 'waiting_approval' || agentStatus === 'paused_quota' || agentStatus === 'paused_user';
+
+  /** Nét mặt thoáng qua của Lumi, ví dụ cười khi xong việc. */
+  function flashLumi(mood, ms) {
+    setLumiFlash(mood);
+    clearTimeout(lumiFlashTimerRef.current);
+    lumiFlashTimerRef.current = setTimeout(() => setLumiFlash(null), ms);
+  }
 
   function showToast(text) {
     setToast(text);
@@ -379,6 +401,7 @@ export default function App() {
         } else if (evt.type === 'run_started') {
           const runMode = evt.chat_mode || 'agent';
           setAgentStatus('running');
+          runBrokenRef.current = false;
           setActiveRunMode(runMode);
           if (runMode === 'agent' && evt.auto_minimize_to_pill !== false && !pillModeRef.current) {
             togglePillMode(true);
@@ -451,6 +474,8 @@ export default function App() {
           showToast(evt.message || 'Hết quota API — hãy đổi key trong Cài đặt.');
         } else if (evt.type === 'run_finished') {
           setAgentStatus('idle');
+          if (!runBrokenRef.current && !evt.error) flashLumi('done', 3000);
+          runBrokenRef.current = false;
           setActivePhase('');
           setPhaseStartTs(0);
           setPhaseElapsedSec(0);
@@ -503,6 +528,7 @@ export default function App() {
           // Bị từ chối vì đang có tác vụ khác chạy: chỉ báo, không đổi trạng thái của tác vụ đang chạy
           showToast(evt.message || 'Agent đang chạy một tác vụ khác.');
         } else if (evt.type === 'error') {
+          runBrokenRef.current = true;
           setAgentStatus('idle');
           setActivePhase('');
           setPhaseStartTs(0);
@@ -695,6 +721,7 @@ export default function App() {
     try {
       await api.resumeQuota();
       setAgentStatus('running');
+      flashLumi('resume', 850);
       showToast('Đã tiếp tục chạy Agent.');
     } catch (err) {
       showToast(`Không thể tiếp tục: ${err.message}`);
@@ -1102,6 +1129,7 @@ export default function App() {
   }
 
   async function handleStop() {
+    runBrokenRef.current = true;
     window.glassElectron?.triggerKillSwitch?.();
     try {
       await api.stopAgent();
@@ -1176,8 +1204,11 @@ export default function App() {
   })();
   const isFullAuto = config?.settings?.autonomy_mode === 'full_auto';
   const isProMode = config?.settings?.app_mode === 'pro';
-  const themePack = config?.settings?.theme_pack || 'classic';
-  const glassMaterial = effectiveMaterial(config?.settings?.glass_material);
+  const themePack = config?.settings?.theme_pack || 'lumi';
+  const isLumi = themePack === 'lumi';
+  const lumi = lumiSettings(config?.settings);
+  // Giao diện Lumi có hình nền riêng nên cửa sổ luôn đặc, không dùng chất liệu kính của bản cũ.
+  const glassMaterial = isLumi ? 'video' : effectiveMaterial(config?.settings?.glass_material);
   // below ~70% the whole window (text included) fades into the desktop behind it
   const glassOpacity = Math.max(70, Math.min(100, Number(config?.settings?.glass_opacity ?? 100) || 100));
   const glassBlur = config?.settings?.glass_blur ?? 14;
@@ -1211,7 +1242,7 @@ export default function App() {
     const vid = classicVidRef.current;
     if (!vid) return;
     function syncClassic() {
-      const active = themePack !== 'studio_trio' && glassMaterial === 'video' && !document.hidden;
+      const active = themePack === 'classic' && glassMaterial === 'video' && !document.hidden;
       if (active) {
         const pr = vid.play();
         if (pr && typeof pr.catch === 'function') pr.catch(() => {});
@@ -1341,9 +1372,139 @@ export default function App() {
     setChatMode(order[(idx + 1) % order.length]);
   }
 
+  function openSettingsTab(tab) {
+    setSettingsTab(tab);
+    setSettingsOpen(true);
+  }
+
+  function handleMinimizeToPill() {
+    playCrystalSound(glassSound, 1320, 0.10);
+    togglePillMode(true);
+  }
+
+  function handleOpenLens() {
+    playCrystalSound(glassSound, 1460, 0.11);
+    setLensOpen(true);
+  }
+
+  function handleToggleGallery() {
+    const next = !galleryOpen;
+    setGalleryOpen(next);
+    if (next) refreshGallery();
+  }
+
+  const agentRunning = isRunning && activeRunMode === 'agent';
+  const lumiMood = pendingApproval ? 'ask'
+    : agentStatus === 'paused_user' || agentStatus === 'paused_quota' ? 'pause'
+      : lumiFlash || (agentRunning ? 'agent_timer' : isRunning ? 'think' : null);
+  const lumiModes = [
+    { id: 'chat', label: 'Chat', hint: 'Trò chuyện, tìm kiếm, đọc tệp', icon: MessageCircle },
+    { id: 'image_gen', label: 'Tạo ảnh', hint: 'Vẽ ảnh từ mô tả', icon: ImageIcon },
+    { id: 'agent', label: 'Agent', hint: 'Tự thao tác trên máy tính', icon: Bot },
+    ...(isProMode ? [
+      { id: 'web_builder', label: 'Dựng Web', hint: 'Dựng trang và xem thử ngay', icon: Layout },
+      { id: 'code_studio', label: 'Viết Code', hint: 'Viết và chạy mã', icon: Code2 },
+    ] : []),
+  ];
+  const keyRolesOn = Boolean(config?.settings?.key_roles_enabled);
+  const canvasMode = isProMode && (chatMode === 'web_builder' || chatMode === 'code_studio');
+  const lumiPlusGroups = isLumi ? [
+    chatMode === 'chat' ? [
+      { label: 'Tìm kiếm', icon: Globe, toggle: true, active: chatSearch, onClick: () => setChatSearch((v) => !v), title: 'Tìm kiếm sâu thông tin mới nhất trên web' },
+      { label: 'Suy nghĩ', icon: Brain, toggle: true, active: chatThinking, onClick: () => setChatThinking((v) => !v), title: 'Suy nghĩ chuyên sâu từng bước trước khi trả lời' },
+    ] : chatMode === 'agent' ? [
+      { label: 'Giới hạn thời gian', icon: Clock, stay: true, value: TIME_PRESETS[timePresetIdx]?.label || '5 phút', onClick: handleCycleTime, title: 'Đổi giới hạn thời gian' },
+      { label: 'Cách duyệt', icon: Shield, stay: true, value: isFullAuto ? 'Tự động' : 'Xin duyệt', onClick: handleToggleAutonomy, title: 'Chuyển chế độ Tự động / Xin duyệt' },
+    ] : chatMode === 'image_gen' ? [
+      { label: 'Ảnh mẫu', icon: ImageIcon, value: refImages.length ? `${refImages.length}/4` : '', onClick: () => refInputRef.current?.click(), title: 'Tải ảnh tham chiếu (tối đa 4 ảnh, hỗ trợ dán Ctrl+V)' },
+      { label: 'Tỉ lệ khung hình', icon: Sparkles, stay: true, value: imageAspect, onClick: handleCycleAspect, title: 'Đổi tỉ lệ khung hình ảnh tạo' },
+      { label: 'Thư viện ảnh', icon: Images, value: galleryImages.length || '', onClick: handleToggleGallery, title: 'Mở thư viện ảnh đã tạo (generated_images)' },
+    ] : canvasMode ? [
+      { label: activeArtifact ? 'Ẩn Canvas' : 'Mở Canvas', icon: Code2, onClick: handleToggleCanvas, title: 'Mở / Đóng khung xem trước và chạy mã Canvas' },
+    ] : [],
+    [
+      { label: 'Đính kèm tệp', icon: Paperclip, onClick: () => fileInputRef.current?.click(), title: 'Đính kèm tệp' },
+      { label: 'Chọn thư mục', icon: FolderOpen, value: selectedFolder?.name || '', onClick: handlePickFolder, title: 'Chọn thư mục tài liệu (Local Folder Agent)' },
+      { label: 'Hỏi về màn hình phía sau', icon: ScanEye, onClick: handleOpenLens, title: 'Glass Lens — Nhìn màn hình phía sau (Ctrl+Shift+G)' },
+    ],
+    [
+      { label: 'Model', icon: Sparkles, value: activeModelName, onClick: () => openSettingsTab('roles'), title: 'Chọn model cho từng việc' },
+      { label: 'Key API', icon: KeyRound, active: keyRolesOn, value: keyRolesOn ? 'Đang bật' : 'Đang tắt', testId: 'key-mode-chip', onClick: () => openSettingsTab('keyroles'), title: 'Chế độ Key API: 1 key Điều phối, các key khác là Sub-Agent' },
+      { label: 'Hạn mức', icon: Clock, onClick: () => openSettingsTab('usage'), title: 'Xem hạn mức đã dùng' },
+    ],
+    [
+      { label: 'Ghim luôn nổi trên cùng', icon: Pin, toggle: true, active: glassAlwaysOnTop, onClick: handleTogglePinTop, title: 'Ghim cửa sổ nổi trên cùng' },
+      { label: 'Thu gọn thành Mini-Bar', icon: Minimize2, onClick: handleMinimizeToPill, title: 'Thu gọn thành thanh Mini-Bar nổi' },
+    ],
+  ] : [];
+  // Lựa chọn đang có hiệu lực hiện ngay trên ô nhập, vì nút + che chúng đi.
+  const lumiActive = !isLumi ? [] : [
+    chatMode === 'chat' && chatSearch && { label: 'Tìm kiếm', icon: Globe, title: 'Đang bật Tìm kiếm, bấm để tắt', onClick: () => setChatSearch(false) },
+    chatMode === 'chat' && chatThinking && { label: 'Suy nghĩ', icon: Brain, title: 'Đang bật Suy nghĩ, bấm để tắt', onClick: () => setChatThinking(false) },
+    chatMode === 'agent' && { label: TIME_PRESETS[timePresetIdx]?.label || '5 phút', icon: Clock, title: 'Agent dừng sau thời gian này, bấm để đổi', onClick: handleCycleTime },
+    chatMode === 'agent' && { label: isFullAuto ? 'Tự động' : 'Xin duyệt', warn: isFullAuto, icon: Shield, title: isFullAuto ? 'Agent tự làm, không hỏi. Bấm để đổi' : 'Agent hỏi trước mỗi bước. Bấm để đổi', onClick: handleToggleAutonomy },
+    chatMode === 'image_gen' && { label: imageAspect, icon: Sparkles, title: 'Tỉ lệ ảnh, bấm để đổi', onClick: handleCycleAspect },
+  ].filter(Boolean);
+
+  function handleToggleCanvas() {
+    if (activeArtifact) {
+      setActiveArtifact(null);
+      return;
+    }
+    setActiveArtifact({
+      type: chatMode === 'web_builder' ? 'web' : 'code',
+      language: chatMode === 'web_builder' ? 'html' : 'python',
+      title: chatMode === 'web_builder' ? 'Web Preview' : 'Code Playground',
+      code:
+        chatMode === 'web_builder'
+          ? '<!DOCTYPE html>\n<html lang="vi">\n<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GlassAgent Studio</title><style>*{box-sizing:border-box;margin:0;padding:0}body{min-height:100vh;display:grid;place-items:center;font-family:-apple-system,BlinkMacSystemFont,Inter,sans-serif;background:radial-gradient(circle at 22% 18%,rgba(175,221,255,.22),transparent 42%),radial-gradient(circle at 80% 82%,rgba(244,157,112,.18),transparent 46%),#060911;color:#f8fafc;padding:24px}.glass{max-width:440px;padding:30px 28px;border-radius:24px;background:linear-gradient(155deg,rgba(255,255,255,.12),rgba(255,255,255,.03));backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 24px 60px rgba(0,0,0,.45)}.badge{display:inline-block;font-size:11px;letter-spacing:.08em;text-transform:uppercase;padding:4px 10px;border-radius:999px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);margin-bottom:14px}h1{font-size:24px;font-weight:600;letter-spacing:-.02em;margin-bottom:8px}p{font-size:14px;line-height:1.6;color:rgba(248,250,252,.72)}</style></head>\n<body><div class="glass"><span class="badge">Liquid Glass Canvas</span><h1>GlassAgent Studio</h1><p>Chỉnh sửa HTML/CSS/JS hoặc mô tả giao diện ở khung chat để xem trước trực tiếp.</p></div></body>\n</html>'
+          : 'print("Xin chào từ GlassAgent Code Studio!")',
+    });
+  }
+
+  const refImageInput = (
+    <input
+      ref={refInputRef}
+      type="file"
+      accept="image/*"
+      multiple
+      style={{ display: 'none' }}
+      onChange={(e) => {
+        handleAddRefImages(e.target.files);
+        e.target.value = '';
+      }}
+    />
+  );
+  const attachInput = (
+    <input
+      ref={fileInputRef}
+      type="file"
+      style={{ display: 'none' }}
+      onChange={(e) => {
+        const f = e.target.files?.[0];
+        if (f) {
+          const realPath = window.glassElectron?.getPathForFile?.(f) || f.path || '';
+          setAttachedFile({ name: f.name, path: realPath });
+        }
+        e.target.value = '';
+      }}
+    />
+  );
+  const sendButton = (
+    <button
+      className={`send-btn ${isRunning ? 'stopping' : ''}`}
+      onClick={handleSend}
+      title={isRunning ? 'Dừng ngay' : 'Gửi lệnh'}
+    >
+      {isRunning ? <Square size={11} color="currentColor" fill="currentColor" /> : <ArrowUp size={isLumi ? 17 : 14} color="currentColor" strokeWidth={2.2} />}
+    </button>
+  );
+
   return (
-    <div className={`stage glass-mat-${glassMaterial} theme-pack-${themePack} theme-mode-${chatMode} ${glassPrismaticRim ? 'prismatic-on' : ''} ${themeSwitching ? 'theme-switching' : ''} ${pillTransition === 'to-pill' ? 'stage-to-pill' : ''} ${pillTransition === 'stage-enter' ? 'stage-from-pill' : ''}`}>
-      {themePack === 'studio_trio' ? (
+    <div className={`stage glass-mat-${isLumi ? 'lumi' : glassMaterial} ${isLumi ? `lumi-${lumi.look} ${lumi.lightInk ? 'lumi-ink-dark' : 'lumi-ink-light'} ${lumi.wallpaper.light ? 'lumi-wp-light' : 'lumi-wp-dark'}` : ''} theme-pack-${themePack} theme-mode-${chatMode} ${glassPrismaticRim ? 'prismatic-on' : ''} ${themeSwitching ? 'theme-switching' : ''} ${pillTransition === 'to-pill' ? 'stage-to-pill' : ''} ${pillTransition === 'stage-enter' ? 'stage-from-pill' : ''}`}>
+      {isLumi ? (
+        <LumiBackdrop wallpaper={lumi.wallpaper} mediaUrls={themeMediaUrls} fallbackVideo={BG_VIDEO_URL} />
+      ) : themePack === 'studio_trio' ? (
         <ThemeBackdrop
           themePack={themePack}
           chatMode={chatMode}
@@ -1381,6 +1542,27 @@ export default function App() {
         />
 
         <div className="main-pane">
+          {isLumi ? (
+          <header className="nav lumi-nav drag-region">
+            <div className="lumi-nav-side no-drag">
+              {!sidebarOpen && (
+                <button className="sb-icon-btn" onClick={() => setSidebarOpen(true)} title="Mở lịch sử cuộc trò chuyện">
+                  <PanelLeft size={17} />
+                </button>
+              )}
+              {hasMessages && <Lumi size={30} light={lumi.lightInk} mood={lumiMood} className="lumi-pop-in" />}
+              <LumiModeMenu modes={lumiModes} current={chatMode} onPick={setChatMode} />
+            </div>
+            <div className="lumi-nav-side no-drag">
+              <button className="sb-icon-btn" onClick={handleNewChat} title="Cuộc trò chuyện mới"><Plus size={18} /></button>
+              <button className="sb-icon-btn" onClick={() => openSettingsTab('keys')} aria-label="Cài đặt" title="Cài đặt"><Settings size={16} /></button>
+              <span className="lumi-nav-sep" />
+              <button className="win-btn" onClick={() => window.glassElectron?.minimize?.()} title="Thu nhỏ"><Minus size={14} /></button>
+              <button className="win-btn" onClick={() => window.glassElectron?.maximize?.()} title="Phóng to"><Maximize2 size={12} /></button>
+              <button className="win-btn close" onClick={() => window.glassElectron?.close?.()} title="Đóng"><X size={14} /></button>
+            </div>
+          </header>
+          ) : (
           <header className="nav drag-region">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }} className="no-drag">
               {!sidebarOpen && (
@@ -1534,10 +1716,45 @@ export default function App() {
               </div>
             </div>
           </header>
+          )}
+
+          {isLumi && agentRunning && (
+            <LumiDock
+              mood={lumiMood}
+              light={lumi.lightInk}
+              label={pendingApproval ? 'Lumi đang xin duyệt' : agentStatus === 'paused_user' ? 'Lumi đang tạm dừng' : agentStatus === 'paused_quota' ? 'Đang chờ đổi key' : 'Lumi đang xử lý'}
+              detail={statusText}
+              time={formatTime(remainingSec)}
+              paused={agentStatus === 'paused_user'}
+              canPause={agentStatus === 'running' || agentStatus === 'paused_user'}
+              onPause={handlePauseAgent}
+              onResume={handleResumeUserAgent}
+              onStop={handleStop}
+              onMinimize={handleMinimizeToPill}
+            />
+          )}
 
           <div className={`workspace-split ${activeArtifact ? 'canvas-open' : ''}`}>
           <main className={`hero ${hasMessages ? 'has-messages' : ''} ${isRunning ? 'is-running' : ''}`}>
-            <h1 className="headline">{(HEADLINE_TEMPLATES[headlineIdx] || HEADLINE_TEMPLATES[0])((config?.settings?.user_name || '').trim())}</h1>
+            {isLumi ? !hasMessages && (
+              <LumiHome
+                name={config?.settings?.user_name}
+                seed={headlineIdx}
+                mode={chatMode}
+                light={lumi.lightInk}
+                mood={lumiMood}
+                onSuggest={(text) => {
+                  setPrompt(text);
+                  requestAnimationFrame(() => {
+                    const el = composerRef.current;
+                    el?.focus();
+                    el?.setSelectionRange(text.length, text.length);
+                  });
+                }}
+              />
+            ) : (
+              <h1 className="headline">{(HEADLINE_TEMPLATES[headlineIdx] || HEADLINE_TEMPLATES[0])((config?.settings?.user_name || '').trim())}</h1>
+            )}
 
             <div className="chat-stage">
               {hasMessages && isRunning && activeRunMode === 'agent' && (
@@ -1780,10 +1997,21 @@ export default function App() {
                   onHover={setAtIndex}
                   onSelect={handleSelectAtItem}
                 />
+                {isLumi && (
+                  <>
+                    {hasMessages && <Lumi size={34} light={lumi.lightInk} mood={lumiMood} className="lumi-pop-in lumi-in-input" />}
+                    <LumiPlusMenu groups={lumiPlusGroups} />
+                    {attachInput}
+                    {refImageInput}
+                  </>
+                )}
                 <textarea
+                  ref={composerRef}
                   className="ph-input"
                   placeholder={
-                    chatMode === 'chat'
+                    isLumi
+                      ? LUMI_HINTS[chatMode]
+                      : chatMode === 'chat'
                       ? 'Nhắn tin bình thường (gõ @ để gắn nhanh tệp/thư mục, /compact để nén ngữ cảnh)...'
                       : chatMode === 'image_gen'
                       ? 'Mô tả hình ảnh muốn tạo (dán hoặc tải ảnh tham chiếu bên dưới)...'
@@ -1877,6 +2105,14 @@ export default function App() {
                   </div>
                 )}
 
+                {isLumi && lumiActive.length > 0 && (
+                  <div className="lumi-active">
+                    {lumiActive.map(({ icon: Icon, label, title, warn, onClick }) => (
+                      <button type="button" key={label} className={warn ? 'warn' : ''} onClick={onClick} title={title}><Icon size={12} /> {label}</button>
+                    ))}
+                  </div>
+                )}
+                {isLumi ? sendButton : (
                 <div className="tools">
                   <div className="chips">
                     <button
@@ -1912,19 +2148,7 @@ export default function App() {
                     {isProMode && (chatMode === 'web_builder' || chatMode === 'code_studio') && (
                       <button
                         className={`chip ${activeArtifact ? 'active' : ''}`}
-                        onClick={() =>
-                          activeArtifact
-                            ? setActiveArtifact(null)
-                            : setActiveArtifact({
-                                type: chatMode === 'web_builder' ? 'web' : 'code',
-                                language: chatMode === 'web_builder' ? 'html' : 'python',
-                                title: chatMode === 'web_builder' ? 'Web Preview' : 'Code Playground',
-                                code:
-                                  chatMode === 'web_builder'
-                                    ? '<!DOCTYPE html>\n<html lang="vi">\n<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GlassAgent Studio</title><style>*{box-sizing:border-box;margin:0;padding:0}body{min-height:100vh;display:grid;place-items:center;font-family:-apple-system,BlinkMacSystemFont,Inter,sans-serif;background:radial-gradient(circle at 22% 18%,rgba(175,221,255,.22),transparent 42%),radial-gradient(circle at 80% 82%,rgba(244,157,112,.18),transparent 46%),#060911;color:#f8fafc;padding:24px}.glass{max-width:440px;padding:30px 28px;border-radius:24px;background:linear-gradient(155deg,rgba(255,255,255,.12),rgba(255,255,255,.03));backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 24px 60px rgba(0,0,0,.45)}.badge{display:inline-block;font-size:11px;letter-spacing:.08em;text-transform:uppercase;padding:4px 10px;border-radius:999px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);margin-bottom:14px}h1{font-size:24px;font-weight:600;letter-spacing:-.02em;margin-bottom:8px}p{font-size:14px;line-height:1.6;color:rgba(248,250,252,.72)}</style></head>\n<body><div class="glass"><span class="badge">Liquid Glass Canvas</span><h1>GlassAgent Studio</h1><p>Chỉnh sửa HTML/CSS/JS hoặc mô tả giao diện ở khung chat để xem trước trực tiếp.</p></div></body>\n</html>'
-                                    : 'print("Xin chào từ GlassAgent Code Studio!")',
-                              })
-                        }
+                        onClick={handleToggleCanvas}
                         title="Mở / Đóng khung xem trước và chạy mã Canvas"
                       >
                         <Code2 size={11.5} /> {activeArtifact ? 'Ẩn Canvas' : 'Mở Canvas'}
@@ -1946,17 +2170,7 @@ export default function App() {
                     )}
                     {chatMode === 'image_gen' && (
                       <>
-                        <input
-                          ref={refInputRef}
-                          type="file"
-                          accept="image/*"
-                          multiple
-                          style={{ display: 'none' }}
-                          onChange={(e) => {
-                            handleAddRefImages(e.target.files);
-                            e.target.value = '';
-                          }}
-                        />
+                        {refImageInput}
                         <button
                           className={`chip ${refImages.length > 0 ? 'active' : ''}`}
                           onClick={() => refInputRef.current?.click()}
@@ -2030,24 +2244,12 @@ export default function App() {
                       <ChevronDown size={11} />
                     </button>
 
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      style={{ display: 'none' }}
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) {
-                          const realPath = window.glassElectron?.getPathForFile?.(f) || f.path || '';
-                          setAttachedFile({ name: f.name, path: realPath });
-                        }
-                        e.target.value = '';
-                      }}
-                    />
+                    {attachInput}
                     <button
                       className="attach-btn"
                       onClick={handlePickFolder}
                       title="Chọn thư mục tài liệu (Local Folder Agent)"
-                      style={selectedFolder ? { color: '#6ee7b7' } : undefined}
+                      style={selectedFolder ? { color: 'var(--p-6ee7b7, #6ee7b7)' } : undefined}
                     >
                       <FolderOpen size={16} />
                     </button>
@@ -2059,15 +2261,10 @@ export default function App() {
                       <Paperclip size={16} />
                     </button>
 
-                    <button
-                      className={`send-btn ${isRunning ? 'stopping' : ''}`}
-                      onClick={handleSend}
-                      title={isRunning ? 'Dừng ngay' : 'Gửi lệnh'}
-                    >
-                      {isRunning ? <Square size={11} color="currentColor" fill="currentColor" /> : <ArrowUp size={14} color="currentColor" strokeWidth={2.2} />}
-                    </button>
+                    {sendButton}
                   </div>
                 </div>
+                )}
               </div>
             </div>
           </main>

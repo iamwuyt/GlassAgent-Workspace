@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { RefreshCw, Download, RotateCcw, CheckCircle2, Github } from 'lucide-react';
 
 // Tab Cài đặt > Cập nhật: kiểm tra và tự cập nhật bản mới nhất trên GitHub (nhánh main).
-const hintStyle = { fontSize: 11.5, color: 'rgba(255,255,255,.74)', lineHeight: 1.45 };
+const hintStyle = { fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .74)', lineHeight: 1.45 };
 const BUSY = new Set(['download', 'verify', 'extract', 'apply', 'deps', 'build']);
 
 function short(sha) {
@@ -106,7 +106,7 @@ export default function UpdateCard() {
         </div>
 
         {info && info.justUpdated && (
-          <div style={{ fontSize: 12, color: '#86efac', display: 'flex', gap: 6, alignItems: 'center' }}>
+          <div style={{ fontSize: 12, color: 'var(--p-86efac, #86efac)', display: 'flex', gap: 6, alignItems: 'center' }}>
             <CheckCircle2 size={13} /> Đã cập nhật xong, đang chạy bản mới nhất ({versionLabel(info.justUpdated)}).
           </div>
         )}
@@ -132,8 +132,8 @@ export default function UpdateCard() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 3, maxHeight: 180, overflowY: 'auto' }}>
             <div style={{ fontSize: 12, fontWeight: 600 }}>Thay đổi mới:</div>
             {check.changes.map((c) => (
-              <div key={c.sha + c.title} style={{ fontSize: 11.5, color: 'rgba(255,255,255,.86)' }}>
-                • {c.title} <span style={{ color: 'rgba(255,255,255,.55)' }}>({c.sha})</span>
+              <div key={c.sha + c.title} style={{ fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .86)' }}>
+                • {c.title} <span style={{ color: 'rgb(var(--ink, 255 255 255) / .55)' }}>({c.sha})</span>
               </div>
             ))}
           </div>
@@ -141,15 +141,15 @@ export default function UpdateCard() {
 
         {status && status.message && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-            <div style={{ fontSize: 12, color: phase === 'error' ? '#fb7185' : done ? '#86efac' : '#7dd3fc' }}>{status.message}</div>
+            <div style={{ fontSize: 12, color: phase === 'error' ? 'var(--p-fb7185, #fb7185)' : done ? 'var(--p-86efac, #86efac)' : 'var(--p-7dd3fc, #7dd3fc)' }}>{status.message}</div>
             {busy && (
-              <div style={{ height: 5, borderRadius: 4, background: 'rgba(255,255,255,.15)', overflow: 'hidden' }}>
+              <div style={{ height: 5, borderRadius: 4, background: 'rgb(var(--ink, 255 255 255) / .15)', overflow: 'hidden' }}>
                 <div style={{ width: `${Math.max(4, status.percent || 0)}%`, height: '100%', background: '#7dd3fc', transition: 'width .3s' }} />
               </div>
             )}
           </div>
         )}
-        {err && <div style={{ fontSize: 12, color: '#fb7185' }}>{err}</div>}
+        {err && <div style={{ fontSize: 12, color: 'var(--p-fb7185, #fb7185)' }}>{err}</div>}
 
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button className="mini-btn" onClick={doCheck} disabled={checking || busy}>

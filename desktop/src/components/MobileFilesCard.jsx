@@ -4,7 +4,7 @@ import { api, buildMediaUrl } from '../services/api';
 
 const ACCEPT = 'image/*,video/*,.heic,.heif,.dng,.mkv,.mts,.flv';
 const ACTIVE = ['sent', 'waiting', 'running', 'saving'];
-const hintStyle = { fontSize: 11.5, color: 'rgba(255,255,255,.74)', lineHeight: 1.45 };
+const hintStyle = { fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .74)', lineHeight: 1.45 };
 const ellipsis = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
 
 /** Đang chạy, lỗi, đang chờ (tệp sắp tới lượt trước), rồi tới tệp đã xong mới nhất. */
@@ -53,7 +53,7 @@ function Thumb({ t }) {
   const Icon = t.kind === 'video' ? Film : ImageIcon;
   return (
     <div
-      style={{ width: 38, height: 38, borderRadius: 8, overflow: 'hidden', flexShrink: 0, background: 'rgba(255,255,255,.1)', display: 'grid', placeItems: 'center' }}
+      style={{ width: 38, height: 38, borderRadius: 8, overflow: 'hidden', flexShrink: 0, background: 'rgb(var(--ink, 255 255 255) / .1)', display: 'grid', placeItems: 'center' }}
     >
       {canShow ? (
         <img
@@ -233,7 +233,7 @@ export default function MobileFilesCard({ clients = [] }) {
         </>
       )}
 
-      {err && <div style={{ fontSize: 12, color: '#fb7185' }}>{err}</div>}
+      {err && <div style={{ fontSize: 12, color: 'var(--p-fb7185, #fb7185)' }}>{err}</div>}
 
       {left > 1 && (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12.5 }}>
@@ -267,9 +267,9 @@ export default function MobileFilesCard({ clients = [] }) {
                       {t.name}
                     </span>
                   </div>
-                  <div style={{ ...hintStyle, ...(t.state === 'error' ? { color: '#fb7185' } : null) }}>{stateText(t)}</div>
+                  <div style={{ ...hintStyle, ...(t.state === 'error' ? { color: 'var(--p-fb7185, #fb7185)' } : null) }}>{stateText(t)}</div>
                   {t.state === 'running' && t.size > 0 && (
-                    <div style={{ height: 3, borderRadius: 2, background: 'rgba(255,255,255,.16)', marginTop: 3 }}>
+                    <div style={{ height: 3, borderRadius: 2, background: 'rgb(var(--ink, 255 255 255) / .16)', marginTop: 3 }}>
                       <div style={{ height: '100%', borderRadius: 2, background: '#FBBC94', width: `${Math.min(100, (t.done / t.size) * 100)}%` }} />
                     </div>
                   )}

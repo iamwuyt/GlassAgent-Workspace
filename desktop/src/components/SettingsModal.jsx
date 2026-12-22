@@ -36,6 +36,7 @@ import UpdateCard from './UpdateCard';
 import KeyRolesCard from './KeyRolesCard';
 import DailyPlaybooksCard from './DailyPlaybooksCard';
 import { effectiveMaterial, getSystemInfo, supportsSeeThroughGlass } from '../utils/system';
+import { LUMI_LOOKS, LUMI_WALLPAPERS, lumiSettings } from '../lumi/looks';
 
 const SKILL_CONVERTER_PROMPT = `Hãy đóng vai Kỹ sư chuyển đổi Skill cho GlassAgent (Windows 10/11 Desktop Agent).
 Dưới đây là Skill / Quy trình thao tác có sẵn từ AI khác (Claude in Chrome, Antigravity, hoặc hướng dẫn công việc của tôi).
@@ -195,6 +196,8 @@ export default function SettingsModal({
   }, [open, tab]);
 
   if (!open || !config) return null;
+  const lumiOn = (config.settings?.theme_pack || 'lumi') === 'lumi';
+  const lumi = lumiSettings(config.settings);
 
   const provData = config.providers?.[selectedProvider] || { keys: [], cached_models: [], free_models: [] };
   const freeSet = new Set(provData.free_models || []);
@@ -600,7 +603,7 @@ export default function SettingsModal({
               </div>
             </div>
 
-          {busyMsg && <div style={{ fontSize: 12.5, color: '#7dd3fc' }}>{busyMsg}</div>}
+          {busyMsg && <div style={{ fontSize: 12.5, color: 'var(--p-7dd3fc, #7dd3fc)' }}>{busyMsg}</div>}
           {feedback && (
             <div
               style={{
@@ -644,10 +647,10 @@ export default function SettingsModal({
 
               {(selectedProvider === 'pollinations' || selectedProvider === 'aihorde') && (
                 <div className="s-card" style={{ background: 'rgba(16,185,129,0.12)', borderColor: 'rgba(52,211,153,0.35)' }}>
-                  <div style={{ fontWeight: 600, fontSize: 13, color: '#6ee7b7' }}>
+                  <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--p-6ee7b7, #6ee7b7)' }}>
                     {selectedProvider === 'pollinations' ? 'Pollinations AI' : 'AI Horde'} — Miễn phí 100%, không cần API Key
                   </div>
-                  <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.78)' }}>
+                  <div style={{ fontSize: 12, color: 'rgb(var(--ink, 255 255 255) / 0.78)' }}>
                     Bạn chỉ cần sang tab <b>Chia vai Model</b> → mục <b>AI Tạo ảnh</b> và chọn <b>{selectedProvider === 'pollinations' ? 'Pollinations AI' : 'AI Horde'}</b> là dùng được ngay (không bắt buộc thêm key bên dưới).
                   </div>
                 </div>
@@ -720,7 +723,7 @@ export default function SettingsModal({
                   Danh sách Key đã lưu ({provData.keys.length})
                 </div>
                 {provData.keys.length === 0 && (
-                  <div style={{ fontSize: 12.5, color: 'rgba(255,255,255,.78)' }}>
+                  <div style={{ fontSize: 12.5, color: 'rgb(var(--ink, 255 255 255) / .78)' }}>
                     Chưa có key nào cho hãng này.
                   </div>
                 )}
@@ -734,17 +737,17 @@ export default function SettingsModal({
                       gap: 10,
                       padding: '8px 10px',
                       borderRadius: 10,
-                      background: 'rgba(255,255,255,0.06)',
+                      background: 'rgb(var(--ink, 255 255 255) / 0.06)',
                     }}
                   >
                     <div>
                       <div style={{ fontSize: 13, fontWeight: 600 }}>
                         {k.label}{' '}
-                        <span style={{ fontWeight: 400, color: 'rgba(255,255,255,.78)', fontSize: 12 }}>
+                        <span style={{ fontWeight: 400, color: 'rgb(var(--ink, 255 255 255) / .78)', fontSize: 12 }}>
                           ({k.masked_key})
                         </span>
                       </div>
-                      <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,.78)' }}>
+                      <div style={{ fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .78)' }}>
                         Trạng thái: {k.status}
                         {k.last_latency_ms ? ` • ${k.last_latency_ms}ms` : ''}
                         {k.last_error ? ` • ${k.last_error}` : ''}
@@ -774,7 +777,7 @@ export default function SettingsModal({
                   <div style={{ fontWeight: 600, fontSize: 13 }}>
                     Model đã tải ({provData.cached_models.length})
                     {freeCountForProv > 0 && (
-                      <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 600, color: '#34d399' }}>
+                      <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 600, color: 'var(--p-34d399, #34d399)' }}>
                         • {freeCountForProv} FREE
                       </span>
                     )}
@@ -800,7 +803,7 @@ export default function SettingsModal({
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 150, overflowY: 'auto' }}>
                   {visibleModels.length === 0 ? (
-                    <div style={{ fontSize: 12, color: 'rgba(255,255,255,.78)' }}>
+                    <div style={{ fontSize: 12, color: 'rgb(var(--ink, 255 255 255) / .78)' }}>
                       Hãng này hiện không có model miễn phí trong danh sách.
                     </div>
                   ) : (
@@ -831,7 +834,7 @@ export default function SettingsModal({
                                 padding: '1px 5px',
                                 borderRadius: 999,
                                 background: 'rgba(16,185,129,0.25)',
-                                color: '#6ee7b7',
+                                color: 'var(--p-6ee7b7, #6ee7b7)',
                                 border: '1px solid rgba(52,211,153,0.45)',
                               }}
                             >
@@ -911,7 +914,7 @@ export default function SettingsModal({
                       <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 600, fontSize: 13 }}>
                         {rd.icon} {rd.title}
                       </div>
-                      <div style={{ fontSize: 12, color: 'rgba(255,255,255,.78)' }}>
+                      <div style={{ fontSize: 12, color: 'rgb(var(--ink, 255 255 255) / .78)' }}>
                         {rd.hint}
                       </div>
                       <div className="grid-2">
@@ -954,7 +957,7 @@ export default function SettingsModal({
                     onClick={() => handleSettingPatch({ app_mode: 'basic' })}
                   >
                     <div style={{ fontWeight: 600, fontSize: 13 }}>Cơ bản</div>
-                    <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,.78)', marginTop: 3 }}>
+                    <div style={{ fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .78)', marginTop: 3 }}>
                       Trò chuyện · Tạo ảnh · Agent
                     </div>
                   </button>
@@ -964,7 +967,7 @@ export default function SettingsModal({
                     onClick={() => handleSettingPatch({ app_mode: 'pro' })}
                   >
                     <div style={{ fontWeight: 600, fontSize: 13 }}>Chuyên nghiệp</div>
-                    <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,.78)', marginTop: 3 }}>
+                    <div style={{ fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .78)', marginTop: 3 }}>
                       Trò chuyện · Tạo ảnh · Agent · Dựng Web · Viết Code
                     </div>
                   </button>
@@ -985,13 +988,13 @@ export default function SettingsModal({
                       onClick={() => handleSettingPatch({ ai_profile: opt.id })}
                     >
                       <div style={{ fontWeight: 600, fontSize: 13 }}>{opt.title}</div>
-                      <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,.78)', marginTop: 3 }}>
+                      <div style={{ fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .78)', marginTop: 3 }}>
                         {opt.desc}
                       </div>
                     </button>
                   ))}
                 </div>
-                <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,.7)' }}>
+                <div style={{ fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .7)' }}>
                   Mức suy nghĩ của AI: Nhanh = low · Xem kĩ = medium · Cẩn trọng = high. Áp dụng cho mọi chế độ (Trò chuyện, Tìm kiếm, Suy nghĩ, Code, Agent) và mọi nhà cung cấp hỗ trợ.
                 </div>
               </div>
@@ -999,7 +1002,7 @@ export default function SettingsModal({
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
                   <div>
                     <div style={{ fontWeight: 600, fontSize: 13 }}>Thu gọn thành Mini-Bar nổi</div>
-                    <div style={{ fontSize: 12, color: 'rgba(255,255,255,.78)' }}>
+                    <div style={{ fontSize: 12, color: 'rgb(var(--ink, 255 255 255) / .78)' }}>
                       Thu gọn thành thanh nhỏ nổi trên màn hình.
                     </div>
                   </div>
@@ -1019,7 +1022,7 @@ export default function SettingsModal({
                 <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13, gap: 12 }}>
                   <span>
                     Tự xoay key và chuyển provider khi hết quota
-                    <span style={{ display: 'block', fontSize: 11, color: 'rgba(255,255,255,.78)', marginTop: 2 }}>
+                    <span style={{ display: 'block', fontSize: 11, color: 'rgb(var(--ink, 255 255 255) / .78)', marginTop: 2 }}>
                       Tự chuyển sang key/provider dự phòng còn hạn mức.
                     </span>
                   </span>
@@ -1050,7 +1053,7 @@ export default function SettingsModal({
 
                 <div className="grid-2" style={{ marginTop: 4 }}>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <span style={{ fontSize: 12, color: 'rgba(255,255,255,.78)' }}>Giới hạn thời gian mặc định (giây)</span>
+                    <span style={{ fontSize: 12, color: 'rgb(var(--ink, 255 255 255) / .78)' }}>Giới hạn thời gian mặc định (giây)</span>
                     <input
                       className="s-input"
                       type="number"
@@ -1063,7 +1066,7 @@ export default function SettingsModal({
                     />
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <span style={{ fontSize: 12, color: 'rgba(255,255,255,.78)' }}>Số bước tối đa mỗi phiên</span>
+                    <span style={{ fontSize: 12, color: 'rgb(var(--ink, 255 255 255) / .78)' }}>Số bước tối đa mỗi phiên</span>
                     <input
                       className="s-input"
                       type="number"
@@ -1083,7 +1086,7 @@ export default function SettingsModal({
                   <Shield size={14} color="#34d399" /> Các lệnh đã chọn "Luôn luôn cho phép"
                 </div>
                 {(config.always_allowed_actions || []).length === 0 ? (
-                  <div style={{ fontSize: 12, color: 'rgba(255,255,255,.78)' }}>
+                  <div style={{ fontSize: 12, color: 'rgb(var(--ink, 255 255 255) / .78)' }}>
                     Chưa có lệnh nào được cấp quyền tự động vĩnh viễn.
                   </div>
                 ) : (
@@ -1115,7 +1118,7 @@ export default function SettingsModal({
                     <Copy size={12} /> Copy Prompt mẫu
                   </button>
                 </div>
-                <div style={{ fontSize: 12, color: 'rgba(255,255,255,.78)' }}>
+                <div style={{ fontSize: 12, color: 'rgb(var(--ink, 255 255 255) / .78)' }}>
                   Công thức: <b>Prompt mẫu + Skill AI cũ = JSON Skill mới</b> → dán JSON vào ô bên dưới để nạp vào app.
                 </div>
                 <textarea
@@ -1145,7 +1148,7 @@ export default function SettingsModal({
                   Danh sách chương trình / Skill đã lưu ({playbooks.length})
                 </div>
                 {playbooks.length === 0 && (
-                  <div style={{ fontSize: 12.5, color: 'rgba(255,255,255,.78)' }}>
+                  <div style={{ fontSize: 12.5, color: 'rgb(var(--ink, 255 255 255) / .78)' }}>
                     Chưa có chương trình nào. Bạn có thể nạp từ Prompt ở trên hoặc để AI tự học sau khi hoàn thành công việc mới.
                   </div>
                 )}
@@ -1158,8 +1161,8 @@ export default function SettingsModal({
                       gap: 6,
                       padding: '10px 12px',
                       borderRadius: 12,
-                      background: 'rgba(255,255,255,0.06)',
-                      border: '1px solid rgba(255,255,255,0.12)',
+                      background: 'rgb(var(--ink, 255 255 255) / 0.06)',
+                      border: '1px solid rgb(var(--ink, 255 255 255) / 0.12)',
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -1198,14 +1201,14 @@ export default function SettingsModal({
                       </div>
                     </div>
                     {pb.steps?.length > 0 && (
-                      <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,.74)', lineHeight: 1.45 }}>
+                      <div style={{ fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .74)', lineHeight: 1.45 }}>
                         {pb.steps.slice(0, 3).map((st, idx) => (
                           <div key={idx}>• {st}</div>
                         ))}
                       </div>
                     )}
                     {pb.fallback_notes && (
-                      <div style={{ fontSize: 11, color: '#FBBC94' }}>
+                      <div style={{ fontSize: 11, color: 'var(--p-fbbc94, #fbbc94)' }}>
                         Dự phòng: {pb.fallback_notes}
                       </div>
                     )}
@@ -1267,12 +1270,12 @@ export default function SettingsModal({
                     gap: 8,
                     padding: '8px 10px',
                     borderRadius: 10,
-                    background: 'rgba(255,255,255,0.06)',
+                    background: 'rgb(var(--ink, 255 255 255) / 0.06)',
                   }}
                 >
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontWeight: 600, fontSize: 13 }}>{srv.name}</div>
-                    <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,.78)', fontFamily: 'Consolas, monospace', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <div style={{ fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .78)', fontFamily: 'Consolas, monospace', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {srv.command} {srv.args}
                     </div>
                   </div>
@@ -1292,7 +1295,7 @@ export default function SettingsModal({
             <>
             <div className="s-card">
               <div style={{ fontWeight: 600, fontSize: 13.5 }}>Tên người dùng</div>
-              <div style={{ fontSize: 12, color: 'rgba(255,255,255,.78)' }}>
+              <div style={{ fontSize: 12, color: 'rgb(var(--ink, 255 255 255) / .78)' }}>
                 Tên của bạn sẽ xuất hiện trong lời chào ngẫu nhiên ở màn hình chính và giúp AI xưng hô tự nhiên hơn khi trò chuyện.
               </div>
               <div className="s-row">
@@ -1327,7 +1330,7 @@ export default function SettingsModal({
             </div>
             <div className="s-card">
               <div style={{ fontWeight: 600, fontSize: 13.5 }}>Bộ nhớ dài hạn và Ngữ cảnh cá nhân</div>
-              <div style={{ fontSize: 12, color: 'rgba(255,255,255,.78)' }}>
+              <div style={{ fontSize: 12, color: 'rgb(var(--ink, 255 255 255) / .78)' }}>
                 AI sẽ luôn đọc bộ nhớ này trước mỗi tác vụ (ví dụ: định dạng báo cáo, lưu ý từng trang web, thói quen làm việc). Bạn cũng có thể nói trong chat &quot;Lần sau nhớ...&quot; để AI tự lưu.
               </div>
               <div className="s-row">
@@ -1352,7 +1355,7 @@ export default function SettingsModal({
                 </button>
               </div>
               {memories.length === 0 ? (
-                <div style={{ fontSize: 12, color: 'rgba(255,255,255,.78)' }}>Chưa có ghi nhớ nào.</div>
+                <div style={{ fontSize: 12, color: 'rgb(var(--ink, 255 255 255) / .78)' }}>Chưa có ghi nhớ nào.</div>
               ) : (
                 memories.map((m) => (
                   <div
@@ -1364,7 +1367,7 @@ export default function SettingsModal({
                       gap: 10,
                       padding: '8px 10px',
                       borderRadius: 10,
-                      background: 'rgba(255,255,255,0.06)',
+                      background: 'rgb(var(--ink, 255 255 255) / 0.06)',
                     }}
                   >
                     <div style={{ minWidth: 0 }}>
@@ -1374,7 +1377,7 @@ export default function SettingsModal({
                           padding: '2px 7px',
                           borderRadius: 999,
                           background: 'rgba(56,189,248,0.2)',
-                          color: '#7dd3fc',
+                          color: 'var(--p-7dd3fc, #7dd3fc)',
                           marginRight: 8,
                         }}
                       >
@@ -1403,7 +1406,7 @@ export default function SettingsModal({
           {tab === 'schedules' && (
             <div className="s-card">
               <div style={{ fontWeight: 600, fontSize: 13.5 }}>Lập lịch tự động và Theo dõi thư mục</div>
-              <div style={{ fontSize: 12, color: 'rgba(255,255,255,.78)' }}>
+              <div style={{ fontSize: 12, color: 'rgb(var(--ink, 255 255 255) / .78)' }}>
                 Agent tự chạy ngầm khi đến giờ hoặc khi có tệp mới tải về thư mục.
               </div>
               <div className="grid-2">
@@ -1425,7 +1428,7 @@ export default function SettingsModal({
               </div>
               {schType === 'interval' && (
                 <div className="s-row">
-                  <span style={{ fontSize: 12, color: 'rgba(255,255,255,.78)' }}>Lặp lại mỗi (phút):</span>
+                  <span style={{ fontSize: 12, color: 'rgb(var(--ink, 255 255 255) / .78)' }}>Lặp lại mỗi (phút):</span>
                   <input
                     className="s-input"
                     type="number"
@@ -1439,7 +1442,7 @@ export default function SettingsModal({
               )}
               {schType === 'daily' && (
                 <div className="s-row">
-                  <span style={{ fontSize: 12, color: 'rgba(255,255,255,.78)' }}>Giờ chạy hàng ngày (HH:MM):</span>
+                  <span style={{ fontSize: 12, color: 'rgb(var(--ink, 255 255 255) / .78)' }}>Giờ chạy hàng ngày (HH:MM):</span>
                   <input
                     className="s-input"
                     type="time"
@@ -1481,17 +1484,17 @@ export default function SettingsModal({
                     gap: 10,
                     padding: '9px 11px',
                     borderRadius: 10,
-                    background: 'rgba(255,255,255,0.06)',
+                    background: 'rgb(var(--ink, 255 255 255) / 0.06)',
                   }}
                 >
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontWeight: 600, fontSize: 13 }}>
                       {sch.name}{' '}
-                      <span style={{ fontSize: 11, fontWeight: 400, color: 'rgba(255,255,255,.78)' }}>
+                      <span style={{ fontSize: 11, fontWeight: 400, color: 'rgb(var(--ink, 255 255 255) / .78)' }}>
                         ({sch.trigger_type === 'daily' ? `Hàng ngày ${sch.daily_time}` : sch.trigger_type === 'folder_watch' ? `Theo dõi ${sch.watch_path}` : `Mỗi ${sch.interval_minutes} phút`})
                       </span>
                     </div>
-                    <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,.78)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <div style={{ fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .78)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {sch.prompt}
                     </div>
                   </div>
@@ -1563,7 +1566,7 @@ export default function SettingsModal({
                         <BarChart3 size={15} color="#7dd3fc" />
                         <span>Tổng quan hạn mức và lượt gọi API</span>
                       </div>
-                      <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,.78)', marginTop: 2 }}>
+                      <div style={{ fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .78)', marginTop: 2 }}>
                         Tự động ghi nhận sau mỗi lượt gọi Chat, Suy nghĩ, Tìm kiếm, Agent và Tạo ảnh · Lưu bền vững
                       </div>
                     </div>
@@ -1776,14 +1779,24 @@ export default function SettingsModal({
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div className="role-card">
                 <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 8 }}>Bộ giao diện</div>
-                <div className="mode-choice-grid">
+                <div className="mode-choice-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' }}>
                   <button
                     type="button"
-                    className={`mode-choice-card ${(config.settings?.theme_pack || 'classic') === 'classic' ? 'active' : ''}`}
+                    className={`mode-choice-card ${lumiOn ? 'active' : ''}`}
+                    onClick={() => handleSettingPatch({ theme_pack: 'lumi' })}
+                  >
+                    <div style={{ fontWeight: 600, fontSize: 13 }}>Lumi</div>
+                    <div style={{ fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .78)', marginTop: 3 }}>
+                      Nền trắng, có trợ lý Lumi
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    className={`mode-choice-card ${config.settings?.theme_pack === 'classic' ? 'active' : ''}`}
                     onClick={() => handleSettingPatch({ theme_pack: 'classic' })}
                   >
                     <div style={{ fontWeight: 600, fontSize: 13 }}>Cổ điển</div>
-                    <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,.78)', marginTop: 3 }}>
+                    <div style={{ fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .78)', marginTop: 3 }}>
                       Nền hồ hoàng hôn đồng nhất
                     </div>
                   </button>
@@ -1793,13 +1806,35 @@ export default function SettingsModal({
                     onClick={() => handleSettingPatch({ theme_pack: 'studio_trio' })}
                   >
                     <div style={{ fontWeight: 600, fontSize: 13 }}>Studio 5 chế độ</div>
-                    <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,.78)', marginTop: 3 }}>
+                    <div style={{ fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .78)', marginTop: 3 }}>
                       Terranova · ConSentinel · LŪMEN · Design World · Equilibrium
                     </div>
                   </button>
                 </div>
               </div>
 
+              {lumiOn ? (
+              <div className="role-card">
+                <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 8 }}>Màu giao diện</div>
+                <div className="mode-choice-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+                  {LUMI_LOOKS.map((l) => (
+                    <button key={l.id} type="button" className={`mode-choice-card ${lumi.look === l.id ? 'active' : ''}`} onClick={() => handleSettingPatch({ lumi_look: l.id })}>
+                      <div style={{ fontWeight: 600, fontSize: 12.5 }}>{l.name}</div>
+                      <div style={{ fontSize: 11, color: 'rgb(var(--ink, 255 255 255) / .78)', marginTop: 2 }}>{l.desc}</div>
+                    </button>
+                  ))}
+                </div>
+                <div style={{ fontWeight: 600, fontSize: 13.5, margin: '14px 0 8px' }}>Hình nền</div>
+                <div className="lumi-wp-grid">
+                  {LUMI_WALLPAPERS.map((w) => (
+                    <button key={w.id} type="button" className={lumi.wallpaper.id === w.id ? 'active' : ''} aria-pressed={lumi.wallpaper.id === w.id} onClick={() => handleSettingPatch({ lumi_wallpaper: w.id })}>
+                      <span style={{ background: w.css }} />
+                      {w.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              ) : (
               <div className="role-card">
                 <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 8 }}>Chất liệu kính</div>
                 <div className="mode-choice-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))' }}>
@@ -1818,7 +1853,7 @@ export default function SettingsModal({
                         onClick={() => handleSettingPatch({ glass_material: mat.id })}
                       >
                         <div style={{ fontWeight: 600, fontSize: 12.5 }}>{mat.name}</div>
-                        <div style={{ fontSize: 11, color: 'rgba(255,255,255,.78)', marginTop: 2 }}>{mat.desc}</div>
+                        <div style={{ fontSize: 11, color: 'rgb(var(--ink, 255 255 255) / .78)', marginTop: 2 }}>{mat.desc}</div>
                       </button>
                     );
                   })}
@@ -1830,6 +1865,7 @@ export default function SettingsModal({
                   </div>
                 )}
               </div>
+              )}
 
               <div className="role-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
@@ -1843,7 +1879,7 @@ export default function SettingsModal({
                       onChange={(e) => handleSettingPatch({ glass_opacity: Number(e.target.value) })}
                       style={{ flex: 1, accentColor: '#f49d70', cursor: 'pointer' }}
                     />
-                    <span style={{ fontSize: 12, fontWeight: 600, color: '#fed7aa', minWidth: 38, textAlign: 'right' }}>
+                    <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--p-fed7aa, #fed7aa)', minWidth: 38, textAlign: 'right' }}>
                       {config.settings?.glass_opacity ?? 100}%
                     </span>
                   </div>
@@ -1860,7 +1896,7 @@ export default function SettingsModal({
                       onChange={(e) => handleSettingPatch({ glass_blur: Number(e.target.value) })}
                       style={{ flex: 1, accentColor: '#f49d70', cursor: 'pointer' }}
                     />
-                    <span style={{ fontSize: 12, fontWeight: 600, color: '#fed7aa', minWidth: 38, textAlign: 'right' }}>
+                    <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--p-fed7aa, #fed7aa)', minWidth: 38, textAlign: 'right' }}>
                       {config.settings?.glass_blur ?? 14}px
                     </span>
                   </div>
@@ -1898,7 +1934,7 @@ export default function SettingsModal({
 
               <div className="role-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, background: 'rgba(56, 189, 248, 0.12)', borderColor: 'rgba(125, 211, 252, 0.32)' }}>
                 <span style={{ fontWeight: 600, fontSize: 12.5 }}>Glass Lens · Ctrl + Shift + G</span>
-                <span style={{ fontSize: 11.5, color: 'rgba(255,255,255,.78)' }}>Chụp màn hình phía sau để hỏi AI</span>
+                <span style={{ fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .78)' }}>Chụp màn hình phía sau để hỏi AI</span>
               </div>
             </div>
           )}

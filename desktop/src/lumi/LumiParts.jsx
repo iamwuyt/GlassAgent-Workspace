@@ -1,0 +1,136 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, ChevronDown, Minimize2, Pause, Play, Plus, Square } from 'lucide-react';
+import Lumi from './Lumi';
+import { LUMI_SUGGESTIONS, useGreeting } from './looks';
+
+/** Nền của giao diện Lumi: màu trơn, chuyển màu hoặc video. */
+export function LumiBackdrop({ wallpaper, mediaUrls, fallbackVideo }) {
+  const ref = useRef(null);
+  const src = wallpaper.video ? mediaUrls[wallpaper.video] || wallpaper.url || fallbackVideo : null;
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return undefined;
+    const sync = () => { if (document.hidden) v.pause(); else v.play()?.catch?.(() => {}); };
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    return () => document.removeEventListener('visibilitychange', sync);
+  }, [src]);
+  return (
+    <div className="lumi-backdrop" style={{ background: wallpaper.css }}>
+      {src && <video ref={ref} key={src} src={src} muted loop playsInline preload="metadata" />}
+    </div>
+  );
+}
+
+function usePopover() {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDown = (e) => { if (!ref.current?.contains(e.target)) setOpen(false); };
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+  return { open, setOpen, ref };
+}
+
+function MenuRow({ icon: Icon, label, hint, value, active, onClick, title, testId, role = 'menuitem' }) {
+  return (
+    <button type="button" role={role} aria-checked={role === 'menuitem' ? undefined : Boolean(active)} className={`lumi-row ${active ? 'active' : ''}`} onClick={onClick} title={title} data-testid={testId}>
+      {Icon && <Icon size={16} />}
+      <span className="lumi-row-text">
+        <span>{label}</span>
+        {hint && <small>{hint}</small>}
+      </span>
+      {value && <span className="lumi-row-value">{value}</span>}
+      {active && <Check size={15} className="lumi-row-check" />}
+    </button>
+  );
+}
+
+export function LumiModeMenu({ modes, current, onPick }) {
+  const { open, setOpen, ref } = usePopover();
+  const now = modes.find((m) => m.id === current) || modes[0];
+  return (
+    <div className="lumi-pop-anchor" ref={ref}>
+      <button type="button" className="lumi-mode-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)} title="Đổi chế độ" data-testid="lumi-mode">
+        {now.label} <ChevronDown size={14} />
+      </button>
+      {open && (
+        <div className="lumi-pop down" role="menu">
+          {modes.map((m) => (
+            <MenuRow key={m.id} {...m} role="menuitemradio" active={m.id === current} onClick={() => { onPick(m.id); setOpen(false); }} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Nút + cạnh ô nhập, chứa những nút không có chỗ trên màn hình chính. */
+export function LumiPlusMenu({ groups }) {
+  const { open, setOpen, ref } = usePopover();
+  return (
+    <div className="lumi-pop-anchor" ref={ref}>
+      <button type="button" className={`lumi-plus ${open ? 'open' : ''}`} aria-haspopup="menu" aria-expanded={open} aria-label="Thêm" title="Thêm công cụ" onClick={() => setOpen((v) => !v)} data-testid="lumi-plus">
+        <Plus size={18} />
+      </button>
+      {open && (
+        <div className="lumi-pop up" role="menu">
+          {groups.filter((g) => g.length).map((g, i) => (
+            <div className="lumi-group" key={i}>
+              {g.map(({ stay, onClick, toggle, ...item }) => (
+                <MenuRow key={item.label} {...item} role={toggle ? 'menuitemcheckbox' : 'menuitem'} onClick={() => { onClick(); if (!stay && !toggle) setOpen(false); }} />
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function LumiHome({ name, seed, mode, light, mood, onSuggest }) {
+  const greeting = useGreeting(name, seed);
+  return (
+    <div className="lumi-home no-drag">
+      <div className="lumi-float"><Lumi size={150} light={light} mood={mood} follow /></div>
+      <h1 className="lumi-greeting">{greeting}</h1>
+      <div className="lumi-suggest">
+        {(LUMI_SUGGESTIONS[mode] || LUMI_SUGGESTIONS.chat).map(([label, text]) => (
+          <button type="button" key={label} onClick={() => onSuggest(text)}>{label}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Lumi nổi bên phải khi Agent chạy: thanh trạng thái, vòng Lumi và đồng hồ nằm dưới, ngoài vòng. */
+export function LumiDock({ mood, light, label, detail, time, paused, canPause, onPause, onResume, onStop, onMinimize }) {
+  return (
+    <div className="lumi-dock no-drag">
+      <div className="lumi-dock-bar" role="status">
+        <div className="lumi-dock-text">
+          <strong>{label}</strong>
+          {detail && <span title={detail}>{detail}</span>}
+        </div>
+        {canPause && (
+          <button type="button" onClick={paused ? onResume : onPause} title={paused ? 'Tiếp tục' : 'Tạm dừng'} aria-label={paused ? 'Tiếp tục' : 'Tạm dừng'}>
+            {paused ? <Play size={13} /> : <Pause size={13} />}
+          </button>
+        )}
+        <button type="button" onClick={onMinimize} title="Thu nhỏ sang thanh Mini-Bar nổi" aria-label="Thu nhỏ"><Minimize2 size={13} /></button>
+        <button type="button" className="stop" onClick={onStop} title="Dừng (Ctrl+Alt+K)" aria-label="Dừng"><Square size={10} fill="currentColor" /></button>
+      </div>
+      <div className="lumi-dock-orb">
+        <Lumi size={82} light={light} mood={mood} />
+        <span className="lumi-timer">{time}</span>
+      </div>
+    </div>
+  );
+}

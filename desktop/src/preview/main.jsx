@@ -7,6 +7,7 @@ import '../styles/liquid-glass.css';
 import '../styles/minibar.css';
 import '../styles/enhancements.css';
 import '../styles/readability.css';
+import '../styles/lumi.css';
 import './preview-bar.css';
 
 function PreviewBar() {

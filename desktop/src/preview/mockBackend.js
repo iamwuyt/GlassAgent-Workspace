@@ -110,6 +110,10 @@ const db = {
   ],
   gallery: [],
 };
+// ?theme=classic, ?look=dark, ?wallpaper=black: mở sẵn một bộ giao diện để xem hoặc chụp ảnh.
+for (const [param, key] of [['theme', 'theme_pack'], ['look', 'lumi_look'], ['wallpaper', 'lumi_wallpaper'], ['mode', 'app_mode']]) {
+  if (params.get(param)) db.config.settings[key] = params.get(param);
+}
 
 function session(id) {
   return db.sessions.find((s) => s.id === id);

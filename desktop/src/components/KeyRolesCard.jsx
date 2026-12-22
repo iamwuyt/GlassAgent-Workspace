@@ -100,14 +100,14 @@ export default function KeyRolesCard({ config, onPatch }) {
         </span>
         <input type="checkbox" checked={enabled} onChange={(e) => toggle(e.target.checked)} />
       </label>
-      <div style={{ fontSize: 12, color: 'rgba(255,255,255,.78)' }}>
+      <div style={{ fontSize: 12, color: 'rgb(var(--ink, 255 255 255) / .78)' }}>
         Key Điều phối xử lý mọi việc ở mọi chế độ: Trò chuyện, Tìm kiếm, Suy nghĩ, Tạo ảnh, Code, đọc ảnh/video và
         Agent. Các key Sub-Agent chỉ được gọi khi cần: khi Agent chia việc thành nhiều nhánh chạy song song (mỗi nhánh
         1 key riêng), hoặc khi key đang dùng hết hạn mức và "Tự xoay key" đang bật.
       </div>
 
       {keys.length === 0 && (
-        <div style={{ fontSize: 12, color: '#fbbf24' }}>Chưa có API key nào đang bật. Thêm key ở mục API Key và Model.</div>
+        <div style={{ fontSize: 12, color: 'var(--p-fbbf24, #fbbf24)' }}>Chưa có API key nào đang bật. Thêm key ở mục API Key và Model.</div>
       )}
 
       {enabled && keys.length > 0 && (
@@ -140,7 +140,7 @@ export default function KeyRolesCard({ config, onPatch }) {
             Sub-Agent ({subagents.length}/{SLOT_COUNT})
           </div>
           {subagents.length === 0 ? (
-            <div style={{ fontSize: 12, color: '#fbbf24' }}>
+            <div style={{ fontSize: 12, color: 'var(--p-fbbf24, #fbbf24)' }}>
               Chỉ có 1 key nên key Điều phối làm tất cả. Thêm key để Agent chạy được nhánh song song.
             </div>
           ) : (
@@ -150,7 +150,7 @@ export default function KeyRolesCard({ config, onPatch }) {
                   <div style={{ fontSize: 12, display: 'flex', justifyContent: 'space-between', gap: 10 }}>
                     <span>Sub-Agent {i + 1}{r.active ? `: ${label(r.active)}` : ': chưa có key'}</span>
                     {r.active && (
-                      <span style={{ color: r.active.status === 'ok' ? '#34d399' : 'rgba(255,255,255,.6)' }}>{status(r.active)}</span>
+                      <span style={{ color: r.active.status === 'ok' ? 'var(--p-34d399, #34d399)' : 'rgb(var(--ink, 255 255 255) / .6)' }}>{status(r.active)}</span>
                     )}
                   </div>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -198,13 +198,13 @@ export default function KeyRolesCard({ config, onPatch }) {
                   />
                 </div>
               )}
-              <div style={{ fontSize: 11, color: 'rgba(255,255,255,.6)', marginTop: 2 }}>
+              <div style={{ fontSize: 11, color: 'rgb(var(--ink, 255 255 255) / .6)', marginTop: 2 }}>
                 Model tự động: model đang chọn cho vai trò nếu cùng nhà cung cấp, nếu khác thì dùng model dự phòng của nhà cung cấp đó.
                 Agent có thể chia tối đa {Math.max(4, subagents.length)} nhánh song song. Tắt một key ở mục API Key để bỏ nó khỏi danh sách.
               </div>
             </div>
           )}
-          <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,.78)', display: 'flex', gap: 7, marginTop: 4 }}>
+          <div style={{ fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .78)', display: 'flex', gap: 7, marginTop: 4 }}>
             <Gauge size={14} color="#fbbf24" style={{ flexShrink: 0, marginTop: 2 }} />
             <span>
               Để trống số lần/phút là không giới hạn. Khi 1 key đủ số lần, app chuyển sang key còn lượt nếu "Tự xoay key"

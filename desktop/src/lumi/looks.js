@@ -1,0 +1,92 @@
+import { useEffect, useState } from 'react';
+
+/** Ba màu giao diện của Lumi. `light` quyết định màu chữ và màu mắt. */
+export const LUMI_LOOKS = [
+  { id: 'light', name: 'Sáng', desc: 'Thẻ trắng, chữ đậm' },
+  { id: 'liquid', name: 'Kính lỏng', desc: 'Thẻ trong, thấy hình nền' },
+  { id: 'dark', name: 'Tối', desc: 'Thẻ đen, chữ trắng' },
+];
+
+const CDN = 'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/';
+
+/** Hình nền. `ink` là màu chữ đọc được trên nền đó: light = nền sáng, chữ tối. */
+export const LUMI_WALLPAPERS = [
+  { id: 'white', name: 'Trắng', light: true, css: '#ffffff' },
+  { id: 'black', name: 'Đen', light: false, css: '#000000' },
+  { id: 'peach', name: 'Đào', light: true, css: 'radial-gradient(circle at 20% 20%, #fed7aa, transparent 55%), linear-gradient(155deg, #fff7ed, #e0f2fe)' },
+  { id: 'mist', name: 'Sương', light: true, css: 'radial-gradient(circle at 75% 22%, #fde68a, transparent 50%), linear-gradient(150deg, #f0f9ff, #ffedd5)' },
+  { id: 'blue', name: 'Chiều xanh', light: false, css: 'radial-gradient(circle at 18% 18%, rgba(251,146,60,.75), transparent 48%), linear-gradient(160deg, #1e3a8a, #312e81, #7c2d12)' },
+  { id: 'amber', name: 'Hổ phách', light: false, css: 'radial-gradient(circle at 78% 18%, rgba(253,186,116,.72), transparent 46%), linear-gradient(155deg, #3b82f6, #6366f1, #ea580c)' },
+  { id: 'sunset', name: 'Hoàng hôn', light: false, css: 'radial-gradient(circle at 26% 24%, rgba(249,115,22,.85), transparent 48%), linear-gradient(165deg, #431407, #1e1b4b, #090d16)' },
+  { id: 'tea', name: 'Trà ấm', light: false, css: 'radial-gradient(circle at 72% 24%, rgba(244,63,94,.52), transparent 48%), linear-gradient(160deg, #1f1218, #2e1509, #0f172a)' },
+  { id: 'lumen', name: 'Đêm LŪMEN', light: false, css: 'radial-gradient(circle at 50% 82%, rgba(249,115,22,.42), transparent 48%), linear-gradient(180deg, #05070c, #0f172a, #1c1010)' },
+  { id: 'obsidian', name: 'Obsidian', light: false, css: 'radial-gradient(circle at 80% 16%, rgba(56,189,248,.22), transparent 44%), linear-gradient(180deg, #020307, #090b10)' },
+  { id: 'v_classic', name: 'Video hồ hoàng hôn', light: false, css: 'linear-gradient(180deg, #1b2a4a, #3d4d6e, #a67458, #1c283e)', video: 'classic' },
+  { id: 'v_terranova', name: 'Video Terranova', light: true, css: 'linear-gradient(180deg, #eef4fc, #f8fafc, #e2ebf7)', video: 'terranova', url: `${CDN}hf_20260816_125506_3a597378-ec85-4ebd-bd22-03b45508ac62.mp4` },
+  { id: 'v_consentinel', name: 'Video ConSentinel', light: false, css: 'linear-gradient(180deg, #130b24, #24123d, #0e172a)', video: 'consentinel', url: `${CDN}hf_20260912_105953_21ad8049-9088-4a00-bad3-aee6b5575a2b.mp4` },
+  { id: 'v_equilibrium', name: 'Video Equilibrium', light: false, css: 'linear-gradient(180deg, #07131a, #0d2230, #09111e)', video: 'equilibrium', url: `${CDN}hf_20260511_230229_7c9bc431-46cf-489a-948d-e8144d8eb5d4.mp4` },
+  { id: 'v_lumen', name: 'Video LŪMEN', light: false, css: 'linear-gradient(180deg, #060a14, #0f172a, #111827)', video: 'lumen', url: `${CDN}hf_20260813_115057_94c3699b-0fd1-4124-bcf3-3626bb8c1f77.mp4` },
+];
+
+export const wallpaperOf = (id) => LUMI_WALLPAPERS.find((w) => w.id === id) || LUMI_WALLPAPERS[0];
+
+export function lumiSettings(settings = {}) {
+  const look = LUMI_LOOKS.some((l) => l.id === settings.lumi_look) ? settings.lumi_look : 'light';
+  const wallpaper = wallpaperOf(settings.lumi_wallpaper);
+  // Kính lỏng để lộ hình nền nên chữ phải theo hình nền; hai màu còn lại có thẻ đặc.
+  const lightInk = look === 'light' || (look === 'liquid' && wallpaper.light);
+  return { look, wallpaper, lightInk };
+}
+
+const GREETINGS = {
+  morning: [
+    (n) => `Chào buổi sáng${n}, hôm nay mình bắt đầu từ việc nào trước?`,
+    (n) => `Chào buổi sáng${n}, bắt đầu ngày mới thật gọn nhé`,
+  ],
+  afternoon: [
+    (n) => `Buổi chiều vui vẻ nhé${n}, Lumi luôn sẵn sàng khi bạn cần.`,
+    (n) => `Chào buổi chiều${n}, mình tiếp tục việc nào?`,
+  ],
+  evening: [
+    (n) => `Chào buổi tối${n}, cần Lumi phụ việc gì không?`,
+    (n) => `Chào buổi tối${n}, làm nốt việc thật nhẹ nhàng nhé`,
+  ],
+  night: [
+    (n) => `Khuya rồi${n}, cần Lumi phụ nốt việc gì không?`,
+    (n) => `Đêm muộn rồi${n}, làm nhanh gọn rồi nghỉ ngơi nhé`,
+  ],
+};
+
+export const slotOf = (hour) => (hour >= 5 && hour < 12 ? 'morning' : hour >= 12 && hour < 18 ? 'afternoon' : hour >= 18 && hour < 22 ? 'evening' : 'night');
+
+export function useGreeting(name, seed) {
+  const [slot, setSlot] = useState(() => slotOf(new Date().getHours()));
+  useEffect(() => {
+    const id = setInterval(() => setSlot(slotOf(new Date().getHours())), 60000);
+    return () => clearInterval(id);
+  }, []);
+  const list = GREETINGS[slot];
+  const clean = String(name || '').trim();
+  return list[Math.abs(seed) % list.length](clean ? ` ${clean}` : '');
+}
+
+/** Gợi ý ở màn hình trống. Bấm vào chỉ điền ô nhập, chưa gửi, để còn sửa trước. */
+export const LUMI_SUGGESTIONS = {
+  chat: [
+    ['Lên kế hoạch hôm nay', 'Giúp mình lên kế hoạch cho hôm nay. Các việc cần làm: '],
+    ['Soạn email', 'Soạn giúp mình một email về việc '],
+    ['Tóm tắt văn bản', 'Tóm tắt ngắn gọn nội dung sau: '],
+  ],
+  agent: [
+    ['Tìm trên Chrome', 'Mở Chrome và tìm '],
+    ['Mở ứng dụng', 'Mở ứng dụng '],
+    ['Dọn thư mục Tải xuống', 'Sắp xếp các tệp trong thư mục Tải xuống theo loại tệp, không xóa tệp nào.'],
+  ],
+  image_gen: [
+    ['Hình nền máy tính', 'Hình nền máy tính tối giản, tông màu '],
+    ['Logo', 'Logo đơn giản cho '],
+    ['Ảnh sản phẩm', 'Ảnh chụp sản phẩm trên nền trắng: '],
+  ],
+  web_builder: [['Trang giới thiệu', 'Dựng trang giới thiệu cho '], ['Biểu mẫu đăng ký', 'Dựng trang có biểu mẫu đăng ký cho ']],
+  code_studio: [['Viết hàm Python', 'Viết hàm Python để '], ['Giải thích đoạn mã', 'Giải thích đoạn mã sau: ']],
+};

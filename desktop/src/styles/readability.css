@@ -156,11 +156,11 @@
 .modal .mini-btn.peach,
 .stage .modal .mini-btn.peach { color: #1a0d05 !important; }
 .settings-nav-group {
-  color: rgba(255, 255, 255, 0.66) !important;
+  color: rgb(var(--ink, 255 255 255) / 0.66) !important;
 }
 .modal .modal-head button,
 .modal .modal-close {
-  color: rgba(255, 255, 255, 0.82) !important;
+  color: rgb(var(--ink, 255 255 255) / 0.82) !important;
 }
 
 /* Canvas console placeholder text */
@@ -169,7 +169,7 @@
 /* Toast: always solid enough to read, wraps long provider errors */
 .toast {
   background: rgba(10, 14, 24, 0.92) !important;
-  color: #f8fafc !important;
+  color: var(--p-f8fafc, #f8fafc) !important;
   max-width: min(640px, calc(100vw - 48px));
   white-space: normal;
   line-height: 1.45;
@@ -190,7 +190,7 @@
   border-color: rgba(251, 188, 148, 0.70) !important;
 }
 .stage.theme-pack-classic .model-btn { color: #fff !important; }
-.stage .agent-tag.coord { color: #fff !important; background: rgba(37, 99, 235, 0.48) !important; }
+.stage .agent-tag.coord { color: rgb(var(--ink, 255 255 255)) !important; background: rgba(37, 99, 235, 0.48) !important; }
 .stage.theme-pack-studio_trio.theme-mode-chat .msg .agent-tag.coord,
 .stage.theme-pack-studio_trio.theme-mode-image_gen .msg .agent-tag.coord {
   color: #0F182F !important;
@@ -200,9 +200,9 @@
 .stage.theme-pack-classic .typing-timer { color: #fff !important; }
 
 /* Settings: small grey captions */
-.quota-kpi-sub { color: rgba(255, 255, 255, 0.80) !important; }
-.quota-day-num { color: rgba(255, 255, 255, 0.86) !important; }
-.modal .s-card > div:not([class]) { color: rgba(255, 255, 255, 0.86); }
-.quota-key-sub { color: rgba(255, 255, 255, 0.80) !important; }
-.stage .modal .quota-kpi-sub { color: rgba(255, 255, 255, 0.86) !important; }
+.quota-kpi-sub { color: rgb(var(--ink, 255 255 255) / 0.80) !important; }
+.quota-day-num { color: rgb(var(--ink, 255 255 255) / 0.86) !important; }
+.modal .s-card > div:not([class]) { color: rgb(var(--ink, 255 255 255) / 0.86); }
+.quota-key-sub { color: rgb(var(--ink, 255 255 255) / 0.80) !important; }
+.stage .modal .quota-kpi-sub { color: rgb(var(--ink, 255 255 255) / 0.86) !important; }
 .stage.theme-pack-classic .agent-to { color: rgba(255, 255, 255, 0.92) !important; }
