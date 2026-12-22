@@ -22,6 +22,13 @@ function fmtSize(n) {
   return `${(n / 1024 ** 3).toFixed(2)} GB`;
 }
 
+/** Tệp điện thoại gửi cho nhau đi qua PC: ghi rõ từ máy nào sang máy nào. */
+function doneText(t, inbound) {
+  if (!inbound) return t.from_name ? `Đã chuyển từ ${t.from_name} sang ${t.device}` : `Đã gửi tới ${t.device}`;
+  if (t.path) return `Đã nhận từ ${t.device}`;
+  return `${t.device} gửi cho ${(t.relay_to || []).join(', ')}`;
+}
+
 function stateText(t) {
   const inbound = t.direction === 'in';
   switch (t.state) {
@@ -30,7 +37,7 @@ function stateText(t) {
     case 'saving':
       return 'Điện thoại đang lưu...';
     case 'done':
-      return `${fmtSize(t.size)} · ${inbound ? `Đã nhận từ ${t.device}` : `Đã gửi tới ${t.device}`}`;
+      return `${fmtSize(t.size)} · ${doneText(t, inbound)}`;
     case 'error':
       return t.error || 'Lỗi';
     case 'canceled':
@@ -281,7 +288,7 @@ export default function MobileFilesCard({ clients = [] }) {
                     <X size={12} />
                   </button>
                 )}
-                {t.state === 'done' && t.direction === 'in' && (
+                {t.state === 'done' && t.direction === 'in' && t.path && (
                   <button className="mini-btn" onClick={() => run(() => window.glassElectron?.openPath?.(t.path))}>
                     Xem
                   </button>

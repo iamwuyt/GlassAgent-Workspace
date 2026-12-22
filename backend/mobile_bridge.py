@@ -1,4 +1,4 @@
-"""Cầu nối LAN giữa GlassAgent Desktop và app GlassAgent Android.
+"""Cầu nối LAN giữa GlassAgent Desktop và app GlassAgent trên Android, iPhone.
 
 App Android (bridge/PcLanWebSocketClient.kt) quét mã QR chứa
 {"host", "port", "token", "pcName"} rồi mở ws://host:port/mobile-bridge.
@@ -12,6 +12,9 @@ PC -> Android: auth_ok, auth_error, ping, pong, clipboard_sync, skill_sync,
 
 Ảnh/video đi qua HTTP /files/* trên cùng cổng này (xem file_transfer.py).
 
+Giao thức v2: nhiều máy cùng nối và ra lệnh cho nhau qua PC (mobile_hub.py), cùng nội dung được
+mở thêm ở cổng+2 qua TLS (mobile_tls.py). API key chỉ đi qua TLS.
+
 Server này chạy riêng trên 0.0.0.0:3777 (mặc định) để điện thoại trong
 cùng mạng Wi-Fi gọi được. API nội bộ ở 127.0.0.1:8765 vẫn chỉ nghe localhost.
 """
@@ -19,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import io
 import ipaddress
 import json
@@ -28,14 +32,18 @@ import socket
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from file_transfer import FileTransfers
+from mobile_hub import ALL, KNOWN_CAPS, PC_ID, Hub, cmd_id
+from mobile_tls import TlsIdentity, ensure_identity
 
 EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
-StartAgentFn = Callable[[str], Awaitable[Dict[str, Any]]]
+StatusFn = Callable[[str, str], Awaitable[None]]  # (state, message) của cmd_status
+StartAgentFn = Callable[[str, Optional[StatusFn]], Awaitable[Dict[str, Any]]]
+PlaybookPromptFn = Callable[[str], Optional[str]]
 SkillHandlerFn = Callable[[Dict[str, Any]], Any]
 HelloFramesFn = Callable[[], List[Dict[str, Any]]]
 KeyExportFn = Callable[[], List[Dict[str, Any]]]
@@ -48,6 +56,9 @@ CLIPBOARD_POLL_SEC = 1.0
 MAX_CLIPBOARD_CHARS = 100_000
 MAX_CAMERA_B64 = 4 * 1024 * 1024
 KEY_SYNC_TIMEOUT_SEC = 15.0
+SEND_TIMEOUT_SEC = 8.0
+CLOSE_REPLACED = 4409
+INSECURE_KEYS = "Kết nối này chưa mã hóa nên không gửi API key. Hãy cập nhật app GlassAgent trên điện thoại rồi kết nối lại."
 
 # Loại gói tin PC được phép chủ động gửi xuống điện thoại qua API nội bộ.
 OUTBOUND_TYPES = {"clipboard_sync", "skill_sync", "agent_dispatch", "file_push", "playbook_list"}
@@ -61,11 +72,15 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "accept_voice_agent": True,
     "receive_files": True,
     "receive_dir": "",  # nơi lưu ảnh/video từ điện thoại; để trống = Downloads/GlassAgent
+    "allow_relay": True,  # các điện thoại ra lệnh, gửi tệp, clipboard, key cho nhau qua PC
 }
 
 
-def _frame(msg_type: str, payload: Optional[Dict[str, Any]] = None) -> str:
-    return json.dumps({"type": msg_type, "payload": payload or {}}, ensure_ascii=False)
+def _frame(msg_type: str, payload: Optional[Dict[str, Any]] = None, sender: Optional[Tuple[str, str]] = None) -> str:
+    frame: Dict[str, Any] = {"type": msg_type, "payload": payload or {}}
+    if sender:
+        frame["from"], frame["fromName"] = sender
+    return json.dumps(frame, ensure_ascii=False)
 
 
 def list_lan_ipv4() -> List[str]:
@@ -126,11 +141,16 @@ def make_qr_svg(text: str) -> str:
         return ""
 
 
+def _clip_ok(p: Dict[str, Any]) -> bool:
+    text = p.get("text")
+    return p.get("source") != "pc" and isinstance(text, str) and 0 < len(text) <= MAX_CLIPBOARD_CHARS
+
+
 class _BridgeServer:
     """uvicorn.Server không chiếm tín hiệu Ctrl+C của server chính."""
 
     @staticmethod
-    def build(app: FastAPI, host: str, port: int):
+    def build(app: FastAPI, host: str, port: int, tls: Optional[TlsIdentity] = None):
         import uvicorn
 
         class _Server(uvicorn.Server):
@@ -141,7 +161,11 @@ class _BridgeServer:
             def capture_signals(self):  # uvicorn mới
                 yield
 
-        config = uvicorn.Config(app, host=host, port=port, log_config=None, lifespan="off", ws_max_size=16 * 1024 * 1024)
+        config = uvicorn.Config(
+            app, host=host, port=port, log_config=None, lifespan="off", ws_max_size=16 * 1024 * 1024,
+            proxy_headers=False,  # scheme phải đúng là của kết nối thật, không theo header X-Forwarded-Proto
+            ssl_certfile=tls.cert_file if tls else None, ssl_keyfile=tls.key_file if tls else None,
+        )
         return _Server(config)
 
 
@@ -168,6 +192,8 @@ class _DiscoveryProtocol(asyncio.DatagramProtocol):
             "hosts": list_lan_ipv4(),
             "needsToken": True,
         }
+        if self.bridge.tls_port:
+            reply["tlsPort"] = self.bridge.tls_port
         try:
             self.transport.sendto(json.dumps(reply, ensure_ascii=False).encode("utf-8"), addr)
         except Exception:
@@ -176,10 +202,17 @@ class _DiscoveryProtocol(asyncio.DatagramProtocol):
 
 class MobileClient:
     def __init__(self, ws: WebSocket, info: Dict[str, Any], remote: str) -> None:
-        self.id = uuid.uuid4().hex[:10]
+        # Máy v2 gửi deviceKey cố định nên id giữ nguyên qua các lần kết nối lại.
+        key = str(info.get("deviceKey") or "")
+        self.id = hashlib.sha256(key.encode("utf-8")).hexdigest()[:10] if 8 <= len(key) <= 128 else uuid.uuid4().hex[:10]
         self.ws = ws
-        self.device_name = str(info.get("deviceName") or "Android")[:80]
-        self.android_version = str(info.get("androidVersion") or "")[:20]
+        self.platform = "ios" if info.get("platform") == "ios" else "android"
+        self.device_name = str(info.get("deviceName") or ("iPhone" if self.platform == "ios" else "Android"))[:80]
+        self.android_version = str(info.get("osVersion") or info.get("androidVersion") or "")[:20]
+        self.proto = 2 if isinstance(info.get("proto"), int) and info["proto"] >= 2 else 1
+        caps = info.get("caps") if self.proto >= 2 else None
+        self.caps = [c for c in caps if isinstance(c, str) and c in KNOWN_CAPS] if isinstance(caps, list) else []
+        self.secure = getattr(ws, "url", None) is not None and ws.url.scheme == "wss"
         self.screen_ratio = info.get("screenRatio")
         self.remote = remote
         self.connected_at = time.time()
@@ -187,13 +220,24 @@ class MobileClient:
         self.latency_ms: Optional[int] = None
         self.send_lock = asyncio.Lock()
 
-    async def send(self, msg_type: str, payload: Optional[Dict[str, Any]] = None) -> bool:
+    async def send(self, msg_type: str, payload: Optional[Dict[str, Any]] = None, sender: Optional[Tuple[str, str]] = None) -> bool:
+        """[sender] = (id, tên) của máy gửi khi PC chuyển tiếp. Máy treo không được giữ chân các máy khác."""
         try:
-            async with self.send_lock:
-                await self.ws.send_text(_frame(msg_type, payload))
+            await asyncio.wait_for(self._send(_frame(msg_type, payload, sender)), SEND_TIMEOUT_SEC)
             return True
         except Exception:
             return False
+
+    async def _send(self, text: str) -> None:
+        async with self.send_lock:
+            await self.ws.send_text(text)
+
+    def peer(self) -> Dict[str, Any]:
+        """Thông tin máy này cho các máy khác (gói peer_list)."""
+        return {
+            "id": self.id, "name": self.device_name, "platform": self.platform, "osVersion": self.android_version,
+            "caps": self.caps, "proto": self.proto, "secure": self.secure,
+        }
 
     def public(self) -> Dict[str, Any]:
         return {
@@ -205,6 +249,10 @@ class MobileClient:
             "connected_at": self.connected_at,
             "last_seen": self.last_seen,
             "latency_ms": self.latency_ms,
+            "platform": self.platform,
+            "proto": self.proto,
+            "caps": self.caps,
+            "secure": self.secure,
         }
 
 
@@ -218,6 +266,7 @@ class MobileBridge:
         hello_frames: Optional[HelloFramesFn] = None,
         key_export: Optional[KeyExportFn] = None,
         key_import: Optional[KeyImportFn] = None,
+        playbook_prompt: Optional[PlaybookPromptFn] = None,
     ) -> None:
         self.data_dir = Path(data_dir)
         self.emit = emit
@@ -226,6 +275,7 @@ class MobileBridge:
         self.hello_frames = hello_frames
         self.key_export = key_export
         self.key_import = key_import
+        self.playbook_prompt = playbook_prompt
         # Yêu cầu lấy key đang chờ điện thoại trả lời (theo id điện thoại).
         self._key_waiters: Dict[str, asyncio.Future] = {}
         self.settings_file = self.data_dir / "mobile_bridge.json"
@@ -242,7 +292,13 @@ class MobileBridge:
         self._discovery = None
         self._last_clip_text: Optional[str] = None
         self.latest_camera: Optional[Dict[str, Any]] = None
+        self._background: Set[asyncio.Task] = set()
         self._last_camera_emit = 0.0
+        self.tls: Optional[TlsIdentity] = None
+        self.tls_error = ""
+        self._tls_server = None
+        self._tls_task: Optional[asyncio.Task] = None
+        self.hub = Hub(self)
         self.files = FileTransfers(self)
         self.app = self._build_app()
 
@@ -280,6 +336,11 @@ class MobileBridge:
             p = DEFAULT_PORT
         return p if 1 <= p <= 65535 else DEFAULT_PORT
 
+    @property
+    def tls_port(self) -> Optional[int]:
+        """Cổng TLS đang mở; None nếu không mở được."""
+        return self.port + 2 if self._tls_server is not None else None
+
     def pc_name(self) -> str:
         name = str(self.settings.get("pc_name") or "").strip()
         return name or socket.gethostname() or "GlassAgent PC"
@@ -290,9 +351,12 @@ class MobileBridge:
         if not host or host not in hosts:
             host = hosts[0] if hosts else ""
         # "hosts" giống Xender: điện thoại thử lần lượt mọi IP của PC (Wi-Fi, LAN dây, hotspot).
-        qr = {"host": host, "port": self.port, "token": self.token, "pcName": self.pc_name(), "hosts": hosts}
+        qr = {"host": host, "port": self.port, "token": self.token, "pcName": self.pc_name(), "hosts": hosts, **self.tls_info()}
         qr_json = json.dumps(qr, ensure_ascii=False, separators=(",", ":"))
         return {"hosts": hosts, "host": host, "qr": qr, "qr_json": qr_json, "qr_svg": make_qr_svg(qr_json) if host else ""}
+
+    def tls_info(self) -> Dict[str, Any]:
+        return {"tlsPort": self.tls_port, "fp": self.tls.fingerprint} if self.tls and self.tls_port else {}
 
     def status(self) -> Dict[str, Any]:
         pub = {k: v for k, v in self.settings.items()}
@@ -301,6 +365,8 @@ class MobileBridge:
             "error": self.error,
             "discovery_port": self.port + 1 if self._discovery is not None else None,
             "port": self.port,
+            "tls_port": self.tls_port,
+            "tls_error": self.tls_error,
             "pc_name": self.pc_name(),
             "settings": pub,
             "clients": [c.public() for c in self.clients.values()],
@@ -320,6 +386,7 @@ class MobileBridge:
             if self.settings.get("enabled"):
                 await self.start()
         await self._emit_status()
+        await self.hub.send_peers()
         return self.status()
 
     async def regenerate_token(self) -> Dict[str, Any]:
@@ -337,6 +404,7 @@ class MobileBridge:
         if self.running or not self.settings.get("enabled"):
             return
         self.error = ""
+        self.files.clean_relay_dir()
         # Thử bind trước để báo lỗi rõ ràng khi cổng đã bị chiếm.
         try:
             probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -348,6 +416,7 @@ class MobileBridge:
             return
         self._server = _BridgeServer.build(self.app, "0.0.0.0", self.port)
         self._server_task = asyncio.create_task(self._serve())
+        await self._start_tls()
         self._clip_task = asyncio.create_task(self._clipboard_loop())
         self.running = True
         try:
@@ -357,6 +426,31 @@ class MobileBridge:
             )
         except Exception:
             self._discovery = None  # tìm tự động là tuỳ chọn; QR vẫn dùng được
+
+    async def _start_tls(self) -> None:
+        """Mở thêm cổng TLS; lỗi thì app cũ vẫn dùng được cổng thường, chỉ không gửi được API key."""
+        self.tls_error = ""
+        port = self.port + 2
+        try:
+            self.tls = await asyncio.to_thread(ensure_identity, self.data_dir)
+            with contextlib.closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as probe:
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                probe.bind(("0.0.0.0", port))
+            self._tls_server = _BridgeServer.build(self.app, "0.0.0.0", port, self.tls)
+        except Exception as exc:
+            self.tls_error = f"Không mở được kết nối mã hóa ở cổng {port}: {exc}"
+            return
+        self._tls_task = asyncio.create_task(self._serve_tls(self._tls_server))
+
+    async def _serve_tls(self, server: Any) -> None:
+        try:
+            await server.serve()
+        except BaseException as exc:
+            if not isinstance(exc, asyncio.CancelledError):
+                self.tls_error = f"Kết nối mã hóa dừng: {exc}"
+        finally:
+            if self._tls_server is server:
+                self._tls_server = None
 
     async def _serve(self) -> None:
         try:
@@ -380,13 +474,15 @@ class MobileBridge:
             with contextlib.suppress(Exception):
                 self._discovery.close()
             self._discovery = None
-        if self._server is not None:
-            self._server.should_exit = True
-        if self._server_task:
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(self._server_task, timeout=5)
-        self._server = None
-        self._server_task = None
+        for server in (self._server, self._tls_server):
+            if server is not None:
+                server.should_exit = True
+        for task in (self._server_task, self._tls_task):
+            if task:
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(task, timeout=5)
+        self._server = self._tls_server = None
+        self._server_task = self._tls_task = None
         self.running = False
 
     # ---------- gửi xuống điện thoại ----------
@@ -398,11 +494,12 @@ class MobileBridge:
             return 0
         if msg_type in ("clipboard_sync", "skill_sync", "playbook_list"):
             payload = {**payload, "source": payload.get("source") or "pc"}
-        sent = 0
-        for c in targets:
-            if await c.send(msg_type, payload):
-                sent += 1
-        return sent
+        elif msg_type == "agent_dispatch":
+            payload = {**payload, "cmdId": payload.get("cmdId") or uuid.uuid4().hex}
+        # Chỉ gửi cho máy làm được: iPhone không có Kĩ Năng auto click.
+        need = {"agent_dispatch": "skills" if payload.get("skillId") else "agent", "skill_sync": "skills"}.get(msg_type)
+        targets = [c for c in targets if not need or c.proto < 2 or need in c.caps]
+        return sum(await asyncio.gather(*(c.send(msg_type, payload) for c in targets)))
 
     # ---------- đồng bộ API key ----------
     async def request_keys(self, device_id: Optional[str] = None, timeout: float = KEY_SYNC_TIMEOUT_SEC) -> Dict[str, Any]:
@@ -412,9 +509,12 @@ class MobileBridge:
         if device_id:
             client = self.clients.get(device_id)
         else:
-            client = next(iter(self.clients.values()), None)
+            ready = [c for c in self.clients.values() if c.secure and "keys" in c.caps]
+            client = next(iter(ready or self.clients.values()), None)
         if client is None:
             return {"ok": False, "error": "Chưa có điện thoại nào kết nối."}
+        if not client.secure:
+            return {"ok": False, "error": INSECURE_KEYS}
         old = self._key_waiters.pop(client.id, None)
         if old and not old.done():
             old.cancel()
@@ -524,8 +624,12 @@ class MobileBridge:
             return
 
         client = MobileClient(ws, payload, remote)
+        old = self.clients.get(client.id)
         self.clients[client.id] = client
-        await client.send("auth_ok", {"pcName": self.pc_name(), "deviceId": client.id, "serverTime": int(time.time() * 1000)})
+        if old:
+            # Máy cũ rớt mạng chưa kịp báo: thay ngay, đóng ở nền vì đường truyền cũ có thể đã chết.
+            self._spawn(self._close_replaced(old))
+        await client.send("auth_ok", self._auth_ok(client))
         if self.hello_frames:
             # Gói gửi ngay sau khi ghép nối, ví dụ danh sách quy trình PC (playbook_list).
             try:
@@ -535,6 +639,8 @@ class MobileBridge:
             for f in frames or []:
                 if isinstance(f, dict) and f.get("type") in OUTBOUND_TYPES:
                     await client.send(str(f["type"]), f.get("payload") or {})
+        await self.hub.send_peers()
+        await self.hub.flush_status(client)
         await self._emit_log(f"Đã ghép nối {client.device_name} ({remote})")
         await self._emit_status()
         ping_task = asyncio.create_task(self._server_ping(client))
@@ -549,13 +655,24 @@ class MobileBridge:
                 if not isinstance(data, dict):
                     continue
                 p = data.get("payload")
-                await self._dispatch(client, str(data.get("type") or ""), p if isinstance(p, dict) else {})
+                p = p if isinstance(p, dict) else {}
+                kind, to = str(data.get("type") or ""), str(data.get("to") or "")
+                if to in ("", PC_ID) or (to == ALL and kind == "clipboard_sync"):
+                    await self._dispatch(client, kind, p)
+                    if kind == "clipboard_sync" and to != PC_ID and self.settings.get("sync_clipboard") and _clip_ok(p):
+                        await self.hub.share_clipboard(client, p)
+                else:
+                    await self.hub.route(client, kind, to, p)
+                    if to == ALL and kind == "agent_dispatch":
+                        await self._dispatch(client, kind, p)
         except WebSocketDisconnect:
             pass
         except Exception:
             pass
         finally:
             ping_task.cancel()
+            if self.clients.get(client.id) is not client:
+                return  # đã có kết nối mới của cùng máy
             self.clients.pop(client.id, None)
             waiter = self._key_waiters.pop(client.id, None)
             if waiter is not None and not waiter.done():
@@ -563,6 +680,23 @@ class MobileBridge:
             await self.files.on_disconnect(client.id)
             await self._emit_log(f"{client.device_name} đã ngắt kết nối")
             await self._emit_status()
+            await self.hub.send_peers()
+
+    def _auth_ok(self, client: MobileClient) -> Dict[str, Any]:
+        return {
+            "pcName": self.pc_name(), "deviceId": client.id, "serverTime": int(time.time() * 1000),
+            "proto": 2, "secure": client.secure, **self.tls_info(),
+        }
+
+    @staticmethod
+    async def _close_replaced(old: MobileClient) -> None:
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(old.ws.close(code=CLOSE_REPLACED), timeout=5)
+
+    def _spawn(self, coro: Any) -> None:
+        task = asyncio.create_task(coro)
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
 
     async def _server_ping(self, client: MobileClient) -> None:
         try:
@@ -587,12 +721,13 @@ class MobileBridge:
                 ts = 0
             if ts > 0:
                 client.latency_ms = max(1, int(time.time() * 1000) - ts)
+                self.hub.on_pong(client, ts)
         elif msg_type == "clipboard_sync":
             if p.get("source", "android") == "pc":
                 return
-            text = str(p.get("text") or "")
-            if not text or len(text) > MAX_CLIPBOARD_CHARS:
+            if not _clip_ok(p):
                 return
+            text = str(p["text"])
             applied = False
             if self.settings.get("sync_clipboard"):
                 self._last_clip_text = text  # tránh đẩy ngược lại điện thoại
@@ -602,10 +737,26 @@ class MobileBridge:
             transcript = str(p.get("transcript") or "").strip()
             if not transcript:
                 return
-            started: Dict[str, Any] = {"ok": False, "reason": "Đang tắt nhận lệnh giọng nói từ điện thoại"}
-            if p.get("target", "agent") == "agent" and self.settings.get("accept_voice_agent") and self.start_agent:
-                started = await self.start_agent(transcript)
-            await self.emit({"type": "mobile_voice", "device": client.device_name, "transcript": transcript, "started": started})
+            if p.get("target", "agent") == "agent":
+                await self._run_command(client, transcript, p)
+        elif msg_type == "agent_dispatch":
+            # Lệnh v2 cho PC: câu lệnh, hoặc id quy trình trong playbook_list.
+            prompt = str(p.get("prompt") or "").strip()
+            if p.get("playbookId"):
+                prompt = (self.playbook_prompt(str(p["playbookId"])) if self.playbook_prompt else None) or ""
+                if not prompt:
+                    await self.hub.send_status(client.id, {**p, "state": "rejected", "message": "PC không còn quy trình này."})
+                    return
+            if prompt:
+                await self._run_command(client, prompt, p)
+            else:
+                await self.hub.send_status(client.id, {**p, "state": "rejected", "message": "Lệnh trống."})
+        elif msg_type == "cmd_status":
+            # Kết quả lệnh do chính PC gửi xuống điện thoại.
+            await self.emit({
+                "type": "mobile_cmd_status", "device": client.device_name, "device_id": client.id,
+                "cmd_id": cmd_id(p), "state": str(p.get("state") or ""), "message": str(p.get("message") or "")[:2000],
+            })
         elif msg_type == "remote_camera_frame":
             b64 = str(p.get("jpegBase64") or "")
             if not b64 or len(b64) > MAX_CAMERA_B64:
@@ -631,6 +782,9 @@ class MobileBridge:
             if not self.key_export:
                 await client.send("key_sync", {"source": "pc", "refused": True, "message": "PC chưa hỗ trợ đồng bộ key."})
                 return
+            if not client.secure:
+                await client.send("key_sync", {"source": "pc", "refused": True, "message": INSECURE_KEYS})
+                return
             try:
                 keys = self.key_export()
             except Exception:
@@ -645,4 +799,20 @@ class MobileBridge:
             if fut is not None and not fut.done():
                 fut.set_result(p)
         elif msg_type == "auth_hello":
-            await client.send("auth_ok", {"pcName": self.pc_name(), "deviceId": client.id})
+            await client.send("auth_ok", self._auth_ok(client))
+
+    async def _run_command(self, client: MobileClient, prompt: str, p: Dict[str, Any]) -> None:
+        """Chạy Agent PC theo lệnh từ điện thoại; có cmdId thì báo lại tiến độ và câu trả lời cuối."""
+        on_status: Optional[StatusFn] = None
+        cid, requester = cmd_id(p), client.id
+        if cid:
+            async def on_status(state: str, message: str = "") -> None:
+                await self.hub.send_status(requester, {"cmdId": cid, "state": state, "message": message})
+
+        started: Dict[str, Any] = {"ok": False, "reason": "PC đang tắt nhận lệnh từ điện thoại"}
+        if self.settings.get("accept_voice_agent") and self.start_agent:
+            started = await self.start_agent(prompt, on_status)
+        if on_status and not started.get("ok"):
+            await on_status("rejected", str(started.get("reason") or "PC không nhận lệnh"))
+        await self.emit({"type": "mobile_voice", "device": client.device_name, "transcript": prompt, "started": started})
+

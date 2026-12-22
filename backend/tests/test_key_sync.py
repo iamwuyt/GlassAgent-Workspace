@@ -1,6 +1,7 @@
 """Đồng bộ API key PC ⇄ điện thoại: chỉ thêm key chưa có, trùng bỏ qua, đã có giữ nguyên."""
 import asyncio
 import json
+from types import SimpleNamespace
 
 from config_store import ConfigStore
 
@@ -9,6 +10,8 @@ from mobile_bridge import MobileBridge, MobileClient
 
 
 class FakeWs:
+    url = SimpleNamespace(scheme="wss")  # API key chỉ đi qua kết nối TLS
+
     def __init__(self):
         self.sent = []
 

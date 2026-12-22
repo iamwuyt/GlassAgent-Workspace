@@ -1,4 +1,6 @@
-# Giao thức Mobile Bridge PC ⇄ Android (v1, bản chi tiết)
+# Giao thức Mobile Bridge PC ⇄ Android, iPhone
+
+> **Bản v2 (nhiều máy, mã hóa, trả kết quả lệnh, tự nối lại): đọc [mục 7](#7-giao-thức-v2-nhiều-máy-nối-chéo-iphone-android-pc-cùng-lúc).** Mục 1 đến 6 là nền v1, chỗ nào khác thì theo mục 7.
 
 Tài liệu mô tả mọi gói tin trao đổi giữa **GlassAgent Desktop (PC)** và **GlassAgent Android** qua mạng LAN. Nguồn đối chiếu:
 
@@ -363,8 +365,6 @@ Ví dụ:
 }}}
 ```
 
-`skill.rounds` (int, 0..500, mặc định 1): số lượt mỗi lần chạy trên điện thoại, `0` = lặp theo mục Thời lượng chạy. PC chỉ giữ nguyên trường này. Khi nhận `skill_sync` cho Kĩ Năng đã có, điện thoại giữ `rounds` của mình.
-
 Tệp `.json` xuất/nhập tay có thêm vỏ ngoài `{"schemaVersion":"1.0","exportedAt":"2026-12-18T03:00:00Z","sourceDevice":"GlassAgent-Android|GlassAgent-Desktop","skill":{...}}`. Qua WebSocket, vỏ này không cần. PC chỉ xuất được tệp này cho playbook có `platform:"android"`.
 
 ### 4.9. `agent_dispatch` — PC → Android
@@ -394,8 +394,7 @@ Tệp `.json` xuất/nhập tay có thêm vỏ ngoài `{"schemaVersion":"1.0","e
 
 - Android bỏ qua gói nếu tắt "Điều khiển LAN" hoặc "Nhận lệnh Agent" (mặc định cả hai bật).
 - `loopConfig` / `smartStop` **ghi đè vĩnh viễn** cài đặt trên điện thoại, không chỉ cho lần chạy này.
-- Điện thoại đang bận thì lệnh mới vào hàng chờ và chạy sau khi việc hiện tại xong, không cắt ngang. Bấm Dừng trên điện thoại bỏ cả hàng chờ.
-- Số lượt khi chạy Kĩ Năng: có `loopConfig` → lặp theo `loopConfig`; không có mà `smartStop.targetLimit` > 0 → đúng số lượt đó; không có cả hai → theo `rounds` của Kĩ Năng trên điện thoại (mặc định 1).
+- Lệnh mới dừng lệnh đang chạy rồi chạy lệnh mới.
 - Không có gói trả kết quả về PC.
 - PC hiện có ô nhập trên giao diện, gửi chỉ `{"prompt": "..."}`; các trường khác gửi được qua `POST /api/mobile/send`.
 
@@ -514,3 +513,173 @@ Không đi qua mạng LAN, chỉ để giao diện PC điều khiển cầu nố
 | 7 | Không có gói báo trạng thái Agent điện thoại về PC | PC không biết lệnh chạy xong chưa | thêm `agent_status {state, title, roundsDone}` |
 | 8 | Đồng bộ API Key (có trong spec) chưa có gói | — | cần thiết kế mã hoá trước khi làm |
 | 9 | Chạy playbook PC từ điện thoại dựa vào khớp `title` chính xác | đổi tên playbook mà điện thoại chưa nhận danh sách mới thì lệnh không chạy | PR P#5 đã gửi lại danh sách khi lưu/xoá; về sau có thể thêm gói `run_playbook {id}` |
+
+---
+
+## 7. Giao thức v2: nhiều máy nối chéo (iPhone, Android, PC cùng lúc)
+
+Chốt 22/12/2026. Bổ sung lên v1, không bỏ gói nào: máy v1 vẫn kết nối và dùng được như cũ.
+
+**Mô hình:** PC là trung tâm. Mọi điện thoại (Android, iPhone, không giới hạn số máy) mở **một** kết nối tới PC. Muốn nói với máy khác thì gửi cho PC kèm `to`, PC chuyển tiếp. Vì vậy điện thoại với điện thoại chỉ nối được khi **PC đang mở**. Mỗi máy vẫn tự chạy việc của mình, máy khác chỉ ra lệnh.
+
+### 7.1. Cổng và mã hóa (TLS, ghim chứng chỉ)
+
+| Cổng | Dùng cho |
+| --- | --- |
+| `port` (3777) | `ws://` và `http://` như v1, cho app cũ |
+| `port+1` (3778) | UDP tìm PC, trả lời cả gói broadcast lẫn unicast |
+| `tlsPort` = `port+2` (3779) | `wss://<ip>:<tlsPort>/mobile-bridge` và `https://<ip>:<tlsPort>/files/*`, cùng nội dung với cổng 3777 |
+
+PC tự tạo một chứng chỉ (EC P-256, tự ký) và giữ nguyên qua các lần mở app. QR có thêm hai trường:
+
+```json
+{"host":"192.168.1.42","port":3777,"token":"...","pcName":"PC","hosts":["192.168.1.42"],"tlsPort":3779,"fp":"<43 ký tự>"}
+```
+
+`fp` = base64url **không** có `=` của SHA-256 trên chứng chỉ lá dạng DER.
+
+**Máy khách v2 phải:**
+1. Có `fp` thì chỉ mở `wss://`/`https://` ở `tlsPort`, so SHA-256 của chứng chỉ lá với `fp`, bỏ qua tên miền, hạn dùng và CA. **Không bao giờ** lùi về `ws://` khi đã có `fp`.
+2. Chứng chỉ khác `fp` ở một IP: coi như IP đó hỏng (có thể là máy khác), thử IP kế tiếp. Không gửi `auth_hello`.
+3. QR cũ không có `fp`: mở `ws://` như v1. Nếu `auth_ok` có `tlsPort` và `fp` thì lưu lại, đóng kết nối và nối lại ngay bằng `wss://`.
+4. `discover_reply` có thêm `tlsPort`, không có `fp` (gói UDP không đáng tin). Dùng `fp` đã lưu.
+
+**API key chỉ đi qua kết nối TLS.** Trên `ws://`, `key_sync_request` nhận `key_sync {refused:true, message}`. Máy khách cũng không được hỏi hay trả key khi đang ở `ws://`.
+
+iOS: xử lý `urlSession(_:didReceive:completionHandler:)` với `NSURLAuthenticationMethodServerTrust`, lấy chứng chỉ lá, so `fp`, đúng thì trả `.useCredential`; ATS cần mở cho mạng nội bộ. Không cần CryptoKit ngoài SHA-256.
+
+### 7.2. `auth_hello` và `auth_ok` bản v2
+
+```json
+{"type":"auth_hello","payload":{"token":"...","proto":2,"deviceKey":"3F2504E0-4F89-11D3-9A0C-0305E82C3301","platform":"ios","deviceName":"iPhone của Quýt","osVersion":"26.1","caps":["agent","files","keys","clipboard"]}}
+{"type":"auth_ok","payload":{"pcName":"PC","deviceId":"a1b2c3d4e5","serverTime":1766030000123,"proto":2,"secure":true,"tlsPort":3779,"fp":"..."}}
+```
+
+| Trường | Ý nghĩa |
+| --- | --- |
+| `proto` | `2`. Thiếu = máy v1 |
+| `deviceKey` | chuỗi 8 đến 128 ký tự, cố định theo máy. PC suy ra `deviceId` từ nó nên **`deviceId` giữ nguyên qua các lần kết nối lại** |
+| `platform` | `android` \| `ios`. Thiếu = `android` |
+| `osVersion` | thay cho `androidVersion` (vẫn đọc trường cũ) |
+| `caps` | việc máy này **nhận** được từ máy khác, xem bảng dưới |
+
+| `caps` | Nghĩa |
+| --- | --- |
+| `agent` | nhận `agent_dispatch` có `prompt` |
+| `skills` | có Kĩ Năng: trả lời `skill_list_request`, chạy `agent_dispatch.skillId` |
+| `files` | nhận ảnh, video |
+| `keys` | trả lời `key_sync_request` |
+| `clipboard` | nhận clipboard |
+
+Cùng `deviceKey` kết nối lần nữa: kết nối cũ bị đóng mã **`4409`**. Nhận `4409` trên kết nối đang dùng thì **không** tự nối lại.
+
+### 7.3. Danh sách máy: `peer_list` (PC → mọi máy)
+
+Gửi ngay sau `auth_ok` và mỗi khi có máy vào hoặc ra. Luôn là toàn bộ danh sách, không gồm chính máy nhận.
+
+```json
+{"type":"peer_list","payload":{"self":"a1b2c3d4e5","peers":[
+  {"id":"pc","name":"DESKTOP-QUYT","platform":"pc","caps":["agent","playbooks","files","keys","clipboard"],"proto":2,"secure":true},
+  {"id":"0f9e8d7c6b","name":"SM-S918B","platform":"android","osVersion":"16","caps":["agent","skills","files","keys","clipboard"],"proto":2,"secure":true}
+]}}
+```
+
+Máy v1 có `proto:1` và `caps:[]`: hiện được nhưng chưa chọn làm máy nhận được, cần cập nhật app.
+
+### 7.4. Gửi cho máy khác: `to`, `from`
+
+Hai trường nằm ở **vỏ gói**, cạnh `type`:
+
+```json
+{"type":"agent_dispatch","to":"0f9e8d7c6b","payload":{"cmdId":"c-1","prompt":"mở YouTube"}}
+{"type":"agent_dispatch","from":"a1b2c3d4e5","fromName":"iPhone của Quýt","payload":{"cmdId":"c-1","prompt":"mở YouTube"}}
+```
+
+- `to`: id trong `peer_list`, `"pc"`, hoặc `"all"` (mọi máy khác, gồm PC; chỉ cho `agent_dispatch` và `clipboard_sync`). Thiếu `to` = `"pc"`.
+- `from`, `fromName` do **PC điền**, máy gửi điền gì cũng bị bỏ. Gói của chính PC không có `from`.
+- Trả lời thì gửi `to` = `from` của gói nhận được; không có `from` thì không cần `to`.
+- PC chỉ chuyển: `agent_dispatch`, `cmd_status`, `clipboard_sync`, `key_sync_request`, `key_sync`, `skill_list_request`, `skill_list`.
+
+Không chuyển được thì máy gửi nhận:
+
+```json
+{"type":"route_error","payload":{"to":"0f9e8d7c6b","type":"agent_dispatch","cmdId":"c-1","code":"offline","message":"Máy nhận không còn kết nối."}}
+```
+
+`code`: `offline`, `outdated` (máy nhận còn v1), `unsupported` (thiếu `caps` hoặc loại gói không được chuyển), `insecure` (key qua kết nối không mã hóa), `disabled` (PC tắt chuyển tiếp). `message` hiện thẳng cho người dùng được.
+
+### 7.5. Ra lệnh và nhận kết quả: `agent_dispatch`, `cmd_status`
+
+Một gói lệnh dùng chung cho mọi máy nhận:
+
+| Máy nhận | `payload` |
+| --- | --- |
+| PC | `cmdId`, `prompt`, hoặc `playbookId` lấy từ `playbook_list` |
+| Android | `cmdId`, `prompt`, hoặc `skillId` lấy từ `skill_list` (và các trường cũ ở 4.9) |
+| iPhone | `cmdId`, `prompt` |
+
+`remote_voice_cmd` vẫn dùng được; có `cmdId` thì cũng được trả `cmd_status`.
+
+`cmdId` do máy gửi tự đặt (tối đa 64 ký tự, không trùng). Máy nhận trả:
+
+```json
+{"type":"cmd_status","to":"a1b2c3d4e5","payload":{"cmdId":"c-1","state":"done","message":"Giá vàng SJC hôm nay là ..."}}
+```
+
+| `state` | Nghĩa | Kết thúc |
+| --- | --- | --- |
+| `queued` | máy đang bận, đã xếp hàng | |
+| `running` | đã bắt đầu | |
+| `approval` | đang chờ duyệt trên máy chạy; `message` là việc cần duyệt | |
+| `done` | xong; `message` là câu trả lời cuối | ✅ |
+| `error` | lỗi hoặc bị dừng; `message` là lý do | ✅ |
+| `rejected` | không nhận lệnh (bận, tắt nhận lệnh, thiếu quyền) | ✅ |
+
+- `message` tối đa 4000 ký tự. Bỏ qua `state` lạ.
+- **Máy ra lệnh mất kết nối giữa chừng** (iPhone ra nền): PC giữ trạng thái **mới nhất** của từng lệnh trong 30 phút và gửi lại ngay sau `peer_list` khi máy đó nối lại. Có thể nhận trùng một trạng thái.
+
+### 7.6. Danh sách Kĩ Năng: `skill_list_request`, `skill_list`
+
+```json
+{"type":"skill_list_request","to":"0f9e8d7c6b","payload":{}}
+{"type":"skill_list","from":"0f9e8d7c6b","fromName":"SM-S918B","payload":{"skills":[{"id":"sk_1","name":"Điểm danh Shopee","trigger":"điểm danh shopee"}]}}
+```
+
+Quy trình của PC vẫn đến qua `playbook_list` (4.11) ngay sau khi kết nối.
+
+### 7.7. Ảnh, video sang máy khác
+
+`POST /files/upload?id=&name=&size=&to=<đích>`. `to` là `pc` (mặc định), một id, nhiều id cách nhau dấu phẩy, hoặc `all`. Chỉ tải lên **một lần**, PC phát cho từng máy.
+
+1. PC nhận đủ tệp, trả `{"ok":true,"name":"...","relayed":["0f9e8d7c6b"]}`. Không máy nhận nào hợp lệ → `409` kèm `error`.
+2. PC gửi `file_push` (4.10) cho từng máy nhận, có `from`, `fromName` ở vỏ gói. Máy nhận tải và báo `/files/status` như cũ.
+3. Khi một máy nhận xong hoặc lỗi, máy gửi được báo:
+
+```json
+{"type":"file_status","payload":{"id":"<id đã dùng khi upload>","to":"0f9e8d7c6b","toName":"SM-S918B","state":"done","message":""}}
+```
+
+`state`: `done`, `error`, `canceled`. PC xóa bản tạm sau khi mọi máy nhận đã xong; máy nhận lỗi còn 10 phút để tải lại. Tệp không gửi cho PC thì không lưu vào thư mục nhận của PC.
+
+### 7.8. API key và clipboard giữa các máy
+
+- **Key:** quy tắc 4.12 giữ nguyên, thêm `to`: bên bấm lấy key của **máy đã chọn**. Chỉ nhận `key_sync` có `from` đúng máy vừa hỏi. Cả hai máy phải nối TLS, nếu không nhận `route_error` `insecure`.
+- **Clipboard:** điện thoại gửi `clipboard_sync` không có `to` thì PC ghi vào clipboard của PC **và** chuyển cho mọi điện thoại khác (`source:"pc"` để app v1 cũng nhận, có `from`, `fromName`). Máy nào tự ghi vào clipboard hệ thống phải nhớ nội dung vừa nhận để không gửi ngược.
+
+### 7.9. Tự nối lại
+
+Khi rớt mà người dùng không bấm Ngắt: thử lại sau 1, 2, 4, 8, 15 rồi 30 giây, và ngay khi có mạng trở lại hoặc app vào tiền cảnh. Mỗi lần: các IP đã biết, rồi tìm qua UDP. Dừng hẳn khi: người dùng bấm Ngắt, mã `4401`, mã `4409`. Kết nối xong thì đặt lại về 1 giây.
+
+### 7.10. Mã đóng bổ sung
+
+| Mã | Khi nào | Tự nối lại? |
+| --- | --- | --- |
+| `4409` | cùng `deviceKey` vừa kết nối ở chỗ khác | không |
+| `1001` | PC tắt cầu nối hoặc đang khởi động lại | có |
+
+### 7.11. Dữ liệu mẫu
+
+| Đầu vào | Kết quả |
+| --- | --- |
+| `fp` của chuỗi byte ASCII `GlassAgent` (thay cho DER) | `Mxl0t6PBS2HtyDw2T9Ma0KhFbGJseEpVQuB54JrZcuY` |
+| `deviceId` từ `deviceKey` `3F2504E0-4F89-11D3-9A0C-0305E82C3301` | `4ce2fd6137` (10 ký tự đầu của SHA-256 hex; máy khách không cần tự tính, đọc từ `auth_ok`) |
