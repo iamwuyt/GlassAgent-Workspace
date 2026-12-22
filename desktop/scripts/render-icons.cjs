@@ -34,8 +34,8 @@ function toIco(images) {
   await page.waitForFunction(() => window.drawLumi);
 
   /** tile: 'round' bo góc, 'full' phủ kín (hệ điều hành tự cắt), null nền trong. ring: tỉ lệ vòng so với ô. */
-  const render = async (size, { tile = 'round', ring = 0.95, mono = false } = {}) => {
-    const url = await page.evaluate(([n, kind, k, white]) => {
+  const render = async (size, { tile = 'round', ring = 0.95, mono = false, eyes = 0 } = {}) => {
+    const url = await page.evaluate(([n, kind, k, white, eyes]) => {
       const canvas = (w) => Object.assign(document.createElement('canvas'), { width: w, height: w });
       const out = canvas(n);
       const ctx = out.getContext('2d');
@@ -51,7 +51,8 @@ function toIco(images) {
         ctx.fill();
       }
       const big = canvas(Math.max(1024, Math.round(n * k))); // vẽ to rồi thu nhỏ cho nét mảnh không bị vỡ
-      window.drawLumi(big.getContext('2d'), 0.9, { eyes: 0, glow: white ? 0 : 0.7 });
+      window.drawLumi(big.getContext('2d'), eyes ? 0.4 : 0.9, { // 0.4 giây là lúc mắt đang mở
+         eyes, glow: white ? 0 : 0.7 });
       if (white) {
         const c = big.getContext('2d');
         c.globalCompositeOperation = 'source-in';
@@ -62,7 +63,7 @@ function toIco(images) {
       const d = n * k;
       ctx.drawImage(big, (n - d) / 2, (n - d) / 2, d, d);
       return out.toDataURL('image/png');
-    }, [size, tile, ring, mono]);
+    }, [size, tile, ring, mono, eyes]);
     return Buffer.from(url.split(',')[1], 'base64');
   };
 
@@ -85,6 +86,7 @@ function toIco(images) {
     const res = 'app/src/main/res/drawable-nodpi/';
     save(phone, `${res}ic_launcher_ring.png`, await render(432, { tile: null, ring: 0.76 }));
     save(phone, `${res}ic_launcher_mono.png`, await render(432, { tile: null, ring: 0.76, mono: true }));
+    save(phone, `${res}widget_lumi.png`, await render(320, { tile: null, ring: 1, eyes: 1 })); // hình chờ và hình xem trước của widget
     // iPhone không nhận icon có kênh trong suốt; ảnh chụp trang thì không có kênh đó.
     const flat = await browser.newPage({ viewport: { width: 1024, height: 1024 } });
     await flat.setContent(`<body style="margin:0"><img src="data:image/png;base64,${(await render(1024, { tile: 'full', ring: 0.92 })).toString('base64')}">`);
