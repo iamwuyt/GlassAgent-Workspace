@@ -44,6 +44,7 @@ import Lumi from './lumi/Lumi';
 import { LumiBackdrop, LumiDock, LumiHome, LumiModeMenu, LumiPlusMenu } from './lumi/LumiParts';
 import Intro, { nextIntro } from './lumi/Intro';
 import ProblemCard from './lumi/ProblemCard';
+import { IDLE, desktopRunId, finished, isLive, reduceRun, syncRuns } from './runs.mjs';
 import Tour from './lumi/Tour';
 import { lumiSettings } from './lumi/looks';
 import { sound, soundOptions } from './lumi/sound';
@@ -172,7 +173,6 @@ export default function App() {
   const [headlineIdx, setHeadlineIdx] = useState(() => pickRandomHeadlineIdx(-1));
   const [chatSearch, setChatSearch] = useState(false);
   const [chatThinking, setChatThinking] = useState(false);
-  const [activeRunMode, setActiveRunMode] = useState('agent');
   const [activeArtifact, setActiveArtifact] = useState(null);
   const [attachedFile, setAttachedFile] = useState(null);
   const [refImages, setRefImages] = useState([]);
@@ -185,20 +185,15 @@ export default function App() {
   const [timePresetIdx, setTimePresetIdx] = useState(0);
   const [wsConnected, setWsConnected] = useState(false);
 
-  const [agentStatus, setAgentStatus] = useState('idle');
-  const [statusText, setStatusText] = useState('');
-  const [miniSteps, setMiniSteps] = useState([]);
-  const [activePhase, setActivePhase] = useState('');
-  const [phaseStartTs, setPhaseStartTs] = useState(0);
+  // Mỗi phiên một trạng thái chạy riêng, xem runs.mjs. runsRef luôn mới nhất để đọc trong hàm nhận sự kiện.
+  const [runs, setRuns] = useState({});
+  const runsRef = useRef({});
+  const activeIdRef = useRef(null);
+  const sessionsRef = useRef([]);
   const [phaseElapsedSec, setPhaseElapsedSec] = useState(0);
-  const [remainingSec, setRemainingSec] = useState(300);
-  const [pendingApproval, setPendingApproval] = useState(null);
-  const [quotaInfo, setQuotaInfo] = useState(null);
-  // Lỗi nguồn AI đang hiện trên thẻ của Lumi: { ...problem, paused, text }. paused = việc đang chờ, chưa hỏng.
-  const [problem, setProblem] = useState(null);
-  const problemRef = useRef(null);
+  const [trash, setTrash] = useState(null); // phiên vừa bấm xóa, còn hoàn tác được
   const isLumiRef = useRef(true);
-  const lastSentRef = useRef('');
+  const lastSentRef = useRef({});
 
   const [pillMode, setPillMode] = useState(false);
   const [pillTransition, setPillTransition] = useState('');
@@ -226,22 +221,58 @@ export default function App() {
   const fileInputRef = useRef(null);
   const composerRef = useRef(null);
   const lumiFlashTimerRef = useRef(null);
-  const runBrokenRef = useRef(false); // lượt chạy vừa bị dừng hoặc gặp lỗi
-  const runModeRef = useRef('agent');
   const phonesRef = useRef(0);
   const refInputRef = useRef(null);
   const classicVidRef = useRef(null);
   const dragDepthRef = useRef(0);
   const toastTimerRef = useRef(null);
   const pillModeRef = useRef(false);
-  useEffect(() => { setProblem((p) => (p?.paused ? p : null)); }, [activeSessionId]);
   const pillAnimTimerRef = useRef(null);
-  const runStartTsRef = useRef(0);
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) || null;
   const messages = activeSession?.messages || [];
   const hasMessages = messages.length > 0;
-  const isRunning = agentStatus === 'running' || agentStatus === 'waiting_approval' || agentStatus === 'paused_quota' || agentStatus === 'paused_user';
+  activeIdRef.current = activeSessionId;
+  sessionsRef.current = sessions;
+
+  // Thanh Mini-Bar nổi luôn nói về việc đang điều khiển máy tính, cửa sổ chính nói về phiên đang mở.
+  const runId = (pillMode && desktopRunId(runs)) || activeSessionId;
+  const run = runs[runId] || IDLE;
+  const { status: agentStatus, mode: activeRunMode, text: statusText, phase: activePhase, phaseTs: phaseStartTs, approval: pendingApproval, quota: quotaInfo, problem } = run;
+  const isRunning = isLive(run);
+
+  function setRun(sid, next) {
+    if (!sid) return;
+    runsRef.current = { ...runsRef.current, [sid]: next };
+    setRuns(runsRef.current);
+  }
+  const patchRun = (sid, patch) => setRun(sid, { ...(runsRef.current[sid] || IDLE), ...patch });
+  /** Sau khi chờ backend: lượt chạy có thể đã xong trong lúc chờ, khi đó giữ nguyên. */
+  const patchLive = (sid, patch) => { if (isLive(runsRef.current[sid])) patchRun(sid, patch); };
+  const titleOf = (sid) => sessionsRef.current.find((s) => s.id === sid)?.title || 'Một phiên khác';
+
+  function openSession(sid) {
+    activeIdRef.current = sid;
+    setActiveSessionId(sid);
+    if (runsRef.current[sid]?.unseen) patchRun(sid, { unseen: false });
+  }
+
+  /** Danh sách từ backend; phiên đang chạy giữ bản trên màn hình vì câu trả lời viết dở chưa được lưu. */
+  function takeSessions(list) {
+    setSessions((prev) => (list || []).map((s) => (isLive(runsRef.current[s.id]) && prev.find((x) => x.id === s.id)) || s));
+  }
+
+  /** Bỏ dấu "đang viết" của những tin còn dở khi lượt chạy đã kết thúc. */
+  function settleMessages(ids) {
+    setSessions((prev) => prev.map((s) => (
+      !ids.includes(s.id) || !(s.messages || []).some((m) => m.streaming) ? s : {
+        ...s,
+        messages: s.messages
+          .filter((m) => !(m.streaming && !String(m.content || '').trim()))
+          .map((m) => (m.streaming ? { ...m, streaming: false } : m)),
+      }
+    )));
+  }
 
   /** Nét mặt thoáng qua của Lumi, ví dụ cười khi xong việc. */
   function flashLumi(mood, ms) {
@@ -251,10 +282,14 @@ export default function App() {
   }
 
   /** Tiếng báo xong: việc càng dài thì đoạn kết càng dài. */
-  function playFinished() {
-    const sec = runStartTsRef.current ? (Date.now() - runStartTsRef.current) / 1000 : 0;
+  function playFinished(done) {
+    const sec = done.startTs ? (Date.now() - done.startTs) / 1000 : 0;
+    if (done.mode !== 'agent') {
+      sound.sfx('done');
+      return;
+    }
     sound.stopMusic();
-    if (runModeRef.current !== 'agent' || sec < 60) sound.sfx('done');
+    if (sec < 60) sound.sfx('done');
     else if (sec < 300) sound.sfx('celebrate_long');
     else sound.track('sunset');
   }
@@ -340,6 +375,13 @@ export default function App() {
   useEffect(() => {
     const sock = createAgentSocket(
       (evt) => {
+        const runSid = evt.session_id;
+        const before = runsRef.current[runSid] || IDLE;
+        const here = runSid === activeIdRef.current;
+        if (runSid && !evt.busy) {
+          const next = reduceRun(before, evt, Date.now());
+          if (next !== before) setRun(runSid, next);
+        }
         if (evt.type === 'agent_message') {
           const sid = evt.session_id;
           appendMessageToSession(sid, {
@@ -356,13 +398,12 @@ export default function App() {
             generated_image: evt.generated_image || null,
             ts: evt.ts || Date.now(),
           });
-          if (evt.artifact) {
+          if (evt.artifact && here) {
             setActiveArtifact(evt.artifact);
           }
           if (evt.generated_image) {
             refreshGallery();
           }
-          setStatusText(`${evt.agentName || 'Agent'}: ${(evt.content || '').slice(0, 64)}`);
         } else if (evt.type === 'message_stream_start' && evt.message) {
           const sid = evt.session_id;
           setSessions((prev) =>
@@ -419,136 +460,54 @@ export default function App() {
               };
             })
           );
-          if (evt.message.artifact) {
+          if (evt.message.artifact && here) {
             setActiveArtifact(evt.message.artifact);
           }
-          setStatusText(`${evt.message.agentName || 'Lumi'}: ${(evt.message.content || '').slice(0, 64)}`);
         } else if (evt.type === 'plan_created') {
           if (evt.minimize_to_pill && !pillModeRef.current) {
             togglePillMode(true);
           }
         } else if (evt.type === 'run_started') {
           const runMode = evt.chat_mode || 'agent';
-          setAgentStatus('running');
-          runBrokenRef.current = false;
-          runModeRef.current = runMode;
           if (runMode === 'agent') sound.track('cyber');
-          setActiveRunMode(runMode);
           if (runMode === 'agent' && evt.auto_minimize_to_pill !== false && !pillModeRef.current) {
             togglePillMode(true);
           }
-          setActivePhase('');
-          const nowTs = Date.now();
-          runStartTsRef.current = nowTs;
-          setPhaseStartTs(nowTs);
-          setPhaseElapsedSec(0);
-          setRemainingSec(evt.time_limit_sec || 300);
-          setPendingApproval(null);
-          setQuotaInfo(null);
-          setProblem(null);
-          setStatusText('Agent đang bắt đầu...');
-          setMiniSteps([
-            {
-              id: `step-${nowTs}`,
-              title: 'Bước 1 · Khởi tạo tác vụ',
-              stamp: '00.00',
-              desc: 'Đang phân tích yêu cầu và chuẩn bị công cụ thực thi.',
-              done: false,
-            },
-          ]);
+          if (!sessionsRef.current.some((s) => s.id === runSid)) {
+            // Điện thoại hoặc lịch vừa mở một phiên mới; đang ở màn hình chính thì mở luôn cho thấy tiến độ.
+            api.listSessions().then((r) => {
+              takeSessions(r.sessions);
+              if (!activeIdRef.current) openSession(runSid);
+            }).catch(() => {});
+          }
         } else if (evt.type === 'timer_tick') {
-          setRemainingSec(evt.remaining_sec ?? 0);
           if (evt.remaining_sec > 0 && evt.remaining_sec <= 5) sound.sfx('timer_tick');
-        } else if (evt.type === 'status') {
-          if (evt.status) setAgentStatus(evt.status);
-          if (evt.retrying) {
-            setQuotaInfo(null);
-            setProblem((p) => (p?.paused ? { ...p, retrying: true } : p));
-          }
-          if (evt.message) {
-            setStatusText(evt.message);
-            const elapsedSec = runStartTsRef.current ? Math.max(0, Math.floor((Date.now() - runStartTsRef.current) / 1000)) : 0;
-            const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
-            const ss = String(elapsedSec % 60).padStart(2, '0');
-            const cleanMsg = String(evt.message || '').trim();
-            if (cleanMsg) {
-              setMiniSteps((prev) => {
-                const last = prev[prev.length - 1];
-                if (last && last.desc === cleanMsg) return prev;
-                const nextIdx = prev.length + 1;
-                const phaseLabel = evt.phase ? `Bước ${nextIdx} · ${evt.phase}` : `Bước ${nextIdx} · Đang xử lý`;
-                const marked = prev.map((item) => ({ ...item, done: true }));
-                return [
-                  ...marked.slice(-5),
-                  {
-                    id: `step-${Date.now()}-${nextIdx}`,
-                    title: phaseLabel,
-                    stamp: `${mm}.${ss}`,
-                    desc: cleanMsg.slice(0, 120),
-                    done: false,
-                  },
-                ];
-              });
-            }
-          }
-          if (evt.phase) {
-            setActivePhase(evt.phase);
-            setPhaseStartTs(Date.now());
-            setPhaseElapsedSec(0);
-          }
         } else if (evt.type === 'approval_required') {
           sound.sfx('ask');
-          setAgentStatus('waiting_approval');
-          setPendingApproval({
-            step: evt.step,
-            action: evt.action,
-            description: evt.description,
-          });
-          setStatusText(`Xin duyệt: ${evt.description}`);
+          if (!here && !pillModeRef.current) showToast(`“${titleOf(runSid)}” đang chờ bạn duyệt.`);
         } else if (evt.type === 'quota_paused') {
-          setAgentStatus('paused_quota');
-          setQuotaInfo({ provider: evt.provider, message: evt.message, kind: evt.problem?.kind || 'quota' });
-          setStatusText(evt.problem?.title || `Tạm dừng do hết quota ${String(evt.provider || '').toUpperCase()}`);
-          if (!problemRef.current?.retrying) sound.sfx('pause');
-          if (evt.problem) setProblem({ ...evt.problem, paused: true });
+          if (!before.problem?.retrying) sound.sfx('pause');
           if (!isLumiRef.current || !evt.problem) showToast(evt.message || 'Hết quota API — hãy đổi key trong Cài đặt.');
+          else if (!here && !before.problem?.retrying) showToast(`“${titleOf(runSid)}”: ${evt.problem.title}.`);
         } else if (evt.type === 'ai_recovered') {
-          setProblem(null);
-          flashLumi('smile', 1600);
+          if (here) flashLumi('smile', 1600);
         } else if (evt.type === 'run_finished') {
-          setAgentStatus('idle');
-          if (!runBrokenRef.current && !evt.error) {
-            flashLumi('done', 3000);
-            playFinished();
-          } else {
+          if (!before.broken && !evt.error) {
+            if (here) flashLumi('done', 3000);
+            else {
+              patchRun(runSid, { unseen: true });
+              showToast(`Đã xong: “${titleOf(runSid)}”.`);
+            }
+            playFinished(before);
+          } else if (before.mode === 'agent') {
             sound.stopMusic();
           }
-          runBrokenRef.current = false;
-          setActivePhase('');
-          setPhaseStartTs(0);
-          setPhaseElapsedSec(0);
-          setPendingApproval(null);
-          setQuotaInfo(null);
-          setProblem((p) => (p?.paused ? null : p));
-          setStatusText(evt.message || 'Đã hoàn tất.');
-          setMiniSteps((prev) => prev.map((item) => ({ ...item, done: true })));
-          setSessions((prev) =>
-            prev.map((s) =>
-              (s.messages || []).some((m) => m.streaming)
-                ? {
-                    ...s,
-                    messages: (s.messages || [])
-                      .filter((m) => !(m.streaming && !String(m.content || '').trim()))
-                      .map((m) => (m.streaming ? { ...m, streaming: false } : m)),
-                  }
-                : s
-            )
-          );
+          settleMessages([runSid]);
           const finishedWithIssue = Boolean(evt.error || evt.status === 'error');
-          if (pillModeRef.current && !finishedWithIssue) {
+          if (pillModeRef.current && before.mode === 'agent' && !finishedWithIssue) {
             togglePillMode(false);
           }
-          api.listSessions().then((r) => setSessions(r.sessions || [])).catch(() => {});
+          api.listSessions().then((r) => takeSessions(r.sessions)).catch(() => {});
         } else if (evt.type === 'theme_media_cached' && evt.key && evt.local_path) {
           setThemeMediaUrls((prev) => ({
             ...prev,
@@ -563,52 +522,20 @@ export default function App() {
           }
         } else if (evt.type === 'state_sync' && evt.state) {
           // Kết nối lại với backend (vd. backend vừa khởi động lại): đồng bộ trạng thái để nút Gửi/Dừng không bị kẹt
-          const st = evt.state;
-          if (!st.running) {
-            setAgentStatus((prev) => (prev === 'idle' ? prev : 'idle'));
-            setPendingApproval(null);
-            setQuotaInfo(null);
-            setProblem((p) => (p?.paused ? null : p));
-            setSessions((prev) =>
-              prev.map((s) =>
-                (s.messages || []).some((m) => m.streaming)
-                  ? { ...s, messages: (s.messages || []).map((m) => (m.streaming ? { ...m, streaming: false } : m)) }
-                  : s
-              )
-            );
-          } else if (st.status) {
-            setAgentStatus(st.status);
-            if (typeof st.remaining_sec === 'number') setRemainingSec(st.remaining_sec);
-            if (st.problem) {
-              setQuotaInfo({ provider: st.problem.provider, message: `${st.problem.title}. ${st.problem.body}`, kind: st.problem.kind });
-              setProblem({ ...st.problem, paused: true });
-            }
-          }
+          const wasLive = Object.keys(runsRef.current).filter((id) => isLive(runsRef.current[id]));
+          runsRef.current = syncRuns(runsRef.current, evt.state.runs);
+          setRuns(runsRef.current);
+          settleMessages(wasLive.filter((id) => !isLive(runsRef.current[id])));
         } else if (evt.type === 'error' && evt.busy) {
           // Bị từ chối vì đang có tác vụ khác chạy: chỉ báo, không đổi trạng thái của tác vụ đang chạy
           showToast(evt.message || 'Agent đang chạy một tác vụ khác.');
         } else if (evt.type === 'error') {
-          runBrokenRef.current = true;
-          sound.stopMusic();
+          if (before.mode === 'agent') sound.stopMusic();
           sound.sfx('confused_tilt');
-          setAgentStatus('idle');
-          setActivePhase('');
-          setPhaseStartTs(0);
-          setPhaseElapsedSec(0);
-          setSessions((prev) =>
-            prev.map((s) => ({
-              ...s,
-              messages: (s.messages || [])
-                .filter((m) => !(m.streaming && !String(m.content || '').trim()))
-                .map((m) => (m.streaming ? { ...m, streaming: false } : m)),
-            }))
-          );
-          if (evt.problem) {
-            setProblem({ ...evt.problem, paused: false, text: evt.message });
-            // Tin chưa được trả lời thì trả lại ô nhập để không phải gõ lại.
-            setPrompt((cur) => cur || lastSentRef.current);
-          }
-          if (!isLumiRef.current || !evt.problem) showToast(evt.message || 'Đã xảy ra lỗi.');
+          settleMessages([runSid]);
+          // Tin chưa được trả lời thì trả lại ô nhập để không phải gõ lại.
+          if (evt.problem && here) setPrompt((cur) => cur || lastSentRef.current[runSid] || '');
+          if (!isLumiRef.current || !evt.problem || !here) showToast(evt.message || 'Đã xảy ra lỗi.');
         }
       },
       (connected) => setWsConnected(connected)
@@ -619,10 +546,8 @@ export default function App() {
 
   useEffect(() => {
     const unsubscribe = window.glassElectron?.onGlobalKillSwitch?.(() => {
-      setAgentStatus('idle');
-      setPendingApproval(null);
-      setQuotaInfo(null);
-      setProblem(null);
+      runsRef.current = Object.fromEntries(Object.entries(runsRef.current).map(([id, x]) => [id, isLive(x) ? { ...finished(x), broken: true } : x]));
+      setRuns(runsRef.current);
       showToast('Đã kích hoạt dừng khẩn cấp (Ctrl+Alt+K).');
     });
     return () => {
@@ -680,11 +605,8 @@ export default function App() {
 
   async function handleNewChat() {
     cue('wake_tap');
-    setActiveSessionId(null);
+    openSession(null);
     setHeadlineIdx((prev) => pickRandomHeadlineIdx(prev));
-    setPendingApproval(null);
-    setQuotaInfo(null);
-    setProblem(null);
     setPrompt('');
     setAttachedFile(null);
     setSelectedFolder(null);
@@ -760,7 +682,7 @@ export default function App() {
   async function handleTogglePinSession(sessionId, pinned) {
     try {
       const res = await api.updateSession(sessionId, { pinned });
-      if (res?.sessions) setSessions(res.sessions);
+      if (res?.sessions) takeSessions(res.sessions);
       showToast(pinned ? 'Đã ghim cuộc trò chuyện lên đầu.' : 'Đã bỏ ghim cuộc trò chuyện.');
     } catch (err) {
       showToast(`Không thể cập nhật ghim: ${err.message}`);
@@ -770,7 +692,7 @@ export default function App() {
   async function handleRenameSession(sessionId, title) {
     try {
       const res = await api.updateSession(sessionId, { title });
-      if (res?.sessions) setSessions(res.sessions);
+      if (res?.sessions) takeSessions(res.sessions);
       showToast('Đã đổi tên cuộc trò chuyện.');
     } catch (err) {
       showToast(`Không thể đổi tên: ${err.message}`);
@@ -779,8 +701,8 @@ export default function App() {
 
   async function handlePauseAgent() {
     try {
-      await api.pauseAgent();
-      setAgentStatus('paused_user');
+      await api.pauseAgent(runId);
+      patchLive(runId, { status: 'paused_user' });
       cue('pause');
       showToast('Đã tạm dừng Agent — bấm Tiếp tục khi bạn sẵn sàng.');
     } catch (err) {
@@ -790,8 +712,8 @@ export default function App() {
 
   async function handleResumeUserAgent() {
     try {
-      await api.resumeQuota();
-      setAgentStatus('running');
+      await api.resumeRun(runId);
+      patchLive(runId, { status: 'running' });
       flashLumi('resume', 850);
       cue('resume');
       showToast('Đã tiếp tục chạy Agent.');
@@ -800,25 +722,41 @@ export default function App() {
     }
   }
 
-  async function handleDeleteSession(e, sessionId) {
+  /** Xóa không hỏi lại: phiên ẩn ngay và còn 5 giây để hoàn tác, hết giờ mới xóa thật. */
+  function handleDeleteSession(e, sessionId) {
     e.stopPropagation();
+    if (isLive(runsRef.current[sessionId])) {
+      showToast('Phiên này đang chạy. Hãy dừng trước khi xóa.');
+      return;
+    }
+    if (trash) dropSession(trash);
+    if (activeSessionId === sessionId) openSession(null);
+    const item = { id: sessionId, title: titleOf(sessionId) };
+    item.timer = setTimeout(() => dropSession(item), 5000);
+    setTrash(item);
+  }
+
+  async function dropSession(item) {
+    clearTimeout(item.timer);
     try {
-      const res = await api.deleteSession(sessionId);
-      setSessions(res.sessions || []);
-      if (activeSessionId === sessionId) {
-        setActiveSessionId(null);
-      }
-      showToast('Đã xóa cuộc trò chuyện.');
+      const res = await api.deleteSession(item.id);
+      takeSessions(res.sessions);
     } catch (err) {
       showToast(err.message);
     }
+    setTrash((cur) => (cur?.id === item.id ? null : cur));
+  }
+
+  function undoDelete() {
+    clearTimeout(trash.timer);
+    setTrash(null);
+    openSession(trash.id);
   }
 
   async function handleCycleTime() {
     const nextIdx = (timePresetIdx + 1) % TIME_PRESETS.length;
     setTimePresetIdx(nextIdx);
     const sec = TIME_PRESETS[nextIdx].sec;
-    setRemainingSec(sec);
     if (config) {
       try {
         const res = await api.updateSettings({ default_time_limit_sec: sec });
@@ -844,8 +782,8 @@ export default function App() {
       showToast('Kĩ Năng điện thoại chỉ chạy trên điện thoại.');
       return;
     }
-    if (isRunning) {
-      showToast('Agent đang chạy một tác vụ khác.');
+    if (desktopRunId(runs)) {
+      showToast('Agent đang điều khiển máy tính cho một việc khác.');
       return;
     }
     if (!wsConnected) {
@@ -863,7 +801,7 @@ export default function App() {
       const created = await api.createSession(pb.title.slice(0, 48));
       const sid = created.session.id;
       setSessions((prev) => [created.session, ...prev]);
-      setActiveSessionId(sid);
+      openSession(sid);
       appendMessageToSession(sid, { role: 'user', content: fullPrompt, ts: Date.now() });
 
       const timeLimitSec = TIME_PRESETS[timePresetIdx]?.sec || 300;
@@ -1123,7 +1061,7 @@ export default function App() {
       showToast('Đang nén ngữ cảnh cuộc trò chuyện...');
       try {
         const res = await api.compactSession(activeSessionId);
-        if (res?.sessions) setSessions(res.sessions);
+        if (res?.sessions) takeSessions(res.sessions);
         const r = res?.result || {};
         if (r.compacted) {
           showToast(`Đã nén từ ${r.before_count} xuống còn ${r.after_count} tin nhắn.`);
@@ -1152,21 +1090,26 @@ export default function App() {
       ? `${text}\n\n[Tệp đính kèm: ${attachedFile.name}${attachedFile.path ? ` | ${attachedFile.path}` : ''}]`
       : text;
 
+    if (chatMode === 'agent' && desktopRunId(runs)) {
+      showToast('Agent đang điều khiển máy tính cho một việc khác. Bạn vẫn dùng được Chat, Tạo ảnh và Code Web trong lúc chờ.');
+      return;
+    }
+
     let sid = activeSessionId;
     if (!sid) {
       try {
         const created = await api.createSession(text.slice(0, 48));
         sid = created.session.id;
         setSessions((prev) => [created.session, ...prev]);
-        setActiveSessionId(sid);
+        openSession(sid);
       } catch (err) {
         showToast(err.message);
         return;
       }
     }
 
-    lastSentRef.current = text;
-    setProblem(null);
+    lastSentRef.current[sid] = text;
+    patchRun(sid, { problem: null });
     const sentRefs = chatMode === 'image_gen' ? refImages : [];
     appendMessageToSession(sid, {
       role: 'user',
@@ -1206,27 +1149,19 @@ export default function App() {
   }
 
   async function handleStop() {
-    runBrokenRef.current = true;
-    sound.stopMusic();
+    if (activeRunMode === 'agent') sound.stopMusic();
     cue('reject_cancel');
-    window.glassElectron?.triggerKillSwitch?.();
+    patchRun(runId, { ...finished(run), problem: null, broken: true });
     try {
-      await api.stopAgent();
+      await api.stopAgent(runId);
     } catch (_) {}
-    setAgentStatus('idle');
-    setActivePhase('');
-    setPhaseStartTs(0);
-    setPhaseElapsedSec(0);
-    setPendingApproval(null);
-    setQuotaInfo(null);
-    setProblem(null);
   }
 
   async function handleApprovalDecision(decision) {
     try {
-      await api.sendApproval(decision);
+      await api.sendApproval(decision, runId);
       cue(decision === 'deny' ? 'reject_cancel' : 'approve_ok');
-      setPendingApproval(null);
+      patchLive(runId, { approval: null, status: 'running' });
       if (decision === 'allow_always') {
         const fresh = await api.getConfig();
         setConfig(fresh);
@@ -1238,9 +1173,8 @@ export default function App() {
 
   async function handleResumeQuota() {
     try {
-      await api.resumeQuota();
-      setQuotaInfo(null);
-      setAgentStatus('running');
+      await api.resumeRun();
+      patchLive(runId, { quota: null, status: 'running' });
       cue('resume');
       showToast('Đang tiếp tục phiên làm việc...');
     } catch (err) {
@@ -1273,7 +1207,7 @@ export default function App() {
     setConfig(res.config);
     if (problem?.paused) await handleResumeQuota();
     else {
-      setProblem(null);
+      patchRun(runId, { problem: null });
       showToast('Key dùng được. Bạn bấm Gửi để thử lại.');
     }
     return '';
@@ -1320,7 +1254,6 @@ export default function App() {
   const themePack = config?.settings?.theme_pack || 'lumi';
   const isLumi = themePack === 'lumi';
   isLumiRef.current = isLumi;
-  problemRef.current = problem;
   const lumi = lumiSettings(config?.settings);
   // Giao diện Lumi có hình nền riêng nên cửa sổ luôn đặc, không dùng chất liệu kính của bản cũ.
   const glassMaterial = isLumi ? 'video' : effectiveMaterial(config?.settings?.glass_material);
@@ -1349,11 +1282,12 @@ export default function App() {
   }, [soundReady]);
 
   // Có việc chạy (ví dụ điện thoại ra lệnh) thì nhường chỗ ngay để thấy tiến độ và yêu cầu duyệt.
+  const anyRunning = Object.values(runs).some(isLive);
   useEffect(() => {
-    if (!isRunning) return;
+    if (!anyRunning) return;
     setIntro(null);
     setTouring(false);
-  }, [isRunning]);
+  }, [anyRunning]);
 
   function closeIntro() {
     setIntro(null);
@@ -1469,7 +1403,7 @@ export default function App() {
         const created = await api.createSession(q.slice(0, 48));
         sid = created.session.id;
         setSessions((prev) => [created.session, ...prev]);
-        setActiveSessionId(sid);
+        openSession(sid);
       }
       const fullPrompt = `${q}
 
@@ -1511,8 +1445,8 @@ export default function App() {
       <FloatingMiniBar
         agentStatus={agentStatus}
         statusText={statusText}
-        remainingSec={remainingSec}
-        steps={miniSteps}
+        remainingSec={run.remaining}
+        steps={run.steps}
         pendingApproval={pendingApproval}
         quotaInfo={quotaInfo}
         defaultDark={false}
@@ -1523,7 +1457,7 @@ export default function App() {
         onResume={handleResumeUserAgent}
         onStop={handleStop}
         exiting={pillTransition === 'from-pill'}
-        onExpand={() => togglePillMode(false)}
+        onExpand={() => { openSession(runId); togglePillMode(false); }}
       />
     );
   }
@@ -1702,9 +1636,11 @@ export default function App() {
           sidebarOpen={sidebarOpen}
           onClose={() => setSidebarOpen(false)}
           onNewChat={handleNewChat}
-          sessions={sessions}
+          sessions={trash ? sessions.filter((s) => s.id !== trash.id) : sessions}
           activeSessionId={activeSessionId}
-          onSelectSession={setActiveSessionId}
+          onSelectSession={openSession}
+          runs={runs}
+          lumi={isLumi}
           onDeleteSession={handleDeleteSession}
           onTogglePinSession={handleTogglePinSession}
           onRenameSession={handleRenameSession}
@@ -1749,7 +1685,7 @@ export default function App() {
               {isRunning && activeRunMode === 'agent' ? (
                 <>
                   <span className="timer-pill">
-                    <Clock size={12} /> {formatTime(remainingSec)}
+                    <Clock size={12} /> {formatTime(run.remaining)}
                   </span>
                   {(agentStatus === 'running' || agentStatus === 'paused_user') && (
                     <button
@@ -1893,7 +1829,7 @@ export default function App() {
               light={lumi.lightInk}
               label={pendingApproval ? 'Lumi đang xin duyệt' : agentStatus === 'paused_user' ? 'Lumi đang tạm dừng' : agentStatus === 'paused_quota' ? 'Đang chờ nguồn AI' : 'Lumi đang xử lý'}
               detail={statusText}
-              time={formatTime(remainingSec)}
+              time={formatTime(run.remaining)}
               paused={agentStatus === 'paused_user'}
               canPause={agentStatus === 'running' || agentStatus === 'paused_user'}
               onPause={handlePauseAgent}
@@ -2094,7 +2030,7 @@ export default function App() {
                       onSwitch={handleSwitchSource}
                       onRetry={problem.paused ? handleResumeQuota : handleSend}
                       onCheckKey={handleProblemKey}
-                      onLater={(later) => (problem.paused ? setProblem({ ...problem, later }) : setProblem(null))}
+                      onLater={(later) => patchRun(runId, { problem: problem.paused ? { ...problem, later } : null })}
                     />
                   )}
                   {!isLumi && quotaInfo && (
@@ -2533,7 +2469,13 @@ export default function App() {
         onDownloadImage={handleDownloadGeneratedImage}
       />
 
-      {toast && <div className="toast">{toast}</div>}
+      {trash && (
+        <div className="toast undo-toast" role="status">
+          <span>Đã xóa “{trash.title}”</span>
+          <button type="button" className="no-drag" onClick={undoDelete}>Hoàn tác</button>
+        </div>
+      )}
+      {toast && !trash && <div className="toast">{toast}</div>}
     </div>
   );
 }

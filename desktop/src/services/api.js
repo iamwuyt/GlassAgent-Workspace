@@ -51,6 +51,8 @@ async function request(path, options = {}) {
   return data;
 }
 
+const forSession = (sid) => (sid ? `?session_id=${encodeURIComponent(sid)}` : '');
+
 export const api = {
   health: () => request('/api/health'),
   getThemeMedia: () => request('/api/media/themes'),
@@ -182,14 +184,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ data, merge, include_dangerous: includeDangerous }),
     }),
-  pauseAgent: () => request('/api/agent/pause', { method: 'POST' }),
-  stopAgent: () => request('/api/agent/stop', { method: 'POST' }),
-  sendApproval: (decision) =>
+  // Không chỉ định phiên thì dừng tất cả, và tạm dừng, tiếp tục phiên đang cần.
+  pauseAgent: (sid) => request(`/api/agent/pause${forSession(sid)}`, { method: 'POST' }),
+  stopAgent: (sid) => request(`/api/agent/stop${forSession(sid)}`, { method: 'POST' }),
+  sendApproval: (decision, session_id = null) =>
     request('/api/agent/approval', {
       method: 'POST',
-      body: JSON.stringify({ decision }),
+      body: JSON.stringify({ decision, session_id }),
     }),
-  resumeQuota: () => request('/api/agent/resume', { method: 'POST' }),
+  resumeRun: (sid) => request(`/api/agent/resume${forSession(sid)}`, { method: 'POST' }),
   mobileStatus: () => request('/api/mobile/status'),
   updateMobileSettings: (patch) =>
     request('/api/mobile/settings', {

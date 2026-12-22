@@ -1,6 +1,24 @@
 import React, { useMemo, useState } from 'react';
 import { PanelLeft, Plus, Trash2, Pin, Pencil, Search, Check, X } from 'lucide-react';
 import appLogo from '../assets/logo-glass-agent.png';
+import { isLive, runBadge, sessionMode } from '../runs.mjs';
+
+const MODE_LABEL = { chat: 'Chat', agent: 'Agent', image_gen: 'Tạo ảnh', web_builder: 'Dựng Web', code_studio: 'Viết Code' };
+const FILTERS = [
+  ['all', 'Tất cả'],
+  ['chat', 'Chat', ['chat']],
+  ['agent', 'Agent', ['agent']],
+  ['image', 'Tạo ảnh', ['image_gen']],
+  ['code', 'Code Web', ['web_builder', 'code_studio']],
+];
+
+function ago(sec) {
+  const d = Math.max(0, Date.now() / 1000 - (sec || 0));
+  if (d < 60) return 'Mới đây';
+  if (d < 3600) return `${Math.floor(d / 60)} phút trước`;
+  if (d < 86400) return `${Math.floor(d / 3600)} giờ trước`;
+  return d < 172800 ? 'Hôm qua' : `${Math.floor(d / 86400)} ngày trước`;
+}
 
 export default function ChatSidebar({
   sidebarOpen,
@@ -12,28 +30,37 @@ export default function ChatSidebar({
   onDeleteSession,
   onTogglePinSession,
   onRenameSession,
+  runs = {},
+  lumi = false, // giao diện Lumi có thêm bộ lọc và dòng chế độ; giao diện cổ điển giữ như cũ
 }) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [filter, setFilter] = useState('all');
+  const modeOf = (s) => (isLive(runs[s.id]) ? runs[s.id].mode : sessionMode(s));
   const [editingId, setEditingId] = useState(null);
   const [editingTitle, setEditingTitle] = useState('');
 
   const filteredSessions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const modes = lumi && FILTERS.find(([id]) => id === filter)[2];
+    const inMode = modes ? sessions.filter((s) => modes.includes(modeOf(s))) : sessions;
     const list = !q
-      ? sessions
-      : sessions.filter((s) => {
+      ? inMode
+      : inMode.filter((s) => {
           const t = String(s.title || '').toLowerCase();
           if (t.includes(q)) return true;
           const msgs = s.messages || [];
           return msgs.some((m) => String(m.content || '').toLowerCase().includes(q));
         });
+    const asking = (s) => (['waiting_approval', 'paused_quota'].includes(runs[s.id]?.status) ? 1 : 0);
     return [...list].sort((a, b) => {
+      // Phiên đang chờ người dùng luôn đứng đầu để không bị bỏ sót.
+      if (asking(a) !== asking(b)) return asking(b) - asking(a);
       const pa = a.pinned ? 1 : 0;
       const pb = b.pinned ? 1 : 0;
       if (pa !== pb) return pb - pa;
       return (b.updated_at || 0) - (a.updated_at || 0);
     });
-  }, [sessions, searchQuery]);
+  }, [sessions, searchQuery, filter, lumi, runs]);
 
   function startRename(e, session) {
     e.stopPropagation();
@@ -79,7 +106,7 @@ export default function ChatSidebar({
         <input
           type="text"
           className="sb-search-input"
-          placeholder="Tìm lịch sử chat..."
+          placeholder={lumi ? 'Tìm tên phiên hoặc nội dung...' : 'Tìm lịch sử chat...'}
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
         />
@@ -95,18 +122,27 @@ export default function ChatSidebar({
         )}
       </div>
 
+      {lumi && (
+        <div className="sb-filters no-drag" role="group" aria-label="Lọc theo chế độ">
+          {FILTERS.map(([id, name]) => (
+            <button type="button" key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{name}</button>
+          ))}
+        </div>
+      )}
+
       <div className="sb-label">
-        Lịch sử {searchQuery ? `(${filteredSessions.length})` : ''}
+        {lumi ? `Phiên làm việc (${filteredSessions.length})` : `Lịch sử ${searchQuery ? `(${filteredSessions.length})` : ''}`}
       </div>
 
       <div className="sb-list no-drag">
         {filteredSessions.length === 0 && (
           <div className="sb-empty">
-            {searchQuery ? 'Không tìm thấy cuộc trò chuyện nào.' : 'Chưa có cuộc trò chuyện nào.'}
+            {searchQuery ? 'Không tìm thấy cuộc trò chuyện nào.' : filter === 'all' ? 'Chưa có cuộc trò chuyện nào.' : 'Chưa có phiên nào thuộc nhóm này.'}
           </div>
         )}
         {filteredSessions.map((s) => {
           const isEditing = editingId === s.id;
+          const badge = runBadge(runs[s.id]);
           return (
             <div
               key={s.id}
@@ -145,9 +181,13 @@ export default function ChatSidebar({
                 </div>
               ) : (
                 <>
-                  <span className="sb-title">
-                    {s.pinned && <Pin size={11} className="sb-pin-mark" />}
-                    <span className="sb-title-text">{s.title || 'Cuộc trò chuyện mới'}</span>
+                  <span className="sb-text">
+                    {lumi && <span className="sb-kind"><b>{MODE_LABEL[modeOf(s)] || 'Chat'}</b> · {ago(s.updated_at)}</span>}
+                    <span className="sb-title">
+                      {s.pinned && <Pin size={11} className="sb-pin-mark" />}
+                      <span className="sb-title-text">{s.title || 'Cuộc trò chuyện mới'}</span>
+                    </span>
+                    {badge && <span className={`sb-run ${badge[1]}`} title={badge[0]}>{badge[0]}</span>}
                   </span>
                   <div className="sb-item-actions">
                     <button

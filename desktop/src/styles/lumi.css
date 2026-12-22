@@ -440,3 +440,48 @@
   .lumi-problem-main { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { .lumi-problem { animation: none; } }
+/* ---- Danh sách nhiều phiên: bộ lọc, chế độ, trạng thái đang chạy ---- */
+.sb-filters { display: flex; flex-wrap: wrap; gap: 5px; padding: 2px 2px 8px; }
+.sb-filters button {
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgb(var(--ink, 255 255 255) / .16);
+  background: transparent;
+  color: rgb(var(--ink, 255 255 255) / .78);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.sb-filters button:hover { background: rgb(var(--ink, 255 255 255) / .08); }
+.sb-filters button[aria-pressed='true'] { background: var(--accent-solid, #D4470C); border-color: transparent; color: #fff; }
+.sb-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.sb-text .sb-title { flex: none; }
+.sb-kind { font-size: 10.5px; color: rgb(var(--ink, 255 255 255) / .68); }
+.sb-kind b { font-weight: 600; }
+.sb-run {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb-run::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.sb-run.ask { color: #FDBA74; }
+.sb-run.live { color: #93C5FD; }
+.sb-run.done { color: #86EFAC; }
+.sb-run.bad { color: #FCA5A5; }
+/* Nền sáng, chữ tối: màu trạng thái đậm hơn để đọc được */
+.lumi-ink-dark .sb-run.ask { color: #B45309; }
+.lumi-ink-dark .sb-run.live { color: #1D4ED8; }
+.lumi-ink-dark .sb-run.done { color: #15803D; }
+.lumi-ink-dark .sb-run.bad { color: #B91C1C; }
+.sb-run.pause { color: rgb(var(--ink, 255 255 255) / .72); }
+.undo-toast { display: flex; align-items: center; gap: 12px; max-width: min(480px, 90vw); }
+.undo-toast span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.undo-toast button { flex: none; border: 0; background: transparent; color: #FDBA74; font-weight: 700; font-size: 12.5px; cursor: pointer; padding: 4px 2px; }
+/* Nút Ghim, Đổi tên, Xóa chỉ chiếm chỗ khi rê chuột tới, để tên phiên hiện được dài hơn */
+.theme-pack-lumi .sb-item { position: relative; }
+.theme-pack-lumi .sb-item:not(:hover):not(:focus-within) .sb-item-actions { position: absolute; right: 9px; opacity: 0; pointer-events: none; }
+.theme-pack-lumi .undo-toast { bottom: 128px; } /* nằm trên ô nhập, vẫn gõ được trong lúc chờ */

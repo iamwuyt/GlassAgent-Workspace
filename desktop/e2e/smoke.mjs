@@ -329,9 +329,9 @@ try {
   await step('Lịch sử: mở, tìm, đổi chủ đề', async () => {
     const toggle = page.getByTitle('Mở lịch sử cuộc trò chuyện');
     if (await toggle.count()) await toggle.click();
-    await page.getByPlaceholder('Tìm lịch sử chat...').fill('Agent');
+    await page.getByPlaceholder('Tìm tên phiên hoặc nội dung...').fill('Agent');
     await page.waitForTimeout(300);
-    await page.getByPlaceholder('Tìm lịch sử chat...').fill('');
+    await page.getByPlaceholder('Tìm tên phiên hoặc nội dung...').fill('');
     await shot('05-history');
   });
 
@@ -502,7 +502,51 @@ try {
     await card.getByRole('button', { name: 'Kiểm tra và dùng key này' }).click();
     await answered(before);
     await card.waitFor({ state: 'detached' });
+    await page.getByTitle('Gửi lệnh').waitFor(); // xong rồi thì nút Dừng phải trở lại nút Gửi
     assert.equal((await api('/api/config')).settings.auto_rotate_until_done, true);
+  });
+
+  await step('Hai phiên cùng chạy: danh sách báo từng phiên, xong thì báo, xóa thì hoàn tác được', async () => {
+    const send = async (text) => {
+      await page.locator('textarea').first().fill(text);
+      await page.getByTitle('Gửi lệnh').click();
+    };
+    const row = (name) => page.locator('.left-sidebar:not(.collapsed) .sb-item', { hasText: name });
+    await api('/api/settings', { method: 'PUT', body: JSON.stringify({ auto_minimize_to_pill: false }) });
+    await newChat();
+    await setMode('Agent');
+    await send('Việc máy tính #cham');
+    await row('Việc máy tính').locator('.sb-run.live').waitFor();
+    await newChat();
+    await setMode('Agent');
+    await send('Việc máy tính thứ hai');
+    await page.getByText('Agent đang điều khiển máy tính cho một việc khác').waitFor(); // chuột chỉ có một
+    await setMode('Trò chuyện');
+    await send('Trò chuyện song song');
+    await page.getByText(/giả lập.*Trò chuyện song song/).waitFor({ timeout: 3500 });
+    assert.equal(await row('Việc máy tính').locator('.sb-run.live').count(), 1, 'việc máy tính vẫn đang chạy');
+    await shot('12-hai-phien');
+    await page.getByText(/^Đã xong: “Việc máy tính/).waitFor({ timeout: 15000 });
+    await page.getByRole('group', { name: 'Lọc theo chế độ' }).getByRole('button', { name: 'Agent', exact: true }).click();
+    assert.equal(await row('Trò chuyện song song').count(), 0);
+    await row('Việc máy tính').click();
+    await page.getByText('Điều phối trả lời: Việc máy tính').first().waitFor();
+    assert.equal(await row('Việc máy tính').locator('.sb-run').count(), 0, 'mở ra xem rồi thì bỏ dòng báo xong');
+
+    const saved = async () => (await api('/api/sessions')).sessions.some((s) => s.title.startsWith('Việc máy tính'));
+    const remove = async () => {
+      await row('Việc máy tính').hover();
+      await row('Việc máy tính').getByTitle('Xóa cuộc trò chuyện').click();
+      await row('Việc máy tính').waitFor({ state: 'detached' });
+    };
+    await remove();
+    await page.getByRole('button', { name: 'Hoàn tác' }).click();
+    await row('Việc máy tính').waitFor();
+    assert.ok(await saved(), 'hoàn tác thì phiên còn nguyên');
+    await remove();
+    await page.getByRole('button', { name: 'Hoàn tác' }).waitFor({ state: 'detached', timeout: 8000 });
+    assert.equal(await saved(), false);
+    await page.getByRole('group', { name: 'Lọc theo chế độ' }).getByRole('button', { name: 'Tất cả' }).click();
   });
 
   await step('Không có lỗi JavaScript trong suốt phiên', async () => {

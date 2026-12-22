@@ -4,9 +4,11 @@
 - Prompt Điều phối → trả JSON mode "direct".
 - Key có giá trị trong QUOTA_KEYS → báo hết hạn mức (để thử tự xoay key).
 - Prompt có "#het-luot" → Groq báo hết hạn mức; "#sai-key" → chỉ GOOD_KEY dùng được; key "sai" luôn hỏng.
+- Prompt có "#cham" → trả lời sau 4 giây (để thử nhiều phiên cùng chạy).
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any, Dict, List, Optional, Set
 
@@ -43,12 +45,19 @@ def _reply(provider: str, api_key: str, model: str, system_prompt: str, user_pro
     return f"[giả lập {provider}] Trả lời cho: {tail}"
 
 
+async def _wait(user_prompt: str) -> None:
+    if "#cham" in (user_prompt or ""):
+        await asyncio.sleep(4)
+
+
 async def fake_call_single_key(provider: str, api_key: str, model: str, system_prompt: str, user_prompt: str, **_kw: Any) -> str:
+    await _wait(user_prompt)
     return _reply(provider, api_key, model, system_prompt, user_prompt)
 
 
 async def fake_stream_single_key(provider: str, api_key: str, model: str, system_prompt: str, user_prompt: str,
                                  on_delta: Optional[Any] = None, **_kw: Any) -> str:
+    await _wait(user_prompt)
     text = _reply(provider, api_key, model, system_prompt, user_prompt)
     if on_delta is not None:
         for i in range(0, len(text), 12):
