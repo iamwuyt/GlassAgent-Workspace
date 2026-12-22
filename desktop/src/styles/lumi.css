@@ -243,6 +243,8 @@
 .stage.theme-pack-lumi .modal .agent-to, .stage.theme-pack-lumi .modal .timing-chip { color: var(--t2) !important; }
 .stage.theme-pack-lumi .modal .mini-btn.peach { color: var(--on-accent) !important; }
 .theme-pack-lumi input[type="checkbox"], .theme-pack-lumi input[type="range"] { accent-color: var(--accent) !important; }
+/* Cam #f97316 quá nhạt với nền sáng nên Chrome tự đổi rãnh thanh kéo sang màu đen; cam đậm thì rãnh giữ màu xám nhạt. */
+.theme-pack-lumi.lumi-ink-dark input[type="range"] { accent-color: var(--accent-solid) !important; }
 .lumi-wp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; }
 .lumi-wp-grid button { display: flex; flex-direction: column; gap: 6px; font-size: 11.5px; text-align: left; cursor: pointer; }
 .lumi-wp-grid span { height: 62px; border-radius: 12px; border: 1px solid rgb(var(--ink, 255 255 255) / 0.16); }
@@ -254,8 +256,7 @@
 .lumi-sound-head, .lumi-volume span { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .lumi-sound-head { font-weight: 600; font-size: 13.5px; cursor: pointer; }
 .lumi-volume { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
-.lumi-volume input { width: 100%; accent-color: var(--accent, #f97316); }
-.lumi-ink-dark .lumi-volume input { color-scheme: light; }
+.lumi-volume input { width: 100%; }
 .lumi-sound-more, .lumi-sound-list button { border: 1px solid rgb(var(--ink, 255 255 255) / 0.16); border-radius: 999px; padding: 7px 13px; font-size: 12px; cursor: pointer; }
 .lumi-sound-more { align-self: flex-start; }
 .lumi-sound-more:hover, .lumi-sound-list button:hover { background: rgb(var(--ink, 255 255 255) / 0.06); }
