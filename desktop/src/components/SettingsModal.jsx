@@ -27,12 +27,14 @@ import {
   Smartphone,
   Users,
   Download,
+  ListChecks,
 } from 'lucide-react';
 import { api } from '../services/api';
 import BackupRestoreCard from './BackupRestoreCard';
 import MobileBridgeCard from './MobileBridgeCard';
 import UpdateCard from './UpdateCard';
 import KeyRolesCard from './KeyRolesCard';
+import DailyPlaybooksCard from './DailyPlaybooksCard';
 import { effectiveMaterial, getSystemInfo, supportsSeeThroughGlass } from '../utils/system';
 
 const SKILL_CONVERTER_PROMPT = `Hãy đóng vai Kỹ sư chuyển đổi Skill cho GlassAgent (Windows 10/11 Desktop Agent).
@@ -546,6 +548,9 @@ export default function SettingsModal({
               <span className="settings-nav-label"><BookOpen size={14} /> Skill / Quy trình</span>
               {playbooks.length > 0 && <span className="settings-nav-badge">{playbooks.length}</span>}
             </button>
+            <button className={`settings-nav-btn ${tab === 'daily' ? 'active' : ''}`} onClick={() => setTab('daily')}>
+              <span className="settings-nav-label"><ListChecks size={14} /> Quy trình có sẵn</span>
+            </button>
             <button className={`settings-nav-btn ${tab === 'schedules' ? 'active' : ''}`} onClick={() => setTab('schedules')}>
               <span className="settings-nav-label"><Clock size={14} /> Lịch chạy</span>
               {schedules.length > 0 && <span className="settings-nav-badge">{schedules.length}</span>}
@@ -571,6 +576,7 @@ export default function SettingsModal({
                 {tab === 'safety' && 'Chế độ và An toàn'}
                 {tab === 'memories' && 'Bộ nhớ cá nhân'}
                 {tab === 'skills' && 'Skill / Quy trình'}
+                {tab === 'daily' && 'Quy trình có sẵn'}
                 {tab === 'schedules' && 'Lịch chạy tự động'}
                 {tab === 'mcp' && 'MCP Servers'}
                 {tab === 'mobile' && 'Kết nối điện thoại'}
@@ -585,6 +591,7 @@ export default function SettingsModal({
                 {tab === 'safety' && 'Chọn chế độ AI, mức độ tự chủ và giới hạn an toàn khi thực thi.'}
                 {tab === 'memories' && 'Lưu tên của bạn và các ghi nhớ lâu dài để AI hiểu ngữ cảnh tốt hơn.'}
                 {tab === 'skills' && 'Quản lý và nạp nhanh các quy trình làm việc lặp lại.'}
+                {tab === 'daily' && '100 việc hằng ngày viết sẵn từng bước. Chọn việc, thêm thông tin nếu cần rồi bấm Chạy.'}
                 {tab === 'schedules' && 'Hẹn giờ tự động chạy tác vụ hoặc theo dõi thay đổi trong thư mục.'}
                 {tab === 'mcp' && 'Kết nối thêm công cụ ngoài chuẩn Model Context Protocol.'}
                 {tab === 'mobile' && 'Quét mã QR bằng app GlassAgent Android để đồng bộ clipboard, Kĩ Năng và lệnh Agent qua Wi-Fi.'}
@@ -1208,6 +1215,14 @@ export default function SettingsModal({
             </>
           )}
 
+          {tab === 'daily' && (
+            <DailyPlaybooksCard
+              onRun={(pb) => {
+                onClose();
+                onRunPlaybook?.(pb);
+              }}
+            />
+          )}
           {tab === 'mobile' && <MobileBridgeCard playbooks={playbooks} onConfigChange={onConfigChange} />}
 
           {tab === 'keyroles' && <KeyRolesCard config={config} onPatch={handleSettingPatch} />}

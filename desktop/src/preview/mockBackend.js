@@ -208,6 +208,15 @@ const routes = [
     await sleep(400);
     return { ok: true, tools: [{ name: 'list_directory' }, { name: 'read_file' }] };
   }],
+  ['GET', /^\/api\/daily-playbooks$/, () => ({
+    groups: [{
+      name: 'Tin tức, tra cứu',
+      playbooks: [
+        { id: 'daily_gold', title: 'Giá vàng hôm nay', keywords: ['giá vàng'], preferred_mode: 'browser_cdp', ask: '', example: '', fallback_notes: '', steps: ['Mở trang SJC đọc giá vàng miếng và vàng nhẫn.', 'Báo mua vào, bán ra và giờ cập nhật.'] },
+        { id: 'daily_price_compare', title: 'So sánh giá sản phẩm', keywords: ['so sánh giá'], preferred_mode: 'browser_cdp', ask: 'Bạn muốn xem giá sản phẩm nào?', example: 'máy in HP 107w', fallback_notes: '', steps: ['Tìm đúng tên sản phẩm trên Google.', 'Đọc giá ở ít nhất 4 nơi bán và lập bảng.'] },
+      ],
+    }],
+  })],
   ['GET', /^\/api\/playbooks$/, () => ({ ok: true, playbooks: db.playbooks })],
   ['POST', /^\/api\/playbooks$/, (_m, body) => {
     const pb = { id: uid(), created_at: nowSec(), updated_at: nowSec(), platform: 'pc', keywords: [], steps: [], ...body };

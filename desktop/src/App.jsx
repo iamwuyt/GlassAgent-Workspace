@@ -754,7 +754,8 @@ export default function App() {
     }
     const baseCmd = (pb.prompt_template || pb.title || '').trim();
     const stepsTxt = (pb.steps || []).map((s, i) => `${i + 1}. ${s}`).join('\n');
-    const fullPrompt = stepsTxt
+    // Quy trình có sẵn: backend tự lấy các bước theo tên nên chỉ gửi câu lệnh ngắn.
+    const fullPrompt = pb.run_prompt ? pb.run_prompt : stepsTxt
       ? `${baseCmd}\n\n[Thực hiện theo quy trình "${pb.title}"]:\n${stepsTxt}`
       : baseCmd;
 

@@ -132,6 +132,26 @@ try {
     await closeSettings();
   });
 
+  await step('Quy trình có sẵn: đủ 100, tìm không dấu, thiếu thông tin thì hỏi, chạy được', async () => {
+    const { groups } = await api('/api/daily-playbooks');
+    assert.equal(groups.flatMap((g) => g.playbooks).length, 100);
+    await openSettings('Quy trình có sẵn');
+    await page.getByPlaceholder('Tìm trong 100 quy trình...').waitFor();
+    await shot('02a-quy-trinh-co-san');
+    await page.getByPlaceholder('Tìm trong 100 quy trình...').fill('so sanh gia');
+    const row = page.getByTestId('daily_price_compare');
+    await row.getByRole('button', { name: 'Chạy' }).click();
+    await row.getByText('Bạn muốn xem giá sản phẩm nào?').waitFor();
+    await shot('02a-quy-trinh-hoi-them');
+    await row.locator('input').fill('máy in HP 107w');
+    await row.getByRole('button', { name: 'Chạy' }).click();
+    await page.locator('.settings-nav').waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.body.innerText.includes('Chạy thẳng quy trình đã lưu: So sánh giá sản phẩm'), null, { timeout: 20000 });
+    // Chờ lượt chạy kết thúc trước bước tiếp theo.
+    await page.getByTitle('Gửi lệnh').waitFor({ timeout: 20000 });
+    await page.waitForTimeout(500);
+  });
+
   await step('Bật Chế độ Key API từ nút trên thanh chat', async () => {
     await page.getByTestId('key-mode-chip').click();
     await page.getByText('Chế độ Key API', { exact: false }).first().waitFor();
