@@ -209,6 +209,57 @@ def test_pc_command_reports_back_even_after_reconnect(run):
     run(scenario, start_agent=start_agent, playbook_prompt=lambda i: "[Chạy quy trình đã lưu: Tra giá vàng]" if i == "pb1" else None)
 
 
+def test_phone_controls_only_its_own_command_over_tls(run):
+    hold, asked = [], []
+
+    async def start_agent(prompt, on_status=None):
+        hold.append(on_status)
+        await on_status("running", "")
+        return {"ok": True, "session_id": "s1"}
+
+    async def control(session_id, action):
+        asked.append((session_id, action))
+        return action != "resume"
+
+    async def scenario(bridge):
+        async with Phone(bridge, "iPhone", "ios", IOS) as ios, Phone(bridge, "Pixel", "android", ANDROID) as pixel:
+            await ios.send("agent_dispatch", {"cmdId": "a", "prompt": "đăng bài"})
+            assert (await ios.wait("cmd_status"))["control"] is True
+
+            async def control_from(phone, action, **more):
+                await phone.send("cmd_control", {"cmdId": "a", "action": action, **more})
+
+            await hold[0]("approval", "Bấm Đăng", ask="q1", step=3, action="Nhập văn bản (12 ký tự)", remaining=200, limit=300)
+            got = await ios.wait("cmd_status")
+            assert (got["ask"], got["step"], got["remaining"], got["limit"]) == ("q1", 3, 200, 300)
+            await control_from(ios, "allow", ask="q0")  # câu hỏi cũ
+            assert (await ios.wait("route_error"))["code"] == "gone"
+            await control_from(pixel, "allow", ask="q1")  # máy khác không duyệt hộ được
+            assert (await pixel.wait("route_error"))["code"] == "gone"
+            await control_from(ios, "allow", ask="q1")
+            await control_from(ios, "allow", ask="q1")  # bấm hai lần chỉ tính một
+            assert (await ios.wait("route_error"))["code"] == "gone"
+            await control_from(ios, "resume")
+            assert (await ios.wait("route_error"))["code"] == "gone"
+            await control_from(ios, "xóa hết")
+            assert (await ios.wait("route_error"))["code"] == "unsupported"
+            await control_from(ios, "stop")
+            await asyncio.sleep(0.1)
+            await hold[0]("error", "Đã dừng trên PC.")
+            assert await ios.wait("cmd_status") == {"cmdId": "a", "state": "error", "message": "Đã dừng trên PC."}
+            await control_from(ios, "stop")
+            assert (await ios.wait("route_error"))["code"] == "gone"
+            assert asked == [("s1", "allow"), ("s1", "resume"), ("s1", "stop")]
+
+        async with Phone(bridge, "iPhone cũ", "ios", IOS, tls=False) as plain:
+            await plain.send("agent_dispatch", {"cmdId": "a", "prompt": "đăng bài"})
+            assert "control" not in await plain.wait("cmd_status")
+            await plain.send("cmd_control", {"cmdId": "a", "action": "stop"})
+            assert (await plain.wait("route_error"))["code"] == "insecure"
+
+    run(scenario, start_agent=start_agent, control_agent=control)
+
+
 def test_same_device_reconnecting_replaces_the_dead_socket(run):
     async def scenario(bridge):
         async with Phone(bridge, "Pixel", "android", ANDROID) as old, Phone(bridge, "Pixel", "android", ANDROID) as new:

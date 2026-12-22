@@ -32,6 +32,7 @@ import key_sync
 import lan_doctor
 import run_log
 from mobile_bridge import OUTBOUND_TYPES, MobileBridge, StatusFn
+from mobile_hub import FINAL_STATES
 from scheduler import AgentScheduler
 import skill_sync
 
@@ -150,6 +151,7 @@ async def lifespan(_app: FastAPI):
         key_export=lambda: key_sync.export_keys(store),
         key_import=lambda keys, device: key_sync.import_keys(store, keys, device),
         playbook_prompt=_mobile_playbook_prompt,
+        control_agent=_control_mobile_run,
     )
     try:
         await mobile_bridge.start()
@@ -1040,11 +1042,12 @@ async def _start_agent_from_mobile(prompt: str, on_status: Optional[StatusFn] = 
 def _report_run(session_id: str, on_status: StatusFn) -> Callable[[Dict[str, Any]], Awaitable[None]]:
     """Emit của một lượt chạy: vẫn đẩy lên giao diện PC, đồng thời báo tiến độ cho máy đã ra lệnh."""
     state, answer, failed = "running", "", False
+    progress: Dict[str, Any] = {}
 
     async def emit(evt: Dict[str, Any]) -> None:
         nonlocal state, answer, failed
         await broadcast(evt)
-        kind, report = evt.get("type"), None
+        kind, report, ask = evt.get("type"), None, ""
         if kind == "agent_message":
             answer = str(evt.get("content") or "") or answer
         elif kind == "message_stream_end":
@@ -1052,9 +1055,20 @@ def _report_run(session_id: str, on_status: StatusFn) -> Callable[[Dict[str, Any
         elif kind == "error":
             failed, answer = True, str(evt.get("message") or answer)
         elif kind == "approval_required":
-            report = ("approval", str(evt.get("description") or "Cần duyệt một thao tác trên PC"))
+            report, ask = ("approval", str(evt.get("description") or "Cần duyệt một thao tác trên PC")), str(evt.get("request_id") or "")
         elif kind == "quota_paused":
             report = ("approval", str((evt.get("problem") or {}).get("title") or "PC hết lượt gọi AI") + ", cần xử lý trên PC")
+        elif kind == "log_added":
+            step = next((e for e in reversed(evt.get("entries") or []) if e.get("kind") == "step" and e.get("tier") != "smart_stop"), None)
+            if step:
+                progress.update(step=step["n"], action=step["title"])
+                report = ("running", "")
+        elif kind == "timer_tick":
+            # Nhịp mỗi giây cũng cho biết PC vừa được tạm dừng, chạy tiếp hoặc duyệt ngay tại chỗ.
+            now, first = {"running": "running", "paused_user": "paused"}.get(str(evt.get("status"))), "remaining" not in progress
+            progress.update(remaining=evt.get("remaining_sec"), limit=max(progress.get("limit", 0), int(evt.get("remaining_sec") or 0)))
+            if now and (first or now != state):
+                report = (now, "")
         elif kind == "status" and evt.get("status") == "running" and state != "running":
             report = ("running", "")
         elif kind == "run_finished":
@@ -1065,11 +1079,28 @@ def _report_run(session_id: str, on_status: StatusFn) -> Callable[[Dict[str, Any
         if report:
             state = report[0]
             try:
-                await on_status(*report)
+                await on_status(*report, **({} if report[0] in FINAL_STATES else {**progress, "ask": ask}))
             except Exception:
                 pass
 
     return emit
+
+
+async def _control_mobile_run(session_id: str, action: str) -> bool:
+    """Điện thoại điều khiển lệnh nó đã gửi. False nếu phiên không còn ở trạng thái làm được việc đó."""
+    status = next((r.get("status") for r in engine.get_state()["runs"] if r["session_id"] == session_id), "idle")
+    if action == "pause":
+        return await engine.pause(broadcast, session_id)
+    if action == "stop" and status != "idle":
+        await engine.stop("Đã dừng từ điện thoại.", session_id)
+        return True
+    if action == "resume" and status == "paused_user":
+        await engine.resume(broadcast, session_id)
+        return True
+    if action in ("allow", "deny") and status == "awaiting_approval":
+        engine.resolve_approval("allow_once" if action == "allow" else "deny", session_id)
+        return True
+    return False
 
 
 def _mobile_playbook_prompt(playbook_id: str) -> Optional[str]:

@@ -6,7 +6,7 @@ App Android (bridge/PcLanWebSocketClient.kt) quét mã QR chứa
 Mọi gói tin là JSON {"type": ..., "payload": {...}}.
 
 Android -> PC: auth_hello, ping, pong, clipboard_sync, remote_voice_cmd,
-               remote_camera_frame, skill_sync, key_sync_request, key_sync
+               remote_camera_frame, skill_sync, key_sync_request, key_sync, cmd_control
 PC -> Android: auth_ok, auth_error, ping, pong, clipboard_sync, skill_sync,
                agent_dispatch, file_push, file_cancel, key_sync_request, key_sync
 
@@ -37,12 +37,13 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from file_transfer import FileTransfers
-from mobile_hub import ALL, KNOWN_CAPS, PC_ID, Hub, cmd_id
+from mobile_hub import ALL, CMD_ACTIONS, CONTROL_ERRORS, FINAL_STATES, KNOWN_CAPS, PC_ID, Hub, cmd_id
 from mobile_tls import TlsIdentity, ensure_identity
 
 EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
-StatusFn = Callable[[str, str], Awaitable[None]]  # (state, message) của cmd_status
+StatusFn = Callable[..., Awaitable[None]]  # (state, message, **tiến độ) của cmd_status, xem CMD_EXTRA trong mobile_hub.py
 StartAgentFn = Callable[[str, Optional[StatusFn]], Awaitable[Dict[str, Any]]]
+ControlAgentFn = Callable[[str, str], Awaitable[bool]]  # (session_id, action) -> còn việc để điều khiển hay không
 PlaybookPromptFn = Callable[[str], Optional[str]]
 SkillHandlerFn = Callable[[Dict[str, Any]], Any]
 HelloFramesFn = Callable[[], List[Dict[str, Any]]]
@@ -269,6 +270,7 @@ class MobileBridge:
         key_export: Optional[KeyExportFn] = None,
         key_import: Optional[KeyImportFn] = None,
         playbook_prompt: Optional[PlaybookPromptFn] = None,
+        control_agent: Optional[ControlAgentFn] = None,
     ) -> None:
         self.data_dir = Path(data_dir)
         self.emit = emit
@@ -278,6 +280,9 @@ class MobileBridge:
         self.key_export = key_export
         self.key_import = key_import
         self.playbook_prompt = playbook_prompt
+        self.control_agent = control_agent
+        # Lệnh PC đang chạy hộ điện thoại: (id điện thoại, cmdId) -> phiên và câu hỏi duyệt đang chờ.
+        self._commands: Dict[Tuple[str, str], Dict[str, str]] = {}
         # Yêu cầu lấy key đang chờ điện thoại trả lời (theo id điện thoại).
         self._key_waiters: Dict[str, asyncio.Future] = {}
         self.settings_file = self.data_dir / "mobile_bridge.json"
@@ -791,6 +796,8 @@ class MobileBridge:
                 await self._run_command(client, prompt, p)
             else:
                 await self.hub.send_status(client.id, {**p, "state": "rejected", "message": "Lệnh trống."})
+        elif msg_type == "cmd_control":
+            await self._control_command(client, p)
         elif msg_type == "cmd_status":
             # Kết quả lệnh do chính PC gửi xuống điện thoại.
             await self.emit({
@@ -845,14 +852,42 @@ class MobileBridge:
         """Chạy Agent PC theo lệnh từ điện thoại; có cmdId thì báo lại tiến độ và câu trả lời cuối."""
         on_status: Optional[StatusFn] = None
         cid, requester = cmd_id(p), client.id
+        run = {"session": "", "ask": ""}
         if cid:
-            async def on_status(state: str, message: str = "") -> None:
-                await self.hub.send_status(requester, {"cmdId": cid, "state": state, "message": message})
+            self._commands[(requester, cid)] = run
+
+            async def on_status(state: str, message: str = "", **extra: Any) -> None:
+                run["ask"] = str(extra.get("ask") or "")
+                if state in FINAL_STATES:
+                    self._commands.pop((requester, cid), None)
+                elif self.control_agent and client.secure:
+                    extra["control"] = True
+                await self.hub.send_status(requester, {**extra, "cmdId": cid, "state": state, "message": message})
 
         started: Dict[str, Any] = {"ok": False, "reason": "PC đang tắt nhận lệnh từ điện thoại"}
         if self.settings.get("accept_voice_agent") and self.start_agent:
             started = await self.start_agent(prompt, on_status)
+            run["session"] = str(started.get("session_id") or "")
         if on_status and not started.get("ok"):
             await on_status("rejected", str(started.get("reason") or "PC không nhận lệnh"))
         await self.emit({"type": "mobile_voice", "device": client.device_name, "transcript": prompt, "started": started})
+
+    async def _control_command(self, client: MobileClient, p: Dict[str, Any]) -> None:
+        """Điện thoại tạm dừng, dừng hẳn hoặc duyệt lệnh do chính nó gửi. Chỉ qua kết nối mã hóa."""
+        action, run = str(p.get("action") or ""), self._commands.get((client.id, cmd_id(p)))
+        code = ""
+        if not client.secure:
+            code = "insecure"
+        elif action not in CMD_ACTIONS or not self.control_agent:
+            code = "unsupported"
+        elif not run or not run["session"]:
+            code = "gone"
+        elif action in ("allow", "deny") and (not run["ask"] or str(p.get("ask") or "") != run["ask"]):
+            code = "gone"  # câu hỏi đã được trả lời trên PC, hoặc PC đang hỏi việc khác
+        elif not await self.control_agent(run["session"], action):
+            code = "gone"
+        if code:
+            await client.send("route_error", {"to": PC_ID, "type": "cmd_control", "cmdId": cmd_id(p), "code": code, "message": CONTROL_ERRORS[code]})
+        elif action in ("allow", "deny"):
+            run["ask"] = ""  # mỗi câu hỏi chỉ được trả lời một lần
 

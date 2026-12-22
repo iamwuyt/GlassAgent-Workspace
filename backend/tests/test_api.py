@@ -198,3 +198,50 @@ def test_rpm_and_five_subagent_slots_are_saved_and_cleaned(client, keys):
     d = client.get("/api/key-roles", headers=H).json()
     assert [x["ref"] for x in d["subagents"]] == [refs[2], refs[1]]
     client.put("/api/settings", json={"reserve_rpm": 0, "subagents": []}, headers=H)
+
+
+def test_phone_is_told_each_step_and_every_change_of_state(monkeypatch):
+    """Lệnh từ điện thoại: báo từng bước, câu hỏi duyệt, tạm dừng; nhịp đồng hồ không gửi mỗi giây."""
+    import asyncio
+
+    sent = []
+
+    async def on_status(state, message="", **extra):
+        sent.append((state, message, {k: v for k, v in extra.items() if v}))
+
+    async def quiet(_evt):
+        pass
+
+    monkeypatch.setattr(main, "broadcast", quiet)
+    monkeypatch.setattr(main.engine, "was_stopped", lambda _sid: False)
+    step = {"kind": "step", "n": 1, "tier": "green", "title": "Mở trang tính"}
+
+    async def scenario():
+        emit = main._report_run("s1", on_status)
+        for sec, status in ((300, "running"), (299, "running")):
+            await emit({"type": "timer_tick", "remaining_sec": sec, "status": status})
+        await emit({"type": "log_added", "entries": [{"kind": "run", "title": "việc"}, step]})
+        await emit({"type": "approval_required", "description": "Bấm Gửi", "request_id": "q1"})
+        await emit({"type": "timer_tick", "remaining_sec": 290, "status": "awaiting_approval"})
+        await emit({"type": "timer_tick", "remaining_sec": 290, "status": "running"})
+        await emit({"type": "timer_tick", "remaining_sec": 289, "status": "paused_user"})
+        await emit({"type": "timer_tick", "remaining_sec": 289, "status": "paused_user"})
+        await emit({"type": "agent_message", "content": "Đã gửi"})
+        await emit({"type": "run_finished"})
+
+    asyncio.run(scenario())
+    done = {"step": 1, "action": "Mở trang tính", "limit": 300}
+    assert sent == [
+        ("running", "", {"remaining": 300, "limit": 300}),
+        ("running", "", {**done, "remaining": 299}),
+        ("approval", "Bấm Gửi", {**done, "remaining": 299, "ask": "q1"}),
+        ("running", "", {**done, "remaining": 290}),
+        ("paused", "", {**done, "remaining": 289}),
+        ("done", "Đã gửi", {}),
+    ]
+
+
+def test_phone_control_is_refused_once_the_run_is_over():
+    import asyncio
+    for action in ("pause", "resume", "stop", "allow", "deny"):
+        assert asyncio.run(main._control_mobile_run("không-có", action)) is False
