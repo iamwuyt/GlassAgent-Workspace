@@ -63,7 +63,8 @@
     {"id": "77", "group": 8, "name": "Đổ chuông tìm máy", "tier": "green", "on": ["pc", "android", "ios"], "lan": true, "rules": [
       {"op": "here", "re": "(?:đổ|reo|phát|rung) chuông(?: ở)? máy này"},
       {"op": "find", "on": ["pc"], "re": "(?:tìm|(?:đổ|reo|phát|rung|gọi) chuông)(?: tìm)? {dt}(?: (?:ở đâu|đâu rồi|để đâu))?|{dt} (?:ở đâu rồi|đâu rồi|để đâu rồi)"},
-      {"op": "find", "on": ["android", "ios"], "re": "(?:tìm|(?:đổ|reo|phát|rung|gọi) chuông)(?: tìm)? (?:{may}|{dt}|điện thoại kia|các máy)(?: (?:ở đâu|đâu rồi|để đâu))?"}
+      {"op": "find", "on": ["android", "ios"], "set": {"to": "pc"}, "re": "(?:tìm|(?:đổ|reo|phát|rung|gọi) chuông)(?: tìm)? {may}(?: (?:ở đâu|đâu rồi|để đâu))?"},
+      {"op": "find", "on": ["android", "ios"], "set": {"to": "all"}, "re": "(?:tìm|(?:đổ|reo|phát|rung|gọi) chuông)(?: tìm)? (?:{dt}|điện thoại kia|các máy)(?: (?:ở đâu|đâu rồi|để đâu))?"}
     ]},
     {"id": "78", "group": 8, "name": "Không làm phiền trên mọi máy", "tier": "green", "on": ["pc", "android", "ios"], "lan": true, "rules": [
       {"op": "on", "re": "{doi}?(?:chế độ )?(?:không làm phiền|đừng làm phiền|dnd|yên tĩnh) {moimay}"},

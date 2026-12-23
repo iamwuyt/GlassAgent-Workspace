@@ -19,7 +19,7 @@ import uvicorn  # noqa: E402
 import main  # noqa: E402
 import voice_input  # noqa: E402
 
-from test_bug_report import FakeGitHub  # noqa: E402
+from fake_github import FakeGitHub  # noqa: E402
 
 main.bug_reports._transport = FakeGitHub()
 voice_input.transcribe = fake_llm.fake_transcribe
