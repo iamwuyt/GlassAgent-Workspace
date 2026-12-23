@@ -1,0 +1,49 @@
+{
+ "pages": [
+  {
+   "report": {
+    "kind": "bug",
+    "title": "Nút gửi bị lệch",
+    "app": "Android",
+    "version": "#120 · abc1234",
+    "device": "Xiaomi POCO X8 Pro, Android 16",
+    "at": "2026-12-23 16:20:00 +0700",
+    "text": "Nút gửi bị lệch\nkhi xoay ngang",
+    "log": ""
+   },
+   "images": [
+    "anh-1.jpg",
+    "anh-2.jpg"
+   ],
+   "out": "# Lỗi: Nút gửi bị lệch\n\n- Ứng dụng: Android\n- Phiên bản: #120 · abc1234\n- Máy: Xiaomi POCO X8 Pro, Android 16\n- Lúc gửi: 2026-12-23 16:20:00 +0700\n\n## Mô tả\n\nNút gửi bị lệch\nkhi xoay ngang\n\n## Ảnh\n\n![anh-1.jpg](anh-1.jpg)\n![anh-2.jpg](anh-2.jpg)\n"
+  },
+  {
+   "report": {
+    "kind": "idea",
+    "title": "Thêm nút chép nhanh",
+    "app": "iPhone",
+    "version": "1.0 (57)",
+    "device": "iPhone17,1, iOS 26.2",
+    "at": "2026-12-23 08:05:09 +0000",
+    "text": "Thêm nút chép nhanh",
+    "log": "Mở YouTube\n1. chạm ```nút```"
+   },
+   "images": [],
+   "out": "# Góp ý: Thêm nút chép nhanh\n\n- Ứng dụng: iPhone\n- Phiên bản: 1.0 (57)\n- Máy: iPhone17,1, iOS 26.2\n- Lúc gửi: 2026-12-23 08:05:09 +0000\n\n## Mô tả\n\nThêm nút chép nhanh\n\n## Nhật ký lượt chạy\n\n```\nMở YouTube\n1. chạm '''nút'''\n```\n"
+  }
+ ],
+ "titles": [
+  [
+   "  Nút   gửi\nbị lệch ",
+   "Nút gửi bị lệch"
+  ],
+  [
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ],
+  [
+   "🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂",
+   "🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂"
+  ]
+ ]
+}

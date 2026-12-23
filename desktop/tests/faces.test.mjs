@@ -93,3 +93,34 @@ test('Để yên 5 phút thì Lumi ngủ, có người thì thức', () => {
   m.step(SLEEP_AFTER + 500);
   assert.equal(m.mood, 'idle');
 });
+
+test('yêu cầu đổi nét: luôn ra nét khác, về nghỉ thì là nét thư thái', () => {
+  const m = new LumiMotion(0, () => 0);
+  const settle = (from) => { for (let t = from; t < from + 600; t += 16) m.step(t); };
+  settle(0);
+  const before = m.face;
+  m.jump(600);
+  settle(616);
+  assert.notEqual(m.face, before);
+  m.jump(1300, true);
+  settle(1316);
+  assert.equal(m.face, 18);
+});
+
+test('Xong việc, cảnh báo và chạm vào thì nảy rõ hơn đổi nét thường, rồi về yên', () => {
+  const peak = (mood, tap) => {
+    const m = new LumiMotion(0, () => 0.5);
+    for (let now = 0; now <= 2000; now += 16) m.step(now, 'voice');
+    if (tap) m.kick();
+    let top = 0;
+    for (let now = 2016; now <= 5000; now += 16) {
+      m.step(now, mood);
+      top = Math.max(top, Math.abs(m.squash));
+    }
+    assert.ok(Math.abs(m.squash) < 0.005, `${mood} chưa về yên`);
+    return top;
+  };
+  const calm = peak('think');
+  for (const mood of ['done', 'ask', 'red_lock']) assert.ok(peak(mood) > calm * 2, mood);
+  assert.ok(peak('voice', true) > calm * 2);
+});

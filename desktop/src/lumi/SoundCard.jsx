@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { sound } from './sound';
 import { TIMBRES } from './soundEngine.mjs';
 
@@ -26,8 +26,10 @@ function Volume({ label, value, onCommit, testId }) {
 }
 
 /** Mục Âm thanh trong Cài đặt: bật tắt, chất âm, âm lượng và nghe thử từng tiếng. */
-export default function SoundCard({ settings = {}, onPatch }) {
-  const [browsing, setBrowsing] = useState(false);
+export default function SoundCard({ settings = {}, onPatch, browse = false }) {
+  const [browsing, setBrowsing] = useState(browse);
+  const card = useRef(null);
+  useEffect(() => { if (browse) card.current.scrollIntoView({ block: 'start' }); }, []);
   const on = settings.glass_sound !== false;
   const timbre = settings.sound_timbre || 'glass';
 
@@ -37,7 +39,7 @@ export default function SoundCard({ settings = {}, onPatch }) {
   }
 
   return (
-    <div className="role-card lumi-sound" data-testid="lumi-sound">
+    <div ref={card} className="role-card lumi-sound" data-testid="lumi-sound">
       <label className="lumi-sound-head">
         <span>Âm thanh của Lumi</span>
         <input type="checkbox" checked={on} onChange={(e) => patch({ glass_sound: e.target.checked }, () => sound.sfx('boot'))} />

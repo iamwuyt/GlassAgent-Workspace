@@ -25,6 +25,13 @@ export function nextIntro(enabled) {
   }
 }
 
+/** Một đoạn mở đầu khác đoạn vừa xem, khi người dùng nhờ chiếu lại. */
+export function anotherIntro() {
+  const intro = pickIntro(intros, localStorage.getItem(LAST_KEY));
+  localStorage.setItem(LAST_KEY, intro.id);
+  return intro;
+}
+
 /** Màn hình mở đầu cùng Lumi. Luôn nền trắng, bỏ qua được bất cứ lúc nào bằng nút, phím Esc hoặc Enter. */
 export default function Intro({ intro, onDone }) {
   const canvasRef = useRef(null);

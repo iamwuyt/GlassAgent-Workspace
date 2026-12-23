@@ -247,7 +247,7 @@ try {
       pages += Math.max(1, await subs.count());
       await shot(`02-cai-dat-${i + 1}`);
     }
-    assert.equal(pages, 14, 'đủ 13 trang cũ và trang nhật ký');
+    assert.equal(pages, 15, 'đủ 13 trang cũ, trang nhật ký và trang báo lỗi');
     await closeSettings();
   });
 
@@ -410,6 +410,7 @@ try {
     const card = page.getByTestId('mobile-files');
     await page.evaluate((d) => { window.__e2eDir = d; }, dir);
     await page.waitForFunction(() => document.body.innerText.includes('Pixel E2E'), null, { timeout: 10000 });
+    await page.getByTestId('lan-scene').getByRole('img', { name: 'Đã kết nối: PC này, Pixel E2E' }).waitFor();
 
     await card.locator('input[type=file]').setInputFiles(join(dir, 'anh-pc.png'));
     const push = await page.evaluate(() => window.__pushed);
@@ -789,6 +790,125 @@ try {
     await page.getByTitle('Cuộc trò chuyện mới').first().click();
     await page.getByTestId('lumi-chips').getByRole('button').last().click();
     await page.locator('.msg.assistant').getByText(/Ổ đĩa hệ thống còn trống/).waitFor();
+  });
+
+  await step('Việc Tầng Cam tại máy: hỏi trước, từ chối thì không làm gì', async () => {
+    await page.getByTitle('Cuộc trò chuyện mới').first().click();
+    await page.locator('.ph-input').fill('gom gọn thư mục tải xuống');
+    await page.keyboard.press('Enter');
+    const bar = page.locator('.approval-bar');
+    await bar.getByText(/Chuyển 1 tệp ở thư mục Tải xuống/).waitFor();
+    assert.equal(await bar.getByRole('button', { name: 'Luôn luôn cho phép' }).count(), 0);
+    await shot('hoi-duyet-tai-may');
+    await bar.getByRole('button', { name: 'Không cho phép' }).click();
+    await page.locator('.msg.assistant').getByText(/chưa làm gì cả/).waitFor();
+    await bar.waitFor({ state: 'detached' });
+  });
+
+  await step('Tác vụ 101 đến 200: thở, bài tập, đồng hồ, tiếng mưa, việc chạy nền, bong bóng nổi', async () => {
+    const say = async (text) => { await page.locator('.ph-input').fill(text); await page.keyboard.press('Enter'); };
+    const calm = page.getByTestId('lumi-calm');
+    await page.getByTitle('Cuộc trò chuyện mới').first().click();
+    await say('thở thư giãn');
+    await calm.getByText('Hít vào').waitFor();
+    await calm.getByText('Giữ hơi').waitFor();
+    await shot('tho-thu-gian');
+    await page.keyboard.press('Escape');
+    await calm.waitFor({ state: 'detached' });
+    await say('tập 30 giây nghỉ 15 giây 8 hiệp');
+    await calm.getByText('Hiệp 1 trên 8').waitFor();
+    await calm.getByText('Tập', { exact: true }).waitFor();
+    await shot('bai-tap');
+    await calm.getByRole('button', { name: 'Đóng' }).click();
+    await say('mở đồng hồ toàn màn hình');
+    await calm.locator('time').waitFor();
+    await shot('dong-ho');
+    await calm.getByRole('button', { name: 'Đóng' }).click();
+    await calm.waitFor({ state: 'detached' });
+    await say('phát tiếng mưa');
+    const strip = page.getByTestId('lumi-timers');
+    await strip.getByText('Tiếng mưa').waitFor();
+    await strip.getByRole('button', { name: 'Tắt Tiếng mưa' }).click();
+    await strip.waitFor({ state: 'detached' });
+    await say('tính mã sha256 của tệp vừa tải');
+    await page.locator('.msg.assistant').last().getByText(/SHA-256/i).waitFor();
+    assert.equal(await page.locator('.msg.assistant .streaming, .stop-btn').count(), 0);
+    await say('chuyển sang bong bóng nổi');
+    await page.locator('.lumi-mini.orb').waitFor();
+    await page.getByRole('button', { name: 'Mở thẻ chi tiết' }).click();
+    await page.locator('.lumi-mini:not(.orb)').waitFor();
+    await page.getByRole('button', { name: 'Mở lại cửa sổ GlassAgent' }).click();
+    await page.locator('.ph-input').waitFor();
+  });
+
+  await step('Tác vụ 351 đến 500: giãn cơ, đếm nhịp, che màn hình, phiên tạm, ảnh Lumi, khóa Windows Hello', async () => {
+    const say = async (text) => { await page.locator('.ph-input').fill(text); await page.keyboard.press('Enter'); };
+    const calm = page.getByTestId('lumi-calm');
+    await page.getByTitle('Cuộc trò chuyện mới').first().click();
+    await say('tập giãn cổ và vai');
+    await calm.getByText('Động tác 1 trên 8').waitFor();
+    await shot('gian-co');
+    await page.keyboard.press('Escape');
+    await calm.waitFor({ state: 'detached' });
+    await say('bật máy đếm nhịp 90');
+    const strip = page.getByTestId('lumi-timers');
+    await strip.getByText('Máy đếm nhịp').waitFor();
+    await strip.getByRole('button', { name: 'Tắt máy đếm nhịp' }).click();
+    await strip.waitFor({ state: 'detached' });
+
+    const veil = page.getByTestId('lumi-veil');
+    await say('che mờ GlassAgent');
+    await veil.waitFor();
+    await shot('che-man-hinh');
+    await page.keyboard.press('Control+Shift+H');
+    await veil.waitFor({ state: 'detached' });
+
+    await say('bật phiên tạm');
+    await page.locator('.msg').first().waitFor({ state: 'detached' });
+    await say('xuất ảnh lumi nét cao');
+    await page.getByText(/Đã lưu ảnh Lumi: .*Lumi 1000\.png/).waitFor();
+    await say('tắt phiên tạm');
+    await page.locator('.msg').first().waitFor({ state: 'detached' });
+    await page.getByText('Phiên tạm', { exact: true }).waitFor({ state: 'detached' });
+
+    await say('nghe thử hiệu ứng âm thanh');
+    await page.getByTestId('lumi-sound').getByText('Nhạc theo tác vụ, phát một lần').waitFor();
+    await page.keyboard.press('Escape');
+    await say('khóa GlassAgent bằng vân tay');
+    await page.locator('.msg.assistant').getByText(/Từ lần mở app sau/).waitFor();
+    await page.reload();
+    const lock = page.getByTestId('lumi-lock');
+    await lock.getByText(/chưa xác nhận được bạn/).waitFor();
+    await shot('khoa-app');
+    await lock.getByRole('button', { name: 'Mở khóa' }).click();
+    await lock.waitFor({ state: 'detached' });
+    await page.locator('.ph-input').waitFor();
+    await say('tắt khóa ứng dụng');
+    await page.locator('.msg.assistant').getByText('Đã bỏ khóa GlassAgent.').waitFor();
+  });
+
+  await step('Báo lỗi: nối kho riêng tư, gửi kèm ảnh, hiện trong danh sách đã gửi', async () => {
+    const token = 'github_pat_' + 'a'.repeat(40);
+    const openHistory = page.getByTitle('Mở lịch sử cuộc trò chuyện'); // chỉ có khi thanh bên đang thu lại
+    if (await openHistory.isVisible()) await openHistory.click();
+    await page.locator('.sb-bug').click();
+    const card = page.getByTestId('bug-card');
+    await card.getByLabel('Mô tả vấn đề').fill('Nút gửi bị lệch khi thu nhỏ cửa sổ');
+    await page.getByTestId('bug-files').setInputFiles({ name: 'lỗi.png', mimeType: 'image/png', buffer: await page.screenshot() });
+    await card.getByAltText('lỗi.png').waitFor();
+    await shot('bao-loi');
+    await card.getByRole('button', { name: 'Gửi', exact: true }).click();
+    await card.getByText(/chưa gửi được/).waitFor(); // chưa nối kho thì nằm lại trên máy
+    const connect = page.getByTestId('bug-connect');
+    await connect.getByLabel('Mã truy cập GitHub').fill('sai-ma-truy-cap-hoan-toan');
+    await connect.getByRole('button').click();
+    await connect.getByText(/sai hoặc đã hết hạn/).waitFor();
+    await connect.getByLabel('Mã truy cập GitHub').fill(token);
+    await connect.getByRole('button').click();
+    await page.getByTestId('bug-list').getByText('Đã gửi:').waitFor(); // tự gửi báo lỗi đang chờ
+    await shot('bao-loi-da-gui');
+    assert.ok(!(await page.content()).includes(token));
+    await page.keyboard.press('Escape');
   });
 
   await step('Không có lỗi JavaScript trong suốt phiên', async () => {

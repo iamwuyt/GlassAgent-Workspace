@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { CHIME } from '../src/lumi/calm.mjs';
 import { createSound } from '../src/lumi/soundEngine.mjs';
 
 const data = JSON.parse(readFileSync(new URL('../src/lumi/sounds.json', import.meta.url)));
@@ -66,4 +67,29 @@ test('bản nhạc mới thay bản đang phát, tiếng gọi dồn chỉ phát
   assert.ok(first.every((n) => n.until === 0));
   assert.equal(sound.sfx('done'), true);
   assert.equal(sound.sfx('done'), false);
+});
+
+test('tiếng nền phát mãi tới khi tắt, chuông gọi đích danh vẫn kêu khi tắt tiếng app', () => {
+  const { ctx, sound } = setup({ enabled: false });
+  assert.equal(sound.noise('rain'), true);
+  const rain = ctx.started[0];
+  assert.ok(rain.loop && rain.until === undefined);
+  assert.equal(sound.noise('white'), true); // đổi loại thì tiếng cũ dừng
+  assert.equal(rain.until, 0);
+  sound.stop(); // tắt tiếng app không tắt tiếng mưa người dùng đang nghe
+  assert.equal(ctx.started[1].until, undefined);
+  assert.equal(sound.noise('off'), false);
+  assert.equal(ctx.started[1].until, 0);
+  assert.equal(sound.ring(CHIME), true);
+});
+
+test('máy đếm nhịp lặp một ô nhịp, đổi tốc độ thì nhịp cũ dừng', () => {
+  const { ctx, sound } = setup({ enabled: false });
+  assert.equal(sound.beat(90), true);
+  const slow = ctx.started[0];
+  assert.ok(slow.loop && slow.until === undefined);
+  assert.equal(sound.beat(120), true);
+  assert.equal(slow.until, 0);
+  assert.equal(sound.beat(), false);
+  assert.equal(ctx.started[1].until, 0);
 });

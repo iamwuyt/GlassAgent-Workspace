@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import os
 import secrets
 import shutil
@@ -21,7 +22,9 @@ from pydantic import BaseModel
 
 from agent_engine import AgentEngine
 from run_pool import RunPool
-from local_actions import registry as local_registry
+from bug_report import BugReportError, BugReports
+from local_actions import files, registry as local_registry, windows
+from local_actions.common import run_later
 from local_actions.runner import LocalRunner
 from local_actions.timers import TimerCenter
 from computer_use import capture_screen_base64
@@ -64,7 +67,12 @@ async def broadcast(payload: Dict[str, Any]) -> None:
 
 
 timers = TimerCenter(store.data_dir / "timers.json", broadcast)
-engine = RunPool(lambda: AgentEngine(store, llm, mcp_manager), LocalRunner(store, timers))
+bug_reports = BugReports(store.data_dir / "bao-loi")
+local_runner = LocalRunner(store, timers, lambda: mobile_bridge)
+engine = RunPool(lambda: AgentEngine(store, llm, mcp_manager), local_runner)
+local_runner.ctx.runs, local_runner.ctx.emit = engine, broadcast
+timers.on_then = lambda phrase: run_later(phrase, local_runner.ctx)
+MAX_PICTURE = 8 * 1024 * 1024
 
 THEME_MEDIA_MANIFEST: Dict[str, Dict[str, str]] = {
     "classic": {
@@ -149,12 +157,20 @@ async def _cache_theme_media_bg() -> None:
                 pass
 
 
+def _drop_temp_sessions() -> None:
+    for session_id in store.drop_temp_sessions():
+        run_log.delete(session_id)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    _drop_temp_sessions()  # lần trước app bị tắt ngang thì phiên tạm vẫn còn
     global scheduler, _media_cache_task
     scheduler = AgentScheduler(store, engine, broadcast)
     scheduler.start()
     timers.start()
+    bug_reports.start()
+    local_runner.ctx.clips.start(lambda chips: broadcast({"type": "copied", "chips": chips}))
     _media_cache_task = asyncio.create_task(_cache_theme_media_bg())
     global mobile_bridge
     mobile_bridge = MobileBridge(
@@ -167,6 +183,8 @@ async def lifespan(_app: FastAPI):
         key_import=lambda keys, device: key_sync.import_keys(store, keys, device),
         playbook_prompt=_mobile_playbook_prompt,
         control_agent=_control_mobile_run,
+        bug_reports=bug_reports,
+        knows_local=lambda prompt: engine.local_match(prompt) is not None,
     )
     try:
         await mobile_bridge.start()
@@ -180,7 +198,10 @@ async def lifespan(_app: FastAPI):
     if scheduler:
         await scheduler.stop()
     await timers.stop()
+    bug_reports.stop()
+    local_runner.ctx.clips.stop()
     await engine.stop("Backend đang tắt.")
+    _drop_temp_sessions()
     await mcp_manager.shutdown_all()
 
 
@@ -301,9 +322,13 @@ class SettingsBody(BaseModel):
     lumi_wallpaper: Optional[str] = None
     lumi_wallpaper_auto: Optional[str] = None
     lumi_eyes: Optional[str] = None
+    lumi_gaze: Optional[bool] = None
     lumi_saver: Optional[bool] = None
+    shot_format: Optional[str] = None
     home_address: Optional[str] = None
     work_address: Optional[str] = None
+    mini_note: Optional[str] = None
+    work_app: Optional[str] = None
     notify_done: Optional[bool] = None
     glass_opacity: Optional[int] = None
     glass_blur: Optional[int] = None
@@ -376,6 +401,7 @@ class FolderExportBody(BaseModel):
 
 class CreateSessionBody(BaseModel):
     title: str = "Phiên mới"
+    temp: bool = False
 
 
 @app.get("/api/health")
@@ -797,10 +823,102 @@ async def run_schedule_now(schedule_id: str) -> Dict[str, Any]:
     return {"ok": True, "schedules": store.list_schedules()}
 
 
+class BugAccountBody(BaseModel):
+    token: str
+    repo: str = ""
+
+
+class BugReportBody(BaseModel):
+    kind: str = "bug"
+    text: str
+    images: List[str] = []  # base64
+    version: str = ""
+    session_id: str = ""  # kèm nhật ký của phiên này
+
+
+@app.get("/api/bug-report")
+async def bug_report_state() -> Dict[str, Any]:
+    return bug_reports.state()
+
+
+@app.post("/api/bug-report/account")
+async def connect_bug_report(body: BugAccountBody) -> Dict[str, Any]:
+    try:
+        await bug_reports.connect(body.token, body.repo)
+    except BugReportError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    await bug_reports.flush()
+    return bug_reports.state()
+
+
+@app.delete("/api/bug-report/account")
+async def disconnect_bug_report() -> Dict[str, Any]:
+    bug_reports.disconnect()
+    return bug_reports.state()
+
+
+@app.post("/api/bug-report")
+async def send_bug_report(body: BugReportBody) -> Dict[str, Any]:
+    """Cất rồi gửi ngay. Chưa gửi được thì báo lỗi nằm lại ở `waiting` kèm lý do."""
+    try:
+        images = [base64.b64decode(i.split(",", 1)[-1], validate=True) for i in body.images]
+        log = "\n".join(f"{e.get('status', '')} {e.get('title') or e.get('prompt') or ''} {e.get('result') or ''}".strip()
+                        for e in run_log.read(body.session_id)) if body.session_id else ""
+        key = await asyncio.to_thread(bug_reports.add, body.kind, body.text, images, body.version, log)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Ảnh gửi lên bị hỏng.")
+    except BugReportError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    await bug_reports.flush()
+    return {"id": key, **bug_reports.state()}
+
+
+@app.post("/api/bug-report/retry")
+async def retry_bug_reports() -> Dict[str, Any]:
+    await bug_reports.flush()
+    return bug_reports.state()
+
+
+@app.delete("/api/bug-report/{key}")
+async def discard_bug_report(key: str) -> Dict[str, Any]:
+    bug_reports.discard(key)
+    return bug_reports.state()
+
+
 @app.get("/api/local-actions")
 async def list_local_actions() -> Dict[str, Any]:
     """Các tác vụ PC tự làm tại máy, không tốn token AI."""
     return {"actions": local_registry.catalog(), "chips": local_registry.RULES["chips"][local_registry.PLATFORM]}
+
+
+@app.post("/api/unlock")
+async def unlock_app() -> Dict[str, Any]:
+    """Mở màn khóa của app. Máy đã gỡ Windows Hello thì cho qua, vì muốn gỡ cũng phải có mật khẩu Windows."""
+    def ask() -> bool:
+        return not windows.hello_ready() or windows.hello("Mở khóa GlassAgent")
+    try:
+        return {"ok": await asyncio.to_thread(ask)}
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(status_code=502, detail=f"Chưa gọi được Windows Hello: {str(exc)[:160]}")
+
+
+@app.post("/api/lumi-picture")
+async def save_lumi_picture(request: Request) -> Dict[str, Any]:
+    """Cất ảnh Lumi do giao diện vẽ vào thư mục Ảnh. Thân yêu cầu là tệp PNG."""
+    png = await request.body()
+    if len(png) > MAX_PICTURE or not png.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise HTTPException(status_code=400, detail="Ảnh Lumi không đọc được.")
+
+    def save() -> str:
+        folder = windows.folder("pictures") / "GlassAgent"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = files.free_name(folder / "Lumi 1000.png")
+        path.write_bytes(png)
+        return str(path)
+    try:
+        return {"path": await asyncio.to_thread(save)}
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"Chưa lưu được ảnh: {exc}")
 
 
 @app.delete("/api/timers/{timer_id}")
@@ -913,7 +1031,7 @@ async def list_sessions() -> Dict[str, Any]:
 
 @app.post("/api/sessions")
 async def create_session(body: CreateSessionBody) -> Dict[str, Any]:
-    session = store.create_session(body.title)
+    session = store.create_session(body.title, body.temp)
     return {"session": session}
 
 
@@ -1091,15 +1209,16 @@ async def _start_agent_from_mobile(prompt: str, on_status: Optional[StatusFn] = 
 
 def _report_run(session_id: str, on_status: StatusFn) -> Callable[[Dict[str, Any]], Awaitable[None]]:
     """Emit của một lượt chạy: vẫn đẩy lên giao diện PC, đồng thời báo tiến độ cho máy đã ra lệnh."""
-    state, answer, failed = "running", "", False
+    state, answer, failed, picture = "running", "", False, ""
     progress: Dict[str, Any] = {}
 
     async def emit(evt: Dict[str, Any]) -> None:
-        nonlocal state, answer, failed
+        nonlocal state, answer, failed, picture
         await broadcast(evt)
         kind, report, ask, guard = evt.get("type"), None, "", ""
         if kind == "agent_message":
             answer = str(evt.get("content") or "") or answer
+            picture = str(evt.get("screenshot") or "") if evt.get("local") else ""
         elif kind == "message_stream_end":
             answer = str((evt.get("message") or {}).get("content") or "") or answer
         elif kind == "error":
@@ -1131,7 +1250,7 @@ def _report_run(session_id: str, on_status: StatusFn) -> Callable[[Dict[str, Any
         if report:
             state = report[0]
             try:
-                await on_status(*report, **({} if report[0] in FINAL_STATES else {**progress, "ask": ask, "guard": guard}))
+                await on_status(*report, **({"image": picture} if report[0] in FINAL_STATES else {**progress, "ask": ask, "guard": guard}))
             except Exception:
                 pass
 
@@ -1209,6 +1328,7 @@ class MobileSettingsBody(BaseModel):
     accept_voice_agent: Optional[bool] = None
     receive_files: Optional[bool] = None
     receive_dir: Optional[str] = None
+    phone_notices: Optional[bool] = None
     allow_relay: Optional[bool] = None
 
 
@@ -1246,9 +1366,10 @@ async def api_mobile_pin() -> Dict[str, Any]:
 
 @app.get("/api/mobile/doctor")
 async def api_mobile_doctor() -> Dict[str, Any]:
-    """Kiểm tra mạng và tường lửa Windows cho cổng của cầu nối."""
+    """Kiểm tra dải mạng, loại mạng và tường lửa Windows cho cổng của cầu nối."""
     bridge = _require_bridge()
-    return await asyncio.to_thread(lan_doctor.check, bridge.port, bridge.pairing()["host"])
+    found = await asyncio.to_thread(lan_doctor.check, bridge.port, bridge.pairing()["host"])
+    return {**found, "subnet": bridge.subnet()}
 
 
 @app.post("/api/mobile/doctor/open-port")

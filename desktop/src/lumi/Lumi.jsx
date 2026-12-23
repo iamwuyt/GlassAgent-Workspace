@@ -14,6 +14,10 @@ let saver = false;
 /** Chế độ tiết kiệm pin: mọi Lumi vẽ 24 hình mỗi giây. */
 export const setLumiSaver = (on) => { saver = on; };
 
+let gazing = true;
+/** Mắt Lumi có nhìn theo con trỏ chuột không, dùng chung cho mọi Lumi trong app. */
+export const setLumiGaze = (on) => { gazing = on; };
+
 /**
  * Lumi. Không truyền `mood` thì Lumi tự đi theo các chuỗi 30 nét mặt; `follow` cho mắt nhìn theo chuột khi chuột ở gần.
  * Mỗi lần đổi nét đều chớp mắt và nảy nhẹ để hai nét không nhảy cóc.
@@ -78,6 +82,7 @@ export default function Lumi({ size = 126, mood = null, light = true, follow = f
     function onMove(e) {
       motion.wake(performance.now());
       if (!propsRef.current.follow) return;
+      if (!gazing) { onLeave(); return; }
       const r = canvas.getBoundingClientRect();
       const dx = e.clientX - (r.left + r.width / 2);
       const dy = e.clientY - (r.top + r.height / 2);
@@ -87,6 +92,7 @@ export default function Lumi({ size = 126, mood = null, light = true, follow = f
     }
     const onKey = () => motion.wake(performance.now());
     const onTap = () => motion.kick();
+    const onJump = (e) => motion.jump(performance.now(), e.detail === 'rest');
     const onLeave = () => { near = false; target[0] = 0; target[1] = 0; };
     const onVisible = () => {
       cancelAnimationFrame(raf);
@@ -101,6 +107,7 @@ export default function Lumi({ size = 126, mood = null, light = true, follow = f
     }
     window.addEventListener('pointermove', onMove);
     window.addEventListener('keydown', onKey);
+    window.addEventListener('lumi-face', onJump);
     const tapArea = canvas.closest('button');
     tapArea?.addEventListener('pointerdown', onTap);
     document.documentElement.addEventListener('pointerleave', onLeave);
@@ -110,6 +117,7 @@ export default function Lumi({ size = 126, mood = null, light = true, follow = f
       cancelAnimationFrame(raf);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('lumi-face', onJump);
       tapArea?.removeEventListener('pointerdown', onTap);
       document.documentElement.removeEventListener('pointerleave', onLeave);
       document.removeEventListener('visibilitychange', onVisible);

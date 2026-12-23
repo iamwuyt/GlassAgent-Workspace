@@ -43,6 +43,11 @@ def read(session_id: str) -> List[Dict[str, Any]]:
     return entries
 
 
+def saved() -> List[Path]:
+    """Tệp nhật ký của mọi cuộc trò chuyện."""
+    return sorted(_path("x").parent.glob("*.jsonl"))
+
+
 def delete(session_id: str) -> None:
     _path(session_id).unlink(missing_ok=True)
 

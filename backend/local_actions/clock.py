@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from typing import Any, Dict, List, Optional
 
 from .calc import fold, number, plain
@@ -26,6 +27,26 @@ def duration(g: Dict[str, str]) -> Optional[int]:
         total += more * (SECONDS[fold(g["ub"])] if g.get("ub") else size / 60)
     seconds = int(total + 0.5)
     return seconds if 1 <= seconds <= MAX_SECONDS else None
+
+
+def mark(text: str) -> Optional[float]:
+    """Mốc trong video, tính bằng giây: "giây 15", "1:20", "1 phút 10 giây", "2,5"."""
+    text = fold(text).replace(" thu ", " ")
+    if ":" in text:
+        total = 0.0
+        for part in text.split(":"):
+            total = total * 60 + int(part)
+        return total
+    parts = re.findall(r"[0-9]+(?:[.,][0-9]+)?|phut|giay|p|s", text)
+    if parts and not parts[0][0].isdigit():  # "phút 1 giây 20": đơn vị đứng trước số
+        parts = [part for pair in zip(parts[1::2], parts[::2]) for part in pair]
+    total, count = 0.0, None
+    for part in [*parts, "giay"]:
+        if part[0].isdigit():
+            count = float(part.replace(",", "."))
+        elif count is not None:
+            total, count = total + count * (60 if part[0] == "p" else 1), None
+    return total if parts else None
 
 
 def time_of_day(g: Dict[str, str]) -> Optional[Dict[str, str]]:

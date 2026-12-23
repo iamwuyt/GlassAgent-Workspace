@@ -3,6 +3,7 @@ import { Smartphone, RefreshCw, Copy, Send, Clipboard, KeyRound, Camera, BookOpe
 import { api } from '../services/api';
 import MobileFilesCard from './MobileFilesCard';
 import LanDoctorCard from './LanDoctorCard';
+import LanCanvas from '../lumi/LanCanvas';
 
 const rowStyle = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13 };
 const hintStyle = { fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .74)', lineHeight: 1.45 };
@@ -326,6 +327,15 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange, light
           </span>
           <input type="checkbox" checked={Boolean(settings.allow_relay)} onChange={(e) => patch({ allow_relay: e.target.checked })} />
         </label>
+        <label style={rowStyle}>
+          <span>
+            Hiện thông báo của điện thoại Android trên PC này
+            <span style={{ display: 'block', ...hintStyle, marginTop: 2 }}>
+              Trên điện thoại bạn nói "đưa thông báo lên máy tính" để cấp quyền. Tin có mã xác minh không được gửi.
+            </span>
+          </span>
+          <input type="checkbox" checked={Boolean(settings.phone_notices)} onChange={(e) => patch({ phone_notices: e.target.checked })} />
+        </label>
         {err && <div style={{ fontSize: 12, color: 'var(--p-fb7185, #fb7185)' }}>{err}</div>}
         {msg && <div style={{ fontSize: 12, color: 'var(--p-7dd3fc, #7dd3fc)' }}>{msg}</div>}
       </div>
@@ -338,6 +348,11 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange, light
           </button>
         </div>
         {!connected && <div style={hintStyle}>Chưa có điện thoại nào. Quét mã QR ở trên bằng app GlassAgent trên điện thoại, nhiều máy cùng quét được.</div>}
+        {connected && (
+          <div className="lan-scene" data-testid="lan-scene">
+            <LanCanvas names={['PC này', ...clients.map((c) => c.device_name)]} latency={clients.length === 1 ? clients[0].latency_ms : null} light={lightInk} width={420} />
+          </div>
+        )}
         {clients.map((c) => (
           <div key={c.id} style={{ fontSize: 12.5, display: 'flex', justifyContent: 'space-between', gap: 8 }}>
             <span>

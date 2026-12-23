@@ -20,7 +20,7 @@ from run_pool import RunPool
 
 DATA = json.loads((Path(__file__).with_name("local_phrases.json")).read_text(encoding="utf-8"))
 PLATFORMS = ("pc", "android", "ios")
-CORE = [f"{n:02d}" for n in (*range(1, 11), *range(41, 51), *range(81, 91))]
+WRITTEN = [f"{n:02d}" for n in range(1, 501)]
 
 
 # ---------- nhận câu ----------
@@ -45,7 +45,8 @@ def test_enough_sentences_on_every_platform():
 
 def test_a_command_for_another_device_is_not_done_here():
     assert router.match("tắt tiếng điện thoại", "pc") is None
-    assert router.match("tắt tiếng máy tính", "android") is None
+    assert router.match("tắt tiếng máy tính", "android").id == "182"  # nhờ máy tính làm qua LAN
+    assert router.match("chụp ảnh màn hình laptop", "android").id != "09"
     assert router.match("bật đèn pin", "pc") is None  # máy tính không có đèn pin
 
 
@@ -76,21 +77,58 @@ def test_every_chip_runs_without_ai():
     for platform, chips in router.RULES["chips"].items():
         for part in ("morning", "afternoon", "evening"):
             assert len(chips[part]) == 3
-            for _label, say in [*chips[part], chips["alone"]]:
+            for _label, say in [*chips[part], chips["alone"], chips["linked"]]:
                 assert router.match(say, platform), (platform, say)
-        # Gợi ý khi đang nối LAN thì máy bên kia làm.
-        assert router.match(chips["linked"][1], "android" if platform == "pc" else "pc")
 
 
 # ---------- bảng đăng ký ----------
 def test_registry_is_complete():
     ids = [a["id"] for a in router.RULES["actions"]]
     assert len(ids) == len(set(ids))
-    assert set(CORE) <= set(ids)
-    assert {a["id"] for a in registry.catalog("pc")} == set(registry.HANDLERS)
+    assert set(WRITTEN) <= set(ids)
+    used = set().union(*(registry.acts(a["id"]) for a in registry.catalog()))
+    assert used - {"saved"} == set(registry.HANDLERS) - {"saved"}  # không việc nào thiếu hàm, không hàm nào thừa
     tiers = {a["id"]: a["tier"] for a in router.RULES["actions"]}
     assert set(tiers.values()) <= {"green", "orange"}
-    assert {i for i, t in tiers.items() if t == "orange"} == {"84", "86"}
+    assert {i for i, t in tiers.items() if t == "orange"} == {
+        "19", "22", "23", "27", "28", "79", "84", "86", "109", "139", "184", "201", "203", "205", "208", "234", "236", "237", "238", "270",
+        "395", "416", "420", "430", "433", "434", "440", "465", "470", "471", "500"}
+    # Việc Cam nào cũng phải nói rõ sắp làm gì trước khi hỏi.
+    assert set(registry.PLANS) == {a["id"] for a in registry.catalog("pc") if a["tier"] == "orange"}
+
+
+def test_every_action_is_covered_by_a_sentence():
+    for platform in PLATFORMS:
+        said = {c["id"] for c in DATA["say"] if platform in c.get("on", PLATFORMS)}
+        assert {a["id"] for a in registry.catalog(platform)} <= said
+
+
+def _owners(text, platform):
+    """Mọi tác vụ nhận câu này, không tính "mở ứng dụng" vì đó là luật vét cuối bảng."""
+    said = router.clean(text)
+    plain = calc.fold(said) == said.lower()
+    shared = router._shared(plain)
+    while True:
+        elsewhere = shared[f"other_{platform}"].search(said)  # câu nhắc máy khác chỉ việc liên máy mới nhận
+        found = set()
+        for action, rule, pattern in router._rules(platform, plain):
+            m = pattern.fullmatch(said)
+            if m and action["id"] != "171" and (action.get("lan") or not elsewhere):
+                groups = {k: v for k, v in m.groupdict().items() if v}
+                if router._args(action["id"], rule.get("op", ""), groups, shared) is not None:
+                    found.add(action["id"])
+        shorter = shared["after"].sub("", shared["before"].sub("", said))
+        if found or shorter == said:
+            return found
+        said = shorter
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_sentences_match_only_their_own_action(platform):
+    """Không có câu mẫu nào khớp luật của hai tác vụ, nên thứ tự trong rules.json không quyết định kết quả."""
+    for case in DATA["say"]:
+        if platform in case.get("on", PLATFORMS):
+            assert _owners(case["say"], platform) <= {case["id"]}, case["say"]
 
 
 def test_registering_twice_is_refused():
@@ -116,9 +154,9 @@ def pc(tmp_path, monkeypatch):
     done = []
     monkeypatch.setattr(windows, "Speaker", FakeSpeaker)
     monkeypatch.setattr(windows, "open_target", lambda target: done.append(target))
-    monkeypatch.setattr(windows, "press", lambda key: done.append(key))
+    monkeypatch.setattr(windows, "press", lambda *keys: done.append("+".join(keys)))
     monkeypatch.setattr(windows, "lock", lambda: done.append("lock"))
-    monkeypatch.setattr(windows, "set_brightness", lambda target, change=0: done.append((target, change)) or 70)
+    monkeypatch.setattr(windows, "set_brightness", lambda target, change=0: done.append((target, change)) or (60, 70))
     monkeypatch.setattr(windows, "shortcuts", lambda: [("Zalo", "zalo.lnk"), ("Word 2021", "word.lnk"), ("Uninstall Zalo PC", "bad.lnk")])
     events = []
 
@@ -238,7 +276,7 @@ def test_real_windows_calls():
         assert "loa" in str(exc)
     assert windows.shortcuts()
     try:
-        assert 5 <= windows.set_brightness(50) <= 100
+        assert 5 <= windows.set_brightness(50)[1] <= 100
     except OSError as exc:
         assert "độ sáng" in str(exc)
 
@@ -315,7 +353,7 @@ def test_api_lists_and_cancels(monkeypatch):
 
     import main
     with TestClient(main.app, headers={"X-Glass-Token": main.AUTH_TOKEN}) as client:
-        assert len(client.get("/api/local-actions").json()["actions"]) == len(registry.HANDLERS)
+        assert len(client.get("/api/local-actions").json()["actions"]) == len(registry.catalog())
         item = main.timers.add("timer", "Hẹn giờ", seconds=600)
         with client.websocket_connect(f"/ws/agent?token={main.AUTH_TOKEN}") as ws:
             assert ws.receive_json()["timers"]["items"][0]["id"] == item["id"]

@@ -37,15 +37,19 @@ import Lumi from './lumi/Lumi';
 import { LumiRing } from './lumi/LumiFly';
 import SendButton from './lumi/SendButton';
 import { LumiBackdrop, LumiDock, LumiHome, LumiModeMenu, LumiPlusMenu } from './lumi/LumiParts';
-import Intro, { nextIntro } from './lumi/Intro';
+import Intro, { anotherIntro, nextIntro } from './lumi/Intro';
 import ProblemCard from './lumi/ProblemCard';
 import LogPanel from './lumi/LogPanel';
 import { IDLE, clockText, desktopRunId, finished, isLive, reduceRun, sessionMode, syncRuns } from './runs.mjs';
 import Tour from './lumi/Tour';
 import { lumiSettings, useSlot } from './lumi/looks';
-import { setLumiEyes, setLumiSaver } from './lumi/Lumi';
+import { setLumiEyes, setLumiGaze, setLumiSaver } from './lumi/Lumi';
+import { AppLock, Veil, isVeilKey } from './lumi/Veil';
+import { lumiPortrait } from './lumi/portrait';
 import LanMeet from './lumi/LanMeet';
 import { LocalChips, TimerStrip } from './lumi/LocalParts';
+import CalmScreen from './lumi/CalmScreen';
+import { CHIME, NOISES } from './lumi/calm.mjs';
 import { NO_TIMERS, chipsFor, ringNote } from './lumi/timers.mjs';
 import { sound, soundOptions } from './lumi/sound';
 import SettingsModal from './components/SettingsModal';
@@ -81,6 +85,7 @@ function formatDuration(sec) {
 }
 
 const LUMI_HINT = 'Hỏi hoặc giao việc PC...';
+const CALM = { clock: 'Đồng hồ toàn màn hình', breathe: 'Thở thư giãn', workout: 'Bài tập theo hiệp', stretch: 'Giãn cổ và vai', devices: 'Thử camera và micro' };
 
 /** Câu chào kế tiếp, luôn khác câu đang hiện: mỗi khung giờ có 7 hoặc 8 câu nên bước 1 đến 6 không quay về chỗ cũ. */
 const nextGreeting = (seed) => seed + 1 + Math.floor(Math.random() * 6);
@@ -99,6 +104,14 @@ export default function App() {
   const [chatThinking, setChatThinking] = useState(false);
   const [phones, setPhones] = useState([]);
   const [timers, setTimers] = useState(NO_TIMERS);
+  const [calm, setCalm] = useState(null); // màn hình yên tĩnh đang mở: đồng hồ, nhịp thở, bài tập
+  const [noise, setNoise] = useState(''); // tiếng nền đang phát
+  const [bpm, setBpm] = useState(0); // máy đếm nhịp đang chạy
+  const [veiled, setVeiled] = useState(false);
+  const [unlocked, setUnlocked] = useState(false);
+  const [browseSounds, setBrowseSounds] = useState(false);
+  const [miniOrb, setMiniOrb] = useState(false);
+  const [copiedChips, setCopiedChips] = useState(null); // gợi ý cho đoạn vừa copy, hiện hai phút
   const [localChips, setLocalChips] = useState(null); // gợi ý chạy tại máy, không tốn token AI
   const settingsRef = useRef(null);
   const [activeArtifact, setActiveArtifact] = useState(null);
@@ -295,6 +308,12 @@ export default function App() {
   useEffect(() => initGlassMotion(), []);
 
   useEffect(() => {
+    if (!copiedChips) return undefined;
+    const id = setTimeout(() => setCopiedChips(null), 120000);
+    return () => clearTimeout(id);
+  }, [copiedChips]);
+
+  useEffect(() => {
     if (wsConnected && !config) {
       refreshBootstrap();
     }
@@ -430,8 +449,15 @@ export default function App() {
           if (here) flashLumi('smile', 1600);
         } else if (evt.type === 'settings_changed') {
           setConfig(evt.config);
+        } else if (evt.type === 'copied') {
+          setCopiedChips(evt.chips);
         } else if (evt.type === 'timers') {
           setTimers(evt);
+        } else if (evt.type === 'phone_notice') {
+          const title = [evt.app, evt.device].filter(Boolean).join(' · ');
+          const body = [evt.title, evt.text].filter(Boolean).join(': ');
+          window.glassElectron?.notify?.({ title, body });
+          if (!pillModeRef.current) showToast(`${title}: ${body}`.slice(0, 160));
         } else if (evt.type === 'timer_ring') {
           const note = ringNote(evt.item, Date.now());
           if (settingsRef.current?.notify_done !== false) window.glassElectron?.notify?.(note);
@@ -440,6 +466,9 @@ export default function App() {
           // Việc làm ngay tại máy: không đụng tới nhạc và Mini-Bar của Agent đang chạy ở phiên khác.
           sound.sfx(evt.ok ? 'done' : 'confused_tilt');
           if (here && evt.ok) flashLumi('done', 2500);
+          if (evt.ok && evt.pill && !pillModeRef.current) togglePillMode(true);
+          if (evt.show?.what) showLocal(evt.show);
+          if (!here && isLive(before)) showToast(`${evt.ok ? 'Đã xong' : 'Chưa làm được'}: “${titleOf(runSid)}”.`);
           api.listSessions().then((r) => takeSessions(r.sessions)).catch(() => {});
         } else if (evt.type === 'run_finished') {
           if (!before.broken && !evt.error) {
@@ -524,6 +553,70 @@ export default function App() {
   useEffect(() => {
     feedEndRef.current?.scrollIntoView({ behavior: 'auto' });
   }, [messages.length, lastMsgLen, pendingApproval, quotaInfo]);
+
+  /** Thứ một tác vụ tại máy cần cửa sổ này hiện ra hoặc phát ra. */
+  function showLocal(show) {
+    const { what, kind } = show;
+    if (what === 'noise') setNoise(sound.noise(kind) ? NOISES[kind] : '');
+    else if (what === 'chime') sound.ring(CHIME);
+    else if (what === 'beat') setBpm(sound.beat(show.bpm) ? show.bpm : 0);
+    else if (what === 'veil') setVeiled(show.on);
+    else if (what === 'temp') openTemp(show.on);
+    else if (what === 'portrait') savePortrait();
+    else if (what === 'pair' || what === 'sounds') {
+      togglePillMode(false);
+      setBrowseSounds(what === 'sounds');
+      openSettingsTab(what === 'pair' ? 'mobile' : 'appearance');
+    } else if (what === 'intro' || what === 'tour') {
+      togglePillMode(false);
+      setSettingsOpen(false);
+      if (what === 'intro') setIntro(anotherIntro());
+      else {
+        openSession(null);
+        setTouring(true);
+      }
+    }
+    else if (what === 'minibar') {
+      setMiniOrb(kind === 'orb');
+      togglePillMode(kind !== 'big');
+    } else if (what === 'face') {
+      setLumiFlash(null);
+      window.dispatchEvent(new CustomEvent('lumi-face', { detail: kind }));
+    } else if (what === 'log') {
+      togglePillMode(false);
+      openLog(show.session);
+    } else if (what === 'workout' && show.off) setCalm(null);
+    else if (CALM[what]) {
+      togglePillMode(false);
+      setCalm({ ...show, title: CALM[what], key: Date.now() });
+    }
+  }
+
+  /** Phiên tạm: backend tự xóa lúc đóng app; tắt thì xóa ngay. */
+  async function openTemp(on) {
+    try {
+      if (on) {
+        const { session } = await api.createSession('Phiên tạm', true);
+        setSessions((prev) => [session, ...prev]);
+        openSession(session.id);
+        return;
+      }
+      const temps = sessionsRef.current.filter((s) => s.temp && !isLive(runsRef.current[s.id]));
+      if (temps.some((s) => s.id === activeIdRef.current)) openSession(null);
+      for (const s of temps) takeSessions((await api.deleteSession(s.id)).sessions);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function savePortrait() {
+    try {
+      const { path } = await api.saveLumiPicture(await lumiPortrait({ light: lumi.lightInk, eyeColor: lumi.eyes }));
+      showToast(`Đã lưu ảnh Lumi: ${path}`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
 
   function togglePillMode(enabled) {
     if (pillAnimTimerRef.current) {
@@ -1131,7 +1224,7 @@ export default function App() {
     // Auto-minimize is triggered only by backend plan_created for browser tasks
   }
 
-  /** Gợi ý chạy tại máy: gửi luôn. Máy này làm thì trả lời ngay trong phiên, điện thoại làm thì chỉ báo đã gửi. */
+  /** Gợi ý chạy tại máy: gửi luôn, trả lời ngay trong phiên. */
   async function runChip(chip) {
     if (!wsConnected) {
       showToast('Đang kết nối backend Python (127.0.0.1:8765)...');
@@ -1139,11 +1232,6 @@ export default function App() {
     }
     sound.sfx('step');
     try {
-      if (chip.remote) {
-        await api.mobileSend('agent_dispatch', { prompt: chip.say });
-        showToast(`Đã gửi sang điện thoại: ${chip.label}.`);
-        return;
-      }
       const { session } = await api.createSession(chip.label);
       setSessions((prev) => [session, ...prev]);
       openSession(session.id);
@@ -1275,6 +1363,7 @@ export default function App() {
   const lumi = lumiSettings(lookSettings, { slot, mode: chatMode });
   setLumiEyes(lumi.eyes);
   setLumiSaver(Boolean(lookSettings.lumi_saver));
+  setLumiGaze(lookSettings.lumi_gaze !== false);
   // below ~70% the whole window (text included) fades into the desktop behind it
   const glassOpacity = Math.max(70, Math.min(100, Number(config?.settings?.glass_opacity ?? 100) || 100));
   const glassBlur = config?.settings?.glass_blur ?? 14;
@@ -1363,6 +1452,16 @@ export default function App() {
     return () => clearTimeout(t);
   }, [redHeld, runId]);
 
+  useEffect(() => {
+    const onKey = (e) => {
+      if (!isVeilKey(e)) return;
+      e.preventDefault();
+      setVeiled((v) => !v);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   useEffect(() => window.glassElectron?.onOpenSession?.((id) => {
     openSession(id);
     togglePillMode(false);
@@ -1372,14 +1471,20 @@ export default function App() {
     window.glassElectron?.setWindowOpacity?.(glassOpacity / 100);
   }, [glassOpacity]);
 
+  // Khóa ứng dụng: chỉ xét cài đặt lúc mở app, vừa bật khóa thì phiên đang dùng vẫn mở. Trước khi có cài đặt thì dựa vào lần chạy trước.
+  const lockSetting = config ? Boolean(config.settings?.app_lock) : lastLook.app_lock;
+  const lockAtOpen = useRef(null);
+  if (lockAtOpen.current === null && config) lockAtOpen.current = lockSetting;
+  const locked = !unlocked && Boolean(lockAtOpen.current ?? lockSetting);
+
   const splashName = String(config?.settings?.user_name || '').trim();
   useEffect(() => {
     // Màn chào hiện trước khi giao diện chạy nên màu và tên phải nhớ từ lần trước.
     if (!config) return;
-    const kept = Object.entries(config.settings || {}).filter(([k]) => k.startsWith('lumi_'));
+    const kept = Object.entries(config.settings || {}).filter(([k]) => k.startsWith('lumi_') || k === 'app_lock');
     try { localStorage.setItem('glass.lastLook', JSON.stringify(Object.fromEntries(kept))); } catch { /* không lưu được thì chỉ nháy màu */ }
     window.glassElectron?.rememberSplash?.({ look: lumi.look, name: splashName });
-  }, [Boolean(config), lumi.look, lumi.wallpaper, splashName]);
+  }, [Boolean(config), lumi.look, lumi.wallpaper, splashName, config?.settings?.app_lock]);
 
   useEffect(() => {
     window.glassElectron?.setAlwaysOnTop?.(glassAlwaysOnTop);
@@ -1502,6 +1607,9 @@ export default function App() {
       <LumiMiniBar
         run={run}
         timers={timers}
+        note={lookSettings.mini_note || ''}
+        orb={miniOrb}
+        onOrb={setMiniOrb}
         look={lumi.look}
         light={lumi.lightInk}
         mood={lumiMood}
@@ -1724,6 +1832,7 @@ export default function App() {
           onDeleteSession={handleDeleteSession}
           onTogglePinSession={handleTogglePinSession}
           onRenameSession={handleRenameSession}
+          onReportBug={() => { setSettingsTab('bugs'); setSettingsOpen(true); }}
         />
 
         <div className="main-pane">
@@ -1785,7 +1894,7 @@ export default function App() {
                   });
                 }}
               >
-                {(chatMode === 'agent' || chatMode === 'chat') && <LocalChips chips={chipsFor(localChips, slot, phones.length > 0)} onRun={runChip} />}
+                {(chatMode === 'agent' || chatMode === 'chat') && <LocalChips chips={chipsFor(localChips, slot, phones.length > 0, copiedChips)} onRun={runChip} />}
               </LumiHome>
             )}
 
@@ -2003,7 +2112,7 @@ export default function App() {
                 </div>
               )}
 
-              <TimerStrip timers={timers} onCancel={cancelTimer} />
+              <TimerStrip timers={timers} onCancel={cancelTimer} noise={noise} onNoiseOff={() => showLocal({ what: 'noise', kind: 'off' })} bpm={bpm} onBeatOff={() => showLocal({ what: 'beat' })} />
               {(lumiActive.length > 0 || refImages.length > 0 || attachedFile || selectedFolder) && (
                 <div className="lumi-over no-drag">
                   {lumiActive.map(({ icon: Icon, label, title, warn, onClick }) => (
@@ -2109,7 +2218,8 @@ export default function App() {
         open={settingsOpen}
         initialTab={settingsTab}
         config={config}
-        onClose={() => setSettingsOpen(false)}
+        onClose={() => { setSettingsOpen(false); setBrowseSounds(false); }}
+        browseSounds={browseSounds}
         onConfigChange={setConfig}
         onMinimizeToPill={() => togglePillMode(true)}
         onRunPlaybook={handleRunPlaybook}
@@ -2132,8 +2242,11 @@ export default function App() {
           onCopy={copyLogSummary}
         />
       )}
+      {calm && !pillMode && <CalmScreen key={calm.key} view={calm} light={lumi.lightInk} onClose={() => setCalm(null)} />}
       {touring && <Tour light={lumi.lightInk} onDone={closeTour} />}
       {intro && <Intro intro={intro} onDone={closeIntro} />}
+      {veiled && <Veil light={lumi.lightInk} onClose={() => setVeiled(false)} />}
+      {locked && <AppLock light={lumi.lightInk} onOpen={() => setUnlocked(true)} />}
 
       {lensOpen && (
         <div className="lens-overlay no-drag" onClick={() => setLensOpen(false)}>

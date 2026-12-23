@@ -1673,7 +1673,7 @@ class MultiProviderLLM:
             keys = key_roles.ordered_provider_keys(self.store.config, provider) or self.store.get_active_keys(provider)
             if not keys:
                 raise NoApiKeyError(
-                    f"Chưa có API key nào cho provider '{provider}' (vai trò AI Tạo ảnh). Hãy mở Cài đặt → API Key & Model để thêm key, hoặc chọn Pollinations AI / AI Horde (Miễn phí · Không cần Key)."
+                    f"Chưa có API key nào cho provider '{provider}' (vai trò AI Tạo ảnh). Hãy mở Cài đặt, mục Model AI, API Key và Model, để thêm key, hoặc chọn Pollinations AI / AI Horde (Miễn phí · Không cần Key)."
                 )
 
         refs = reference_images or []

@@ -242,10 +242,15 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "lumi_wallpaper": "white",
         "lumi_wallpaper_auto": "off",  # "off" | "time" (4 khung giờ) | "mode" (theo chế độ làm việc)
         "lumi_eyes": "auto",  # "auto" | "white" | "black"
+        "lumi_gaze": True,  # mắt nhìn theo con trỏ chuột
         "lumi_saver": False,  # Lumi vẽ 24 hình mỗi giây để đỡ tốn pin
         # Địa chỉ để chỉ đường, chỉ nằm trên máy này
         "home_address": "",
         "work_address": "",
+        "app_lock": False,  # hỏi Windows Hello trước khi hiện nội dung
+        "shot_format": "png",  # "png" | "jpg", ảnh chụp màn hình bằng lệnh tại máy
+        "mini_note": "",  # dòng chữ ghim trên Mini-Bar
+        "work_app": "",  # app mở cùng lệnh "bắt đầu ngày mới"
         "notify_done": True,
         "glass_opacity": 100,
         "glass_blur": 14,
@@ -591,7 +596,8 @@ class ConfigStore:
             reverse=True,
         )
 
-    def create_session(self, title: str = "Phiên mới") -> Dict[str, Any]:
+    def create_session(self, title: str = "Phiên mới", temp: bool = False) -> Dict[str, Any]:
+        """`temp`: phiên tạm, bị xóa lúc đóng app và không nằm trong bản sao lưu."""
         now = int(time.time())
         session = {
             "id": str(uuid.uuid4())[:10],
@@ -599,6 +605,7 @@ class ConfigStore:
             "created_at": now,
             "updated_at": now,
             "messages": [],
+            **({"temp": True} if temp else {}),
         }
         self._sessions.append(session)
         self._save_sessions()
@@ -696,6 +703,14 @@ class ConfigStore:
             self._save_sessions()
             return True
         return False
+
+    def drop_temp_sessions(self) -> List[str]:
+        """Xóa các phiên tạm, trả về mã của chúng để xóa nốt nhật ký."""
+        gone = [s["id"] for s in self._sessions if s.get("temp")]
+        if gone:
+            self._sessions = [s for s in self._sessions if not s.get("temp")]
+            self._save_sessions()
+        return gone
 
     # ---- Adaptive Playbooks (AI-authored reusable workflows) ----
     def _load_playbooks(self) -> List[Dict[str, Any]]:
@@ -1245,7 +1260,7 @@ class ConfigStore:
             "memories": self.list_memories(),
             "playbooks": self.list_playbooks(),
             "schedules": self.list_schedules(),
-            "sessions": self.list_sessions() if include_sessions else [],
+            "sessions": [s for s in self.list_sessions() if not s.get("temp")] if include_sessions else [],
         }
 
     def import_backup(

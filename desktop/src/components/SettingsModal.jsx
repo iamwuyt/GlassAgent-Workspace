@@ -27,6 +27,7 @@ import {
 import { api } from '../services/api';
 import BackupRestoreCard from './BackupRestoreCard';
 import MobileBridgeCard from './MobileBridgeCard';
+import BugCard from './BugCard';
 import UpdateCard from './UpdateCard';
 import SafetyCard from './SafetyCard';
 import KeyRolesCard from './KeyRolesCard';
@@ -118,6 +119,7 @@ export default function SettingsModal({
   onMinimizeToPill,
   onRunPlaybook,
   onReplayTour,
+  browseSounds = false,
   logSessions = [],
   onOpenLog,
 }) {
@@ -281,7 +283,7 @@ export default function SettingsModal({
       if (res.ok) {
         setFeedback({
           ok: true,
-          text: `Kết nối thành công (${res.latency_ms}ms) • ${res.models_count} model (${res.model_tested || 'OK'}).${res.warning ? ` ⚠ ${res.warning}` : ''}`,
+          text: `Kết nối thành công (${res.latency_ms}ms) • ${res.models_count} model (${res.model_tested || 'OK'}).${res.warning ? ` Lưu ý: ${res.warning}` : ''}`,
         });
       } else {
         setFeedback({ ok: false, text: `Kết nối thất bại: ${res.error}` });
@@ -558,7 +560,8 @@ export default function SettingsModal({
                 {tab === 'mobile' && 'Kết nối điện thoại'}
                 {tab === 'keyroles' && 'Chế độ Key API'}
                 {tab === 'update' && 'Cập nhật'}
-                {tab === 'logs' && 'Việc đã chạy'}
+                {tab === 'bugs' && <BugCard lastSession={logSessions[0]} />}
+          {tab === 'logs' && 'Việc đã chạy'}
               </div>
               <div className="settings-pane-sub">
                 {tab === 'keys' && 'Kết nối nhà cung cấp AI, kiểm tra key và xem danh sách model sẵn có.'}
@@ -571,7 +574,7 @@ export default function SettingsModal({
                 {tab === 'daily' && '100 việc hằng ngày viết sẵn từng bước. Chọn việc, thêm thông tin nếu cần rồi bấm Chạy.'}
                 {tab === 'schedules' && 'Hẹn giờ tự động chạy tác vụ hoặc theo dõi thay đổi trong thư mục.'}
                 {tab === 'mcp' && 'Kết nối thêm công cụ ngoài chuẩn Model Context Protocol.'}
-                {tab === 'mobile' && 'Quét mã QR bằng app GlassAgent Android để đồng bộ clipboard, Kĩ Năng và lệnh Agent qua Wi-Fi.'}
+                {tab === 'mobile' && 'Quét mã QR bằng app GlassAgent trên điện thoại để đồng bộ clipboard, Kĩ Năng và lệnh Agent qua Wi-Fi.'}
                 {tab === 'keyroles' && '1 key làm Điều phối cho mọi chế độ, 5 Sub-Agent chỉ được gọi khi cần. Đặt số lần gọi mỗi phút cho từng key.'}
                 {tab === 'update' && 'Tải bản mới nhất từ GitHub. Cập nhật xong, tắt và mở lại app là dùng bản mới.'}
                 {tab === 'logs' && 'Chọn một việc để xem lại từng bước Agent đã làm, đã hỏi và đã dừng.'}
@@ -1785,6 +1788,10 @@ export default function SettingsModal({
                 </div>
                 <LookChoice title="Tự đổi hình nền" items={WALLPAPER_AUTO} value={lumi.auto} onPick={(id) => handleSettingPatch({ lumi_wallpaper_auto: id })} />
                 <LookChoice title="Màu mắt Lumi" items={LUMI_EYES} value={lumi.eyes} onPick={(id) => { sound.sfx('blink'); handleSettingPatch({ lumi_eyes: id }); }} />
+                <label className="lumi-gaze">
+                  <span>Mắt nhìn theo con trỏ chuột</span>
+                  <input type="checkbox" checked={config.settings?.lumi_gaze !== false} onChange={(e) => handleSettingPatch({ lumi_gaze: e.target.checked })} />
+                </label>
               </div>
 
               <div className="role-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -1843,7 +1850,7 @@ export default function SettingsModal({
                 </label>
               </div>
 
-              <SoundCard settings={config.settings} onPatch={handleSettingPatch} />
+              <SoundCard settings={config.settings} onPatch={handleSettingPatch} browse={browseSounds} />
 
               <div className="role-card lumi-sound">
                 <label className="lumi-sound-head">

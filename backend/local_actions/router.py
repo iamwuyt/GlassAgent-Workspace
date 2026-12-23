@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Pattern, Tuple
@@ -17,6 +17,12 @@ from . import calc, clock
 
 RULES: Dict[str, Any] = json.loads((Path(__file__).with_name("rules.json")).read_text(encoding="utf-8"))
 MAX_LENGTH = 120
+LISTS = ("167",)  # nội dung là danh sách, mỗi món cách nhau bằng dấu phẩy
+PLATFORMS = ("pc", "android", "ios")
+# Phần dữ liệu của luật, dành cho các hàm dùng chung (xem common.py). Khóa trùng tên nền tảng thì chỉ nền tảng đó dùng.
+DATA = {"as", "do", "then", "open", "say", "key", "name", "how", "many", "raw", "here", "hint", *PLATFORMS}
+LINK = re.compile(r"https?://\S+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+", re.I)
+ASKABLE = ("167", "168")  # "việc hôm nay thế nào" là câu hỏi, không phải việc cần ghi
 
 # "khoá" và "khóa" là một chữ, chỉ khác cách đặt dấu.
 _TONES = {
@@ -34,6 +40,13 @@ class Match:
     tier: str
     op: str = ""
     args: Dict[str, str] = field(default_factory=dict)
+    data: Dict[str, str] = field(default_factory=dict)
+
+    @property
+    def act(self) -> str:
+        """Hàm sẽ chạy: tác vụ có sẵn mà luật trỏ tới, một hàm dùng chung, hoặc hàm riêng của tác vụ."""
+        return self.data.get("as") or next((name for name, keys in (("do", ("do", "then")), ("open", ("open",)), ("say", ("say",)))
+                                            if any(k in self.data for k in keys)), self.id)
 
 
 def clean(text: str) -> str:
@@ -65,6 +78,7 @@ def _shared(plain: bool) -> Dict[str, Pattern[str]]:
         "repeat": _compile("(?:^| )" + RULES["repeat"] + "(?: |$)", plain),
         "text_tail": _compile(RULES["text_tail"], plain),
         "not_app": _compile("(?:^| )" + RULES["not_app"] + "(?: |$)", plain),
+        "asks": _compile(RULES["asks"], plain),
         **{f"other_{k}": _compile("(?:^| )" + v + "(?: |$)", plain) for k, v in RULES["other"].items()},
     }
 
@@ -80,6 +94,16 @@ def _rules(platform: str, plain: bool) -> List[Tuple[Dict[str, Any], Dict[str, A
 
 def match(text: str, platform: str = "pc") -> Optional[Match]:
     """Tác vụ tại máy khớp với câu này, hoặc None để chuyển cho AI."""
+    raw = unicodedata.normalize("NFC", text).strip()  # đường dẫn có dấu ? và dấu chấm nên xét trước khi bỏ dấu câu
+    link = re.fullmatch(RULES["url"], raw, re.IGNORECASE)
+    if link:
+        return _fixed("59", "url", {"url": link[1]})
+    site = _site(raw.rstrip("?!. "))
+    if site:
+        return _fixed("138", "", {"site": site})
+    link = LINK.search(raw)  # `clean` bỏ dấu chấm và hai chấm nên cất link, địa chỉ email đi trước
+    if link:
+        text = text.replace(link[0], "a@b" if "@" in link[0] and "://" not in link[0] else "httpslink")
     if len(text) > MAX_LENGTH or "\n" in text.strip():
         return None
     said = clean(text)
@@ -89,12 +113,42 @@ def match(text: str, platform: str = "pc") -> Optional[Match]:
     while said:
         found = _match(said, platform, plain, shared)
         if found:
-            return found
+            return _with_commas(_with_link(found, link[0]) if link else found, raw)
         shorter = shared["after"].sub("", shared["before"].sub("", said))
         if shorter == said:
             return None
         said = shorter
     return None
+
+
+def _with_link(found: Match, link: str) -> Match:
+    return replace(found, args={k: v.replace("a@b", link).replace("httpslink", link) for k, v in found.args.items()})
+
+
+def _with_commas(found: Match, raw: str) -> Match:
+    """Trả lại dấu phẩy mà `clean` đã bỏ, để tách được "sữa, trứng" thành hai món."""
+    if "raw" in found.data and "text" in found.args:  # chữ ký, ghi chú: giữ nguyên mọi dấu câu người dùng đã gõ
+        tidy = _TONE.sub(lambda m: _TONES[m.group().lower()] if m.group().islower() else m.group(), raw)
+        spoken = re.search(r"[\s.,:!?;\"“”…]+".join(map(re.escape, found.args["text"].split())), tidy)
+        return replace(found, args={**found.args, "text": spoken[0]}) if spoken and spoken[0] else found
+    if found.id not in LISTS or "," not in raw:
+        return found
+    spoken = re.search(r"[\s,]+".join(map(re.escape, found.args.get("text", "").split())), clean(raw.replace(", ", " 0,0 ")).replace(" 0,0 ", ", "))
+    return replace(found, args={**found.args, "text": spoken[0]}) if spoken and spoken[0] else found
+
+
+def _fixed(action_id: str, op: str, args: Dict[str, str]) -> Match:
+    found = next(a for a in RULES["actions"] if a["id"] == action_id)
+    return Match(action_id, found["name"], found["tier"], op, args)
+
+
+def _site(raw: str) -> str:
+    """Tên miền trong câu "kiểm tra trang a.vn có sống không", chuỗi rỗng nếu câu nói việc khác."""
+    if len(raw) > MAX_LENGTH:
+        return ""
+    plain = calc.fold(raw) == raw.lower()
+    found = (_compile(rule, plain).fullmatch(raw) for rule in RULES["site"])
+    return next((m[1].lower() for m in found if m and re.search(r"\.[a-z]{2,}(?:/|$)", m[1].lower())), "")
 
 
 def _match(said: str, platform: str, plain: bool, shared: Dict[str, Pattern[str]]) -> Optional[Match]:
@@ -105,13 +159,21 @@ def _match(said: str, platform: str, plain: bool, shared: Dict[str, Pattern[str]
         groups = {k: v for k, v in m.groupdict().items() if v}
         # Câu nhắc tới máy khác thì không làm trên máy này, trừ khi chữ đó nằm trong nội dung cần nhắc.
         rest = said.replace(groups["text"], " ") if "text" in groups else said
-        if shared[f"other_{platform}"].search(rest):
+        data, fixed = split(action, rule, platform)
+        if not action.get("lan") and "here" not in data and shared[f"other_{platform}"].search(rest):
             return None
-        fixed = dict(rule.get("set", {}))
         args = _args(action["id"], rule.get("op", ""), groups, shared, sure=bool(fixed.pop("sure", "")))
         if args is not None:
-            return Match(action["id"], action["name"], action["tier"], rule.get("op", ""), {**fixed, **args})
+            return Match(action["id"], action["name"], action["tier"], rule.get("op", ""), {**fixed, **args}, data)
     return None
+
+
+def split(action: Dict[str, Any], rule: Dict[str, Any], platform: str) -> Tuple[Dict[str, str], Dict[str, str]]:
+    """Tách phần dữ liệu cho hàm dùng chung và phần thông số. Chuỗi rỗng ở mục của nền tảng nghĩa là bỏ khóa đó."""
+    base, extra = action.get("data", {}), rule.get("set", {})
+    merged = {**base, **extra, **base.get(platform, {}), **extra.get(platform, {})}
+    data = {k: v for k, v in merged.items() if k in DATA and k not in PLATFORMS and v != ""}
+    return data, {k: v for k, v in merged.items() if k not in DATA}
 
 
 def _lookup(name: str, table: Dict[str, List[str]]) -> Optional[Tuple[str, str]]:
@@ -138,6 +200,42 @@ def _args(action: str, op: str, g: Dict[str, str], shared: Dict[str, Pattern[str
         if n is None or n > 100:
             return None
         out["n"] = calc.plain(n)
+    for key in ("px", "stamp"):
+        if key in g:
+            out[key] = g[key]
+    for key in ("first", "last", "port", "work", "rest"):
+        if key in g:
+            whole = calc.number(g[key])
+            if whole is None or whole != int(whole) or not 1 <= whole <= 65535:
+                return None
+            out[key] = str(int(whole))
+    for key in ("cut", "end"):
+        if key in g:
+            mark = clock.mark(g[key])
+            if mark is None:
+                return None
+            out[key] = calc.plain(mark)
+    for key in ("vnd", "vndb"):
+        if key in g:
+            money = calc.money(g[key])
+            if money is None:
+                return None
+            out[key] = str(money)
+    for key in ("x", "y", "z"):
+        if key in g:
+            amount = calc.written(g[key].rstrip(".,")) if g[key][0].isdigit() else calc.number(g[key])
+            if amount is None:
+                return None
+            out[key] = calc.plain(amount)
+    for key in ("hex", "hexb"):
+        if key in g:
+            code = g[key].lstrip("#").upper()
+            out[key] = code if len(code) == 6 else "".join(c * 2 for c in code)
+    if "spot" in g:
+        spot = _lookup(g["spot"], RULES["spots"])
+        if not spot:
+            return None
+        out["spot"] = spot[0]
     if "a" in g:
         seconds = clock.duration(g)
         if seconds is None:
@@ -152,8 +250,10 @@ def _args(action: str, op: str, g: Dict[str, str], shared: Dict[str, Pattern[str
         if action == "283" and shared["repeat"].search(g["text"]):
             return None
         out["text"] = shared["text_tail"].sub("", g["text"]).strip()
-        if not out["text"]:
+        if not out["text"] or action in ASKABLE and shared["asks"].fullmatch(out["text"]):
             return None
+    if "cur" in g:
+        out["cur"] = next(code for code, names in RULES["fx"].items() if calc.fold(g["cur"]) in map(calc.fold, names))
     if "place" in g:
         zone = _lookup(g["place"], RULES["zones"])
         if not zone:
@@ -168,8 +268,9 @@ def _args(action: str, op: str, g: Dict[str, str], shared: Dict[str, Pattern[str
         out["tel"] = re.sub(r"[^0-9+]", "", g["tel"])
         if len(out["tel"].lstrip("+")) < 3:
             return None
-    if "q" in g:
-        out["q"] = g["q"].lower()
+    for key in ("q", "more"):
+        if key in g:
+            out[key] = g[key].lower()
     if "expr" in g:
         if op == "calc" and not sure and calc.looks_like_date(g["expr"]):
             return None

@@ -14,8 +14,9 @@ if TYPE_CHECKING:
 
 PC_ID = "pc"
 ALL = "all"
-PC_CAPS = ["agent", "playbooks", "files", "keys", "clipboard"]
-KNOWN_CAPS = {"agent", "skills", "files", "keys", "clipboard"}
+# "local": chạy được lệnh có cờ `local` bằng bộ lệnh tại chỗ, không cần AI.
+PC_CAPS = ["agent", "playbooks", "files", "keys", "clipboard", "local"]
+KNOWN_CAPS = {"agent", "skills", "files", "keys", "clipboard", "local"}
 
 # Loại gói được chuyển giữa các máy -> khả năng máy nhận phải có ("" = máy nào cũng nhận).
 ROUTED: Dict[str, str] = {
@@ -32,8 +33,8 @@ KEY_TYPES = {"key_sync_request", "key_sync"}
 
 FINAL_STATES = {"done", "error", "rejected"}
 CMD_STATES = FINAL_STATES | {"queued", "running", "approval", "paused"}
-# Tiến độ gửi kèm khi lệnh chạy trên PC: số bước đã làm, tên bước, giây còn lại, giây cho phép, mã câu hỏi duyệt, có điều khiển từ xa được không, lý do tự dừng (red hoặc smart_stop).
-CMD_EXTRA = ("step", "action", "remaining", "limit", "ask", "control", "guard")
+# Tiến độ gửi kèm khi lệnh chạy trên PC: số bước đã làm, tên bước, giây còn lại, giây cho phép, mã câu hỏi duyệt, có điều khiển từ xa được không, lý do tự dừng (red hoặc smart_stop), ảnh JPEG base64 của kết quả.
+CMD_EXTRA = ("step", "action", "remaining", "limit", "ask", "control", "guard", "image")
 CMD_ACTIONS = {"pause", "resume", "stop", "allow", "deny"}
 CONTROL_ERRORS = {
     "insecure": "Chỉ duyệt và dừng từ xa được khi kết nối đã mã hóa. Hãy quét lại mã QR trên PC.",
@@ -108,7 +109,7 @@ class Hub:
         if msg_type == "cmd_status":
             await self.send_status(to, payload, sender)
             return
-        cap = ROUTED[msg_type]
+        cap = "local" if msg_type == "agent_dispatch" and payload.get("local") else ROUTED[msg_type]
         clients = self.bridge.clients
         if to == ALL:
             targets = [c for c in list(clients.values()) if c is not sender and not self.check(sender, c, cap)]

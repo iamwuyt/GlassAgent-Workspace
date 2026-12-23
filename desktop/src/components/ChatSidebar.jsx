@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { PanelLeft, Plus, Trash2, Pin, Pencil, Search, Check, X } from 'lucide-react';
+import { Bug, PanelLeft, Plus, Trash2, Pin, Pencil, Search, Check, X } from 'lucide-react';
 import appLogo from '../assets/logo-glass-agent.png';
 import { isLive, runBadge, sessionMode } from '../runs.mjs';
 
@@ -30,6 +30,7 @@ export default function ChatSidebar({
   onDeleteSession,
   onTogglePinSession,
   onRenameSession,
+  onReportBug,
   runs = {},
 }) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -219,6 +220,7 @@ export default function ChatSidebar({
           );
         })}
       </div>
+      <button type="button" className="sb-bug" onClick={onReportBug}><Bug size={13} /> Báo lỗi, góp ý</button>
     </aside>
   );
 }
