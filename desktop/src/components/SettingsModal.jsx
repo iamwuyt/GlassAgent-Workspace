@@ -283,7 +283,7 @@ export default function SettingsModal({
       if (res.ok) {
         setFeedback({
           ok: true,
-          text: `Kết nối thành công (${res.latency_ms}ms) • ${res.models_count} model (${res.model_tested || 'OK'}).${res.warning ? ` ⚠ ${res.warning}` : ''}`,
+          text: `Kết nối thành công (${res.latency_ms}ms) • ${res.models_count} model (${res.model_tested || 'OK'}).${res.warning ? ` Lưu ý: ${res.warning}` : ''}`,
         });
       } else {
         setFeedback({ ok: false, text: `Kết nối thất bại: ${res.error}` });

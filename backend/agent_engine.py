@@ -1370,7 +1370,7 @@ class AgentEngine:
 
             if same_action_streak == 2:
                 history_lines.append(
-                    f"⚠️ Tự sửa lỗi (Bước {step_idx}): Thao tác {atype} vừa bị lặp — nếu không đổi trạng thái hãy đổi selector, cuộn trang hoặc chuyển sang Vision."
+                    f"Tự sửa lỗi (Bước {step_idx}): Thao tác {atype} vừa bị lặp — nếu không đổi trạng thái hãy đổi selector, cuộn trang hoặc chuyển sang Vision."
                 )
             if same_action_streak >= 3:
                 return {"status": "replan", "reason": f"Thao tác {atype} bị lặp 3 lần không tiến triển."}
@@ -2103,10 +2103,10 @@ class AgentEngine:
 
                 if is_web:
                     sys_prompt = (
-                        "Bạn là kiến trúc sư Frontend & UI/UX chuyên nghiệp. Hãy dựng một website hoặc web app responsive hoàn chỉnh, "
+                        "Bạn là kiến trúc sư Frontend và UI/UX chuyên nghiệp. Hãy dựng một website hoặc web app responsive hoàn chỉnh, "
                         "thẩm mỹ hiện đại, mượt mà trên cả Desktop, Tablet và Mobile trong ĐÚNG 1 tệp HTML tự chạy (gộp sẵn HTML + CSS + JavaScript).\n"
                         "Quy tắc trả về:\n"
-                        "- Viết 1-2 câu mô tả ngắn bằng tiếng Việt về giao diện & tính năng vừa tạo.\n"
+                        "- Viết 1-2 câu mô tả ngắn bằng tiếng Việt về giao diện và tính năng vừa tạo.\n"
                         "- Đặt toàn bộ mã nguồn hoàn chỉnh (bắt đầu từ <!DOCTYPE html>) trong khối ```html ... ```.\n"
                         "- Không dùng placeholder rỗng, hãy tạo dữ liệu mẫu và tương tác thật để xem trước chạy mượt ngay."
                     )
