@@ -46,6 +46,8 @@ import { lumiSettings, useSlot } from './lumi/looks';
 import { setLumiEyes, setLumiSaver } from './lumi/Lumi';
 import LanMeet from './lumi/LanMeet';
 import { LocalChips, TimerStrip } from './lumi/LocalParts';
+import CalmScreen from './lumi/CalmScreen';
+import { CHIME, NOISES } from './lumi/calm.mjs';
 import { NO_TIMERS, chipsFor, ringNote } from './lumi/timers.mjs';
 import { sound, soundOptions } from './lumi/sound';
 import SettingsModal from './components/SettingsModal';
@@ -81,6 +83,7 @@ function formatDuration(sec) {
 }
 
 const LUMI_HINT = 'Hỏi hoặc giao việc PC...';
+const CALM = { clock: 'Đồng hồ toàn màn hình', breathe: 'Thở thư giãn', workout: 'Bài tập theo hiệp' };
 
 /** Câu chào kế tiếp, luôn khác câu đang hiện: mỗi khung giờ có 7 hoặc 8 câu nên bước 1 đến 6 không quay về chỗ cũ. */
 const nextGreeting = (seed) => seed + 1 + Math.floor(Math.random() * 6);
@@ -99,6 +102,9 @@ export default function App() {
   const [chatThinking, setChatThinking] = useState(false);
   const [phones, setPhones] = useState([]);
   const [timers, setTimers] = useState(NO_TIMERS);
+  const [calm, setCalm] = useState(null); // màn hình yên tĩnh đang mở: đồng hồ, nhịp thở, bài tập
+  const [noise, setNoise] = useState(''); // tiếng nền đang phát
+  const [miniOrb, setMiniOrb] = useState(false);
   const [copiedChips, setCopiedChips] = useState(null); // gợi ý cho đoạn vừa copy, hiện hai phút
   const [localChips, setLocalChips] = useState(null); // gợi ý chạy tại máy, không tốn token AI
   const settingsRef = useRef(null);
@@ -450,6 +456,8 @@ export default function App() {
           sound.sfx(evt.ok ? 'done' : 'confused_tilt');
           if (here && evt.ok) flashLumi('done', 2500);
           if (evt.ok && evt.pill && !pillModeRef.current) togglePillMode(true);
+          if (evt.show?.what) showLocal(evt.show);
+          if (!here && isLive(before)) showToast(`${evt.ok ? 'Đã xong' : 'Chưa làm được'}: “${titleOf(runSid)}”.`);
           api.listSessions().then((r) => takeSessions(r.sessions)).catch(() => {});
         } else if (evt.type === 'run_finished') {
           if (!before.broken && !evt.error) {
@@ -534,6 +542,27 @@ export default function App() {
   useEffect(() => {
     feedEndRef.current?.scrollIntoView({ behavior: 'auto' });
   }, [messages.length, lastMsgLen, pendingApproval, quotaInfo]);
+
+  /** Thứ một tác vụ tại máy cần cửa sổ này hiện ra hoặc phát ra. */
+  function showLocal(show) {
+    const { what, kind } = show;
+    if (what === 'noise') setNoise(sound.noise(kind) ? NOISES[kind] : '');
+    else if (what === 'chime') sound.ring(CHIME);
+    else if (what === 'minibar') {
+      setMiniOrb(kind === 'orb');
+      togglePillMode(kind !== 'big');
+    } else if (what === 'face') {
+      setLumiFlash(null);
+      window.dispatchEvent(new CustomEvent('lumi-face', { detail: kind }));
+    } else if (what === 'log') {
+      togglePillMode(false);
+      openLog(show.session);
+    } else if (what === 'workout' && show.off) setCalm(null);
+    else if (CALM[what]) {
+      togglePillMode(false);
+      setCalm({ ...show, title: CALM[what], key: Date.now() });
+    }
+  }
 
   function togglePillMode(enabled) {
     if (pillAnimTimerRef.current) {
@@ -1507,6 +1536,8 @@ export default function App() {
       <LumiMiniBar
         run={run}
         timers={timers}
+        orb={miniOrb}
+        onOrb={setMiniOrb}
         look={lumi.look}
         light={lumi.lightInk}
         mood={lumiMood}
@@ -2009,7 +2040,7 @@ export default function App() {
                 </div>
               )}
 
-              <TimerStrip timers={timers} onCancel={cancelTimer} />
+              <TimerStrip timers={timers} onCancel={cancelTimer} noise={noise} onNoiseOff={() => showLocal({ what: 'noise', kind: 'off' })} />
               {(lumiActive.length > 0 || refImages.length > 0 || attachedFile || selectedFolder) && (
                 <div className="lumi-over no-drag">
                   {lumiActive.map(({ icon: Icon, label, title, warn, onClick }) => (
@@ -2138,6 +2169,7 @@ export default function App() {
           onCopy={copyLogSummary}
         />
       )}
+      {calm && !pillMode && <CalmScreen key={calm.key} view={calm} light={lumi.lightInk} onClose={() => setCalm(null)} />}
       {touring && <Tour light={lumi.lightInk} onDone={closeTour} />}
       {intro && <Intro intro={intro} onDone={closeIntro} />}
 

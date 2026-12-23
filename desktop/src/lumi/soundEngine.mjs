@@ -100,6 +100,33 @@ function air(ctx, out, t0, o, [at, dur, gain, from, to]) {
 
 const VOICES = { tone, pad, air };
 
+/** Tiếng nền phát mãi cho tới khi tắt: `white` đều, `rain` trầm hơn và lấm tấm như hạt rơi. Vòng lặp 6 giây nối liền mạch. */
+function loopNoise(ctx, out, kind, volume) {
+  const n = ctx.sampleRate * 6;
+  const buffer = ctx.createBuffer(1, n, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  let low = 0;
+  let drop = 0;
+  for (let i = 0; i < n; i++) {
+    const w = Math.random() * 2 - 1;
+    if (kind === 'white') { data[i] = w * 0.3; continue; }
+    low += (w - low) * 0.08;
+    drop = Math.random() < 0.0009 ? 0.5 * Math.random() : drop * 0.994;
+    data[i] = low * 0.9 + w * (0.05 + drop * 0.35);
+  }
+  const join = Math.floor(ctx.sampleRate / 4);
+  for (let i = 0; i < join; i++) data[n - join + i] = data[n - join + i] * (1 - i / join) + data[join - 1 - i] * (i / join);
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.loop = true;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(SILENT, ctx.currentTime);
+  g.gain.exponentialRampToValueAtTime(audible(volume), ctx.currentTime + 1.2);
+  source.connect(lowpass(ctx, kind === 'white' ? 6000 : 3800, ctx.currentTime)).connect(g).connect(out);
+  source.start();
+  return source;
+}
+
 /** Lên lịch một công thức vào `ctx`, trả về các nguồn âm. Dùng được cả với OfflineAudioContext. */
 export function schedule(ctx, out, play, options, t0 = ctx.currentTime) {
   return play.flatMap(([kind, ...args]) => VOICES[kind](ctx, out, t0, options, args));
@@ -110,9 +137,11 @@ export function createSound(data, makeContext) {
   const live = { sfx: new Set(), music: new Set() };
   const lastAt = new Map();
   let ctx = null;
+  let ambient = null;
 
-  function start(kind, play, volume) {
-    if (!options.enabled || volume <= 0.01) return false;
+  /** `asked`: chính người dùng vừa bảo phát, nên vẫn kêu dù tiếng của app đang tắt. */
+  function start(kind, play, volume, asked = false) {
+    if ((!options.enabled && !asked) || volume <= 0.01) return false;
     try {
       ctx = ctx || makeContext();
       if (!ctx) return false;
@@ -155,6 +184,23 @@ export function createSound(data, makeContext) {
       return start('music', s.play, options.musicVolume);
     },
     stopMusic() { halt('music'); },
+    /** Phát một công thức mà người dùng vừa gọi đích danh. */
+    ring(play) { return start('sfx', play, options.volume || 0.75, true); },
+    /** Bật tiếng nền `rain` hoặc `white`; giá trị khác là tắt. Trả về true khi đang phát. */
+    noise(kind) {
+      try { ambient?.stop(); } catch (_) {}
+      ambient = null;
+      if (kind !== 'rain' && kind !== 'white') return false;
+      try {
+        ctx = ctx || makeContext();
+        if (!ctx) return false;
+        if (ctx.state === 'suspended') ctx.resume();
+        ambient = loopNoise(ctx, ctx.destination, kind, options.musicVolume || 0.62);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    },
     /** Người dùng kéo nhạc nền về 0 nhưng vẫn để tiếng. */
     musicOff() { return options.enabled && options.musicVolume <= 0.01; },
     stop() { halt('sfx'); halt('music'); },

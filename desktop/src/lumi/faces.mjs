@@ -148,6 +148,14 @@ export class LumiMotion {
   /** Nảy lên một cái, ví dụ khi được chạm vào. */
   kick(power = 0.085) { this.squashSpeed = power; }
 
+  /** Đổi nét ngay: `rest` về nét thư thái, còn lại là một nét bất kỳ khác nét đang mang. */
+  jump(now, rest = false) {
+    this.lastActive = now;
+    const spots = CHAINS.flatMap((chain, i) => chain.map((face, j) => [i, j, face])).filter(([i, , face]) => (rest ? face === 18 : i > 0 && face !== this.face));
+    [this.chain, this.stepIdx] = spots[min(spots.length - 1, Math.floor(this.random() * spots.length))];
+    this.nextFace = now + this.#hold();
+  }
+
   #advance(working) {
     this.stepIdx += 1;
     if (this.stepIdx < CHAINS[this.chain].length && !(working && this.chain === 0)) return;

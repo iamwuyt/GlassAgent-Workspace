@@ -804,6 +804,42 @@ try {
     await bar.waitFor({ state: 'detached' });
   });
 
+  await step('Tác vụ 101 đến 200: thở, bài tập, đồng hồ, tiếng mưa, việc chạy nền, bong bóng nổi', async () => {
+    const say = async (text) => { await page.locator('.ph-input').fill(text); await page.keyboard.press('Enter'); };
+    const calm = page.getByTestId('lumi-calm');
+    await page.getByTitle('Cuộc trò chuyện mới').first().click();
+    await say('thở thư giãn');
+    await calm.getByText('Hít vào').waitFor();
+    await calm.getByText('Giữ hơi').waitFor();
+    await shot('tho-thu-gian');
+    await page.keyboard.press('Escape');
+    await calm.waitFor({ state: 'detached' });
+    await say('tập 30 giây nghỉ 15 giây 8 hiệp');
+    await calm.getByText('Hiệp 1 trên 8').waitFor();
+    await calm.getByText('Tập', { exact: true }).waitFor();
+    await shot('bai-tap');
+    await calm.getByRole('button', { name: 'Đóng' }).click();
+    await say('mở đồng hồ toàn màn hình');
+    await calm.locator('time').waitFor();
+    await shot('dong-ho');
+    await calm.getByRole('button', { name: 'Đóng' }).click();
+    await calm.waitFor({ state: 'detached' });
+    await say('phát tiếng mưa');
+    const strip = page.getByTestId('lumi-timers');
+    await strip.getByText('Tiếng mưa').waitFor();
+    await strip.getByRole('button', { name: 'Tắt Tiếng mưa' }).click();
+    await strip.waitFor({ state: 'detached' });
+    await say('tính mã sha256 của tệp vừa tải');
+    await page.locator('.msg.assistant').last().getByText(/SHA-256/i).waitFor();
+    assert.equal(await page.locator('.msg.assistant .streaming, .stop-btn').count(), 0);
+    await say('chuyển sang bong bóng nổi');
+    await page.locator('.lumi-mini.orb').waitFor();
+    await page.getByRole('button', { name: 'Mở thẻ chi tiết' }).click();
+    await page.locator('.lumi-mini:not(.orb)').waitFor();
+    await page.getByRole('button', { name: 'Mở lại cửa sổ GlassAgent' }).click();
+    await page.locator('.ph-input').waitFor();
+  });
+
   await step('Báo lỗi: nối kho riêng tư, gửi kèm ảnh, hiện trong danh sách đã gửi', async () => {
     const token = 'github_pat_' + 'a'.repeat(40);
     if (!(await page.locator('.sb-bug').isVisible())) await page.getByTitle('Mở lịch sử cuộc trò chuyện').click();

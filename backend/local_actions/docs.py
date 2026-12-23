@@ -141,7 +141,7 @@ def shrink(_m: Match, ctx: Context) -> str:
                 except Exception:  # ảnh nén kiểu lạ thì để nguyên
                     continue
             page.compress_content_streams()
-        out.compress_identical_objects(remove_identicals=True, remove_orphans=True)
+        out.compress_identical_objects()  # bỏ thứ trùng lặp và thứ không trang nào dùng
     target = _write(ctx, "Nén PDF", path.with_name(f"{path.stem} nén.pdf"), fill)
     old, new = path.stat().st_size, target.stat().st_size
     if new >= old * 0.97:

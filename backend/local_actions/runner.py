@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import subprocess
 import threading
 import time
@@ -13,6 +14,7 @@ import run_log
 from . import registry, router
 from .clipboard import History
 
+log = logging.getLogger(__name__)
 LABEL = "Cục bộ · 0 token"
 EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
 CHANGES_SETTINGS = ("08", "10", "80", "91", "96", "97", "100", "158", "193", "194")
@@ -70,6 +72,9 @@ class LocalRunner:
             raise
         except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
             return registry.Reply(str(exc) or "Windows không cho làm việc này lúc này."), False
+        except Exception:
+            log.exception("Tác vụ tại máy bị lỗi")
+            return registry.Reply("Mình gặp lỗi lạ khi làm việc này nên đã dừng lại. Bạn gửi báo lỗi trong Cài đặt giúp mình nhé."), False
 
     async def run(self, found: router.Match, session_id: str, prompt: str, emit: EmitFn, chat_mode: str,
                   hold: Callable[[LocalAsk], None] = lambda _ask: None) -> bool:

@@ -164,6 +164,35 @@
 .lumi-timers .ringing { border-color: var(--accent); }
 .lumi-timers .ringing button { padding: 3px 9px; color: #fff; background: #d4470c; white-space: nowrap; }
 
+/* ---------- Màn hình yên tĩnh: đồng hồ, nhịp thở, bài tập ---------- */
+.lumi-calm {
+  position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; outline: 0;
+  color: #0f172a; background: #ffffff; font-variant-numeric: tabular-nums;
+}
+.lumi-calm.dark { color: #f8fafc; background: #05070c; }
+.lumi-calm > button {
+  position: absolute; top: 18px; right: 18px; display: inline-flex; padding: 9px; cursor: pointer;
+  color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 999px; opacity: 0.55;
+}
+.lumi-calm > button:hover, .lumi-calm > button:focus-visible { opacity: 1; }
+.lumi-calm-clock { text-align: center; cursor: none; }
+.lumi-calm-clock time { font-size: min(27vw, 46vh); font-weight: 200; line-height: 1; letter-spacing: -0.03em; }
+.lumi-calm-clock small { margin-left: 0.25em; font-size: 0.22em; font-weight: 300; letter-spacing: 0; color: #d4470c; }
+.lumi-calm.dark .lumi-calm-clock small { color: #fb923c; }
+.lumi-calm-clock p { margin: 1.2em 0 0; font-size: min(3vw, 26px); opacity: 0.68; }
+.lumi-calm-paced { text-align: center; }
+.lumi-calm-paced h2 { margin: 34px 0 6px; font-size: 30px; font-weight: 500; }
+.lumi-calm-paced p { margin: 0; font-size: 15px; opacity: 0.68; }
+.lumi-calm-ring { --fill: 0; --tint: #0ea5e9; position: relative; display: grid; place-items: center; width: min(320px, 46vh); aspect-ratio: 1; margin: 0 auto; }
+.lumi-calm-ring.work { --tint: #f97316; }
+.lumi-calm-ring b { position: relative; font-size: 84px; font-weight: 300; line-height: 1; }
+.lumi-calm-ring::before { content: ''; position: absolute; inset: 0; border-radius: 50%; }
+.lumi-calm-ring.breath::before { background: color-mix(in srgb, var(--tint) 16%, transparent); border: 2px solid var(--tint); transform: scale(calc(0.55 + 0.45 * var(--fill))); }
+.lumi-calm-ring:not(.breath)::before {
+  background: conic-gradient(var(--tint) calc(var(--fill) * 360deg), color-mix(in srgb, var(--tint) 16%, transparent) 0);
+  mask: radial-gradient(closest-side, transparent calc(100% - 9px), #000 calc(100% - 8px));
+}
+
 /* ---------- Ô nhập ---------- */
 .theme-pack-lumi .chat-stage,
 .theme-pack-lumi main.hero.has-messages .chat-stage { width: min(100%, 760px); gap: 0; }

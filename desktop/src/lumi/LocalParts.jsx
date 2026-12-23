@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlarmClock, BellRing, Repeat, X, Zap } from 'lucide-react';
+import { AlarmClock, BellRing, CloudRain, Repeat, X, Zap } from 'lucide-react';
 import { miniClock, timerRows } from './timers.mjs';
 
 /** Giờ hiện tại, mỗi giây một nhịp, chỉ chạy khi có thứ cần đếm. */
@@ -22,12 +22,19 @@ export function useMiniClock(timers) {
 }
 
 /** Hẹn giờ, báo thức, lời nhắc và đồng hồ bấm giờ, nằm ngay trên ô nhập. */
-export function TimerStrip({ timers, onCancel }) {
+export function TimerStrip({ timers, onCancel, noise, onNoiseOff }) {
   const now = useNow(busy(timers));
   const rows = timerRows(timers, now);
-  if (!rows.length) return null;
+  if (!rows.length && !noise) return null;
   return (
     <div className="lumi-timers no-drag" data-testid="lumi-timers">
+      {noise && (
+        <div>
+          <CloudRain size={13} />
+          <span>{noise}</span>
+          <button type="button" onClick={onNoiseOff} aria-label={`Tắt ${noise}`}><X size={12} /></button>
+        </div>
+      )}
       {rows.map((r) => (
         <div key={r.id} className={r.ringing ? 'ringing' : ''} role={r.ringing ? 'alert' : undefined}>
           {r.ringing ? <BellRing size={13} /> : r.repeat ? <Repeat size={13} /> : <AlarmClock size={13} />}

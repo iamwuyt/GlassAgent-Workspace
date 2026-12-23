@@ -32,6 +32,10 @@ for _guid, plain in windows.FOLDERS.values():
     (HOME / plain).mkdir()
 (HOME / "Downloads" / "a.pdf").write_text("a")
 windows.folder = lambda name: HOME / windows.FOLDERS[name][1]
+windows.explorer_folders = lambda: []
+_clip = [""]  # máy chạy thử không có clipboard
+windows.read_clipboard = lambda: _clip[0]
+windows.write_clipboard = lambda text: _clip.__setitem__(0, text)
 
 if __name__ == "__main__":
     uvicorn.run(main.app, host="127.0.0.1", port=int(os.environ.get("GLASS_PORT", "8765")), log_level="warning")

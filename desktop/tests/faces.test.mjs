@@ -93,3 +93,16 @@ test('Để yên 5 phút thì Lumi ngủ, có người thì thức', () => {
   m.step(SLEEP_AFTER + 500);
   assert.equal(m.mood, 'idle');
 });
+
+test('yêu cầu đổi nét: luôn ra nét khác, về nghỉ thì là nét thư thái', () => {
+  const m = new LumiMotion(0, () => 0);
+  const settle = (from) => { for (let t = from; t < from + 600; t += 16) m.step(t); };
+  settle(0);
+  const before = m.face;
+  m.jump(600);
+  settle(616);
+  assert.notEqual(m.face, before);
+  m.jump(1300, true);
+  settle(1316);
+  assert.equal(m.face, 18);
+});

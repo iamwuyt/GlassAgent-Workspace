@@ -87,6 +87,7 @@ export default function Lumi({ size = 126, mood = null, light = true, follow = f
     }
     const onKey = () => motion.wake(performance.now());
     const onTap = () => motion.kick();
+    const onJump = (e) => motion.jump(performance.now(), e.detail === 'rest');
     const onLeave = () => { near = false; target[0] = 0; target[1] = 0; };
     const onVisible = () => {
       cancelAnimationFrame(raf);
@@ -101,6 +102,7 @@ export default function Lumi({ size = 126, mood = null, light = true, follow = f
     }
     window.addEventListener('pointermove', onMove);
     window.addEventListener('keydown', onKey);
+    window.addEventListener('lumi-face', onJump);
     const tapArea = canvas.closest('button');
     tapArea?.addEventListener('pointerdown', onTap);
     document.documentElement.addEventListener('pointerleave', onLeave);
@@ -110,6 +112,7 @@ export default function Lumi({ size = 126, mood = null, light = true, follow = f
       cancelAnimationFrame(raf);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('lumi-face', onJump);
       tapArea?.removeEventListener('pointerdown', onTap);
       document.documentElement.removeEventListener('pointerleave', onLeave);
       document.removeEventListener('visibilitychange', onVisible);

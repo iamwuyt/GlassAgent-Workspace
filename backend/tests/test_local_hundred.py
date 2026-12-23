@@ -256,8 +256,13 @@ def test_text_rules_shared_with_the_phones(case):
     out = {
         "plain": text.plain, "tidy": text.tidy, "ampersand": text.ampersand, "clean_links": text.clean_links, "links": text.links,
         "count": lambda t: list(text.count(t).values()), "suggest": lambda t: [c[0] for c in text.suggest(t)],
-    }.get(do, lambda t: text.recase(t, do))(given)
-    assert out == case["out"]
+        "sort": text.sort_lines, "sort_down": lambda t: text.sort_lines(t, True), "unique": text.unique_lines, "unix": text.unix_seconds,
+        **{name: getattr(text, name) for name in ("pretty_json", "small_json", "small_css", "to_base64", "from_base64", "to_url", "from_url")},
+    }.get(do, lambda t: text.recase(t, do))
+    try:
+        assert out(given) == case["out"]
+    except ValueError:  # đoạn chữ sai cú pháp
+        assert case["out"] is None
 
 
 def test_every_copied_text_chip_is_a_local_command():

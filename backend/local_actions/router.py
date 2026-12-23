@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Pattern, Tuple
@@ -17,6 +17,7 @@ from . import calc, clock
 
 RULES: Dict[str, Any] = json.loads((Path(__file__).with_name("rules.json")).read_text(encoding="utf-8"))
 MAX_LENGTH = 120
+LISTS = ("167",)  # nội dung là danh sách, mỗi món cách nhau bằng dấu phẩy
 ASKABLE = ("167", "168")  # "việc hôm nay thế nào" là câu hỏi, không phải việc cần ghi
 
 # "khoá" và "khóa" là một chữ, chỉ khác cách đặt dấu.
@@ -98,12 +99,20 @@ def match(text: str, platform: str = "pc") -> Optional[Match]:
     while said:
         found = _match(said, platform, plain, shared)
         if found:
-            return found
+            return _with_commas(found, raw)
         shorter = shared["after"].sub("", shared["before"].sub("", said))
         if shorter == said:
             return None
         said = shorter
     return None
+
+
+def _with_commas(found: Match, raw: str) -> Match:
+    """Trả lại dấu phẩy mà `clean` đã bỏ, để tách được "sữa, trứng" thành hai món."""
+    if found.id not in LISTS or "," not in raw:
+        return found
+    spoken = re.search(r"[\s,]+".join(map(re.escape, found.args.get("text", "").split())), clean(raw.replace(", ", " 0,0 ")).replace(" 0,0 ", ", "))
+    return replace(found, args={**found.args, "text": spoken[0]}) if spoken and spoken[0] else found
 
 
 def _fixed(action_id: str, op: str, args: Dict[str, str]) -> Match:

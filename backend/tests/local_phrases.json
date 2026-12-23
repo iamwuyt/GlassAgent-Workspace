@@ -551,7 +551,9 @@
     {"say": "xem nhật ký phiên vừa rồi", "id": "198"},
     {"say": "xuất nhật ký ra file json", "id": "199"},
     {"say": "kiểm tra toàn bộ quyền hệ thống", "id": "200"},
-    {"say": "quét quyền", "id": "200"}
+    {"say": "quét quyền", "id": "200"},
+    {"say": "thêm sữa, trứng gà vào danh sách mua", "id": "167", "op": "add", "args": {"text": "sữa, trứng gà"}},
+    {"say": "Nhớ mua: sữa, trứng, 2,5 kg gạo", "id": "167", "op": "add", "args": {"text": "sữa, trứng, 2,5 kg gạo"}}
   ],
   "ai": [
     "chia đôi đoạn văn này thành hai ý",
@@ -718,6 +720,25 @@
     {"do": "suggest", "in": "https://a.vn/", "out": ["Mở link", "Tạo mã QR"]},
     {"do": "suggest", "in": "A & B\n\nC", "out": ["Đổi & thành và", "Xóa dòng trống", "Bỏ định dạng", "Đếm từ"]},
     {"do": "suggest", "in": "một dòng chữ", "out": ["Bỏ định dạng", "Đếm từ"]},
-    {"do": "suggest", "in": " \n", "out": []}
+    {"do": "suggest", "in": " \n", "out": []},
+    {"do": "sort", "in": "Đà Nẵng\nAn Giang\nÂn Thi\nĂng Lê\n\nda bò\nBến Tre\nmá\nmà\nma\n10 cái\nThu", "out": "10 cái\nAn Giang\nĂng Lê\nÂn Thi\nBến Tre\nda bò\nĐà Nẵng\nma\nmà\nmá\nThu"},
+    {"do": "sort_down", "in": "b\na\nc", "out": "c\nb\na"},
+    {"do": "unique", "in": "một\nhai\nmột\n\n hai \n\nba", "out": "một\nhai\n\n\nba"},
+    {"do": "pretty_json", "in": "{\"b\":1.50,\"a\":[1,2,{\"x\":null}],\"c\":{},\"d\":[ ],\"chữ\":\"a, {b}: \\\"c\\\"\"}", "out": "{\n  \"b\": 1.50,\n  \"a\": [\n    1,\n    2,\n    {\n      \"x\": null\n    }\n  ],\n  \"c\": {},\n  \"d\": [],\n  \"chữ\": \"a, {b}: \\\"c\\\"\"\n}"},
+    {"do": "pretty_json", "in": "{a:1}", "out": null},
+    {"do": "pretty_json", "in": "12", "out": "12"},
+    {"do": "small_json", "in": "{ \"a\" : [ 1 , 2 ],\n \"b\": \"x  y\" }", "out": "{\"a\":[1,2],\"b\":\"x  y\"}"},
+    {"do": "small_css", "in": "/* a */\n.a , .b > c { color : red ;\n content: \"a  { b\" ; }\n@media (max-width: 5px) { a { margin: 0 auto; } }", "out": ".a,.b>c{color :red;content:\"a  { b\"}@media (max-width:5px){a{margin:0 auto}}"},
+    {"do": "to_base64", "in": "Xin chào", "out": "WGluIGNow6Bv"},
+    {"do": "from_base64", "in": "WGluIGNow6Bv", "out": "Xin chào"},
+    {"do": "from_base64", "in": "WGluIGNow6 Bv\n", "out": "Xin chào"},
+    {"do": "from_base64", "in": "không phải", "out": null},
+    {"do": "from_base64", "in": "_-8=", "out": null},
+    {"do": "to_url", "in": "cà phê & trà?x=1/2", "out": "c%C3%A0%20ph%C3%AA%20%26%20tr%C3%A0%3Fx%3D1%2F2"},
+    {"do": "from_url", "in": "c%C3%A0+ph%C3%AA%26", "out": "cà phê&"},
+    {"do": "from_url", "in": "%FF", "out": null},
+    {"do": "unix", "in": "1766000000", "out": 1766000000.0},
+    {"do": "unix", "in": " 1766000000123 ", "out": 1766000000.123},
+    {"do": "unix", "in": "12345", "out": null}
   ]
 }

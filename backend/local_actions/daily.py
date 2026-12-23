@@ -6,6 +6,7 @@ import csv
 import datetime as dt
 import io
 import json
+import re
 import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List
@@ -92,7 +93,7 @@ def shopping(m: Match, ctx: Context) -> str:
         items: List[str] = book["buy"]
         text = m.args.get("text", "")
         if m.op == "add":
-            new = [part.strip() for part in text.split(",") if part.strip()] or [text]
+            new = [part.strip() for part in re.split(r",| và ", text) if part.strip()] or [text]
             if len(items) + len(new) > MAX_LIST:
                 raise LocalError(f"Danh sách đã có {MAX_LIST} món, bạn xóa bớt nhé.")
             fresh = [item for item in new if fold(item) not in map(fold, items)]
