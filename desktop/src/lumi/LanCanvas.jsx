@@ -76,7 +76,7 @@ function beam(ctx, t, x1, x2, y, alpha) {
 }
 
 /** Cảnh ghép máy. `names` gồm máy này và các máy đang nối; `latency` là độ trễ đo được, chưa có thì chỉ ghi LAN. */
-export default function LanScene({ names, latency = null, light = true, width = 300 }) {
+export default function LanCanvas({ names, latency = null, light = true, width = 300 }) {
   const ref = useRef(null);
   const [top, height] = frameOf(names.length);
   const live = useRef({});

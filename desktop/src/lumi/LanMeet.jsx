@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import LanScene from './LanScene';
+import LanCanvas from './LanCanvas';
 
 const SHOW_MS = 9000;
 const SEEN_KEY = 'lumi-lan-met';
@@ -39,7 +39,7 @@ export default function LanMeet({ phones, light }) {
   return (
     <aside className="lumi-meet no-drag" data-testid="lumi-meet">
       <button type="button" onClick={() => setOpen(false)} title="Đóng" aria-label="Đóng"><X size={13} /></button>
-      <LanScene names={['PC này', ...phones.map((p) => p.device_name)]} latency={latency} light={light} width={400} />
+      <LanCanvas names={['PC này', ...phones.map((p) => p.device_name)]} latency={latency} light={light} width={400} />
     </aside>
   );
 }
