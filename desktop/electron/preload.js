@@ -27,13 +27,6 @@ contextBridge.exposeInMainWorld('glassElectron', {
       return '';
     }
   },
-  getSystemInfo: () => {
-    try {
-      return ipcRenderer.sendSync('get-system-info') || null;
-    } catch (_) {
-      return null;
-    }
-  },
   getPathForFile: (file) => {
     try {
       if (webUtils && typeof webUtils.getPathForFile === 'function') {
@@ -44,7 +37,6 @@ contextBridge.exposeInMainWorld('glassElectron', {
   },
   setWindowOpacity: (val) => ipcRenderer.send('set-window-opacity', val),
   setAlwaysOnTop: (enabled) => ipcRenderer.send('set-always-on-top', enabled),
-  setGlassMaterial: (material) => ipcRenderer.send('set-glass-material', material),
   hideForCapture: (hidden, restoreOpacity = 1.0) =>
     ipcRenderer.invoke('hide-for-capture', hidden, restoreOpacity),
   updateInfo: () => ipcRenderer.invoke('update-info'),

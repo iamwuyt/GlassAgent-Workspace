@@ -38,7 +38,7 @@ function DeviceSelect({ clients, value, onChange, all }) {
   );
 }
 
-export default function MobileBridgeCard({ playbooks = [], onConfigChange, lightInk = null }) {
+export default function MobileBridgeCard({ playbooks = [], onConfigChange, lightInk }) {
   const [st, setSt] = useState(null);
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');

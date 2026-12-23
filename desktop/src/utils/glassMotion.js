@@ -3,23 +3,16 @@
 // and subtle 3D perspective tilt on interactive glass cards.
 
 const RIPPLE_SELECTOR = [
-  '.chip',
   '.send-btn',
   '.sb-new',
   '.sb-item',
   '.mode-choice-card',
-  '.tool-btn',
   '.mini-btn',
   '.win-btn',
   '.sb-icon-btn',
-  '.settings-nav-btn',
   '.artifact-open-btn',
   '.canvas-icon-btn',
   '.canvas-seg-btn',
-  '.nav-cta',
-  '.model-pill',
-  '.model-btn',
-  '.attach-btn',
 ].join(',');
 
 const SPOTLIGHT_SELECTOR = '.card, .mode-choice-card, .bubble, .sb-new, .lens-card, .canvas-panel';

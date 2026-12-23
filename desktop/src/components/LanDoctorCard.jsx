@@ -3,10 +3,7 @@ import { ClipboardCopy, RefreshCw, ShieldCheck, Settings } from 'lucide-react';
 import { api } from '../services/api';
 import Lumi from '../lumi/Lumi';
 
-/**
- * Báo khi Windows đang chặn điện thoại vào cầu nối và mở cổng giúp, chỉ cho mạng Riêng.
- * `lightInk` là null ở giao diện cổ điển, khi đó không vẽ Lumi.
- */
+/** Báo khi Windows đang chặn điện thoại vào cầu nối và mở cổng giúp, chỉ cho mạng Riêng. */
 export default function LanDoctorCard({ port, clients, lightInk }) {
   const [state, setState] = useState(null);
   const [busy, setBusy] = useState('');
@@ -59,9 +56,7 @@ export default function LanDoctorCard({ port, clients, lightInk }) {
 
   return (
     <section className="s-card lan-doctor" data-testid="lan-doctor">
-      {lightInk !== null && (
-        <div className="lan-doctor-face"><Lumi size={96} light={lightInk} mood={good ? 'smile' : 'ask'} /></div>
-      )}
+      <div className="lan-doctor-face"><Lumi size={96} light={lightInk} mood={good ? 'smile' : 'ask'} /></div>
       <div className="lan-doctor-main">
         <h3>{good ? 'Cổng đã mở, điện thoại vào được rồi' : isPublic ? 'Windows đang coi mạng này là mạng công cộng' : `Tường lửa Windows đang chặn cổng ${port}`}</h3>
         <p>

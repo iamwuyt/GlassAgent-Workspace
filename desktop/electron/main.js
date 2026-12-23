@@ -9,30 +9,9 @@ const { Updater } = require('./updater');
 const pill = require('./pill');
 
 const WIN_BUILD = process.platform === 'win32' ? Number((os.release().split('.')[2]) || 0) : 0;
-const IS_WIN11 = process.platform === 'win32' && WIN_BUILD >= 22000;
-// System backdrop materials (Mica / Acrylic through DWMWA_SYSTEMBACKDROP_TYPE) only exist on
-// Windows 11 22H2+ (build 22621). On Windows 10 / Win11 21H2 the "see-through glass" looks would show
-// the raw desktop behind white text -> unreadable, so the UI hides them there.
+// Nền kính mờ của Windows (bảng ở khay dùng) chỉ có từ Windows 11 22H2 (build 22621).
 const SUPPORTS_MATERIAL = process.platform === 'win32' && WIN_BUILD >= 22621;
-const SEE_THROUGH_MATERIALS = new Set(['acrylic', 'crystal', 'frosted']);
-let currentMaterial = 'video';
 let userAlwaysOnTop = false; // user's own setting, restored after the mini-bar
-
-function systemMaterialFor(material) {
-  if (material === 'smoked') return 'mica';
-  if (SEE_THROUGH_MATERIALS.has(material)) return 'acrylic';
-  return 'none'; // opaque video/gradient background: no need to pay for a DWM blur behind it
-}
-
-function applyBackgroundMaterial(material) {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  if (!SUPPORTS_MATERIAL || typeof mainWindow.setBackgroundMaterial !== 'function') return;
-  try {
-    mainWindow.setBackgroundMaterial(systemMaterialFor(material));
-  } catch (_) {
-    // keep the CSS fallback tint
-  }
-}
 
 let mainWindow = null;
 let splashWindow = null;
@@ -345,13 +324,12 @@ const TRAY_ACTIONS = {
   quit: () => app.quit(),
 };
 
-// ---------- Cửa sổ chào của giao diện Lumi ----------
+// ---------- Cửa sổ chào của Lumi ----------
 const splashFile = () => path.join(app.getPath('userData'), 'splash.json');
 
 function openSplash() {
   let saved = {};
   try { saved = JSON.parse(fs.readFileSync(splashFile(), 'utf-8')); } catch (_) {} // lần đầu mở app thì chưa có tệp
-  if (saved.lumi === false) return; // giao diện cổ điển mở thẳng như trước
   splashWindow = new BrowserWindow({
     width: 360, height: 264, frame: false, transparent: true, resizable: false, skipTaskbar: true, show: false,
     icon: path.join(__dirname, 'icon.ico'),
@@ -418,7 +396,9 @@ function createWindow() {
   };
 
   mainWindow = new BrowserWindow(winOptions);
-  applyBackgroundMaterial(currentMaterial);
+  if (SUPPORTS_MATERIAL) {
+    try { mainWindow.setBackgroundMaterial('none'); } catch (_) {} // Lumi tự vẽ nền, không cần kính mờ của Windows
+  }
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -485,9 +465,6 @@ function setPillMode(enabled, expandedHeight = 494) {
     isPillMode = true;
     const pillW = 376;
     const pillH = Math.max(200, Math.min(640, Number(expandedHeight) || 494));
-    if (SUPPORTS_MATERIAL && typeof mainWindow.setBackgroundMaterial === 'function') {
-      try { mainWindow.setBackgroundMaterial('none'); } catch (_) {}
-    }
     mainWindow.setAlwaysOnTop(true, 'screen-saver');
     if (!mainWindow.isVisible()) mainWindow.showInactive(); // đang ẩn ở khay mà có việc chạy thì phải thấy Mini-Bar
     mainWindow.setResizable(false);
@@ -506,7 +483,6 @@ function setPillMode(enabled, expandedHeight = 494) {
     // do not snap the window back to old bounds
     if (!isPillMode) return;
     isPillMode = false;
-    applyBackgroundMaterial(currentMaterial);
     try { mainWindow.setAlwaysOnTop(userAlwaysOnTop, userAlwaysOnTop ? 'floating' : 'normal'); } catch (_) {}
     mainWindow.setResizable(true);
     mainWindow.setMinimumSize(220, 84);
@@ -613,16 +589,6 @@ app.whenReady().then(async () => {
     evt.returnValue = backendAuthToken || '';
   });
 
-  ipcMain.on('get-system-info', (evt) => {
-    evt.returnValue = {
-      platform: process.platform,
-      build: WIN_BUILD,
-      isWin11: IS_WIN11,
-      supportsMaterial: SUPPORTS_MATERIAL,
-      osLabel: process.platform === 'win32' ? (IS_WIN11 ? `Windows 11 (build ${WIN_BUILD})` : `Windows 10 (build ${WIN_BUILD})`) : process.platform,
-    };
-  });
-
   ipcMain.on('remember-splash', (_evt, info) => {
     try { fs.writeFileSync(splashFile(), JSON.stringify(info)); } catch (_) {}
   });
@@ -722,12 +688,6 @@ app.whenReady().then(async () => {
     userAlwaysOnTop = Boolean(enabled);
     if (!mainWindow || mainWindow.isDestroyed() || isPillMode) return;
     try { mainWindow.setAlwaysOnTop(Boolean(enabled), enabled ? 'floating' : 'normal'); } catch (_) {}
-  });
-
-  ipcMain.on('set-glass-material', (_evt, material) => {
-    currentMaterial = String(material || 'video');
-    if (!mainWindow || mainWindow.isDestroyed() || isPillMode) return;
-    applyBackgroundMaterial(currentMaterial);
   });
 
   ipcMain.handle('hide-for-capture', async (_evt, hidden, restoreOpacity = 1.0) => {

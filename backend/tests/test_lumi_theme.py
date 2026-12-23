@@ -1,4 +1,4 @@
-"""Giao diện Lumi: mặc định cho máy mới, đổi một lần cho máy cũ, sau đó tôn trọng lựa chọn của người dùng."""
+"""PC chỉ còn giao diện Lumi: máy mới, cấu hình cũ và bản sao lưu cũ đều về Lumi, các cài đặt khác giữ nguyên."""
 import json
 
 import pytest
@@ -17,14 +17,29 @@ def test_new_install_uses_lumi(config_path):
     assert (settings["theme_pack"], settings["lumi_look"], settings["lumi_wallpaper"]) == ("lumi", "light", "white")
 
 
-@pytest.mark.parametrize("old", ["classic", "studio_trio"])
-def test_existing_install_switches_once_then_keeps_choice(config_path, old):
-    config_path.write_text(json.dumps({"settings": {"theme_pack": old, "app_mode": "pro"}}), encoding="utf-8")
-    store = ConfigStore()
-    assert store.get_public_config()["settings"]["theme_pack"] == "lumi"
-    assert store.get_public_config()["settings"]["app_mode"] == "pro"
+@pytest.mark.parametrize("old", ["classic", "studio_trio", None])
+def test_old_config_moves_to_lumi_and_keeps_the_rest(config_path, old):
+    # "lumi_look" có sẵn: người dùng từng mở bản có Lumi rồi tự chọn lại giao diện cũ
+    kept = {"app_mode": "pro", "lumi_look": "dark", "lumi_wallpaper": "v_lumen", "glass_opacity": 88, "glass_sound": False}
+    config_path.write_text(json.dumps({"settings": {"theme_pack": old, "glass_material": "acrylic", **kept}}), encoding="utf-8")
+    settings = ConfigStore().get_public_config()["settings"]
+    assert settings["theme_pack"] == "lumi"
+    assert {k: settings[k] for k in kept} == kept
+    assert json.loads(config_path.read_text(encoding="utf-8"))["settings"]["theme_pack"] == "lumi"
 
-    saved = json.loads(config_path.read_text(encoding="utf-8"))
-    saved["settings"]["theme_pack"] = old
-    config_path.write_text(json.dumps(saved), encoding="utf-8")
-    assert ConfigStore().get_public_config()["settings"]["theme_pack"] == old
+
+def test_old_backup_cannot_bring_the_classic_look_back(config_path):
+    store = ConfigStore()
+    store.import_backup({"config": {
+        "settings": {"theme_pack": "classic", "lumi_look": "liquid"},
+        "model_roles": {"chat": {"provider": "groq", "model": "llama-3.3-70b-versatile"}},
+    }})
+    public = store.get_public_config()
+    assert (public["settings"]["theme_pack"], public["settings"]["lumi_look"]) == ("lumi", "liquid")
+    assert public["model_roles"]["chat"]["model"] == "openai/gpt-oss-120b"
+
+
+def test_settings_api_ignores_theme_pack():
+    from main import SettingsBody
+
+    assert SettingsBody(theme_pack="classic", lumi_look="dark").model_dump(exclude_none=True) == {"lumi_look": "dark"}
