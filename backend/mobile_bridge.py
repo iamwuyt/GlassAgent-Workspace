@@ -271,6 +271,7 @@ class MobileBridge:
         key_import: Optional[KeyImportFn] = None,
         playbook_prompt: Optional[PlaybookPromptFn] = None,
         control_agent: Optional[ControlAgentFn] = None,
+        knows_local: Optional[Callable[[str], bool]] = None,
     ) -> None:
         self.data_dir = Path(data_dir)
         self.emit = emit
@@ -281,6 +282,7 @@ class MobileBridge:
         self.key_import = key_import
         self.playbook_prompt = playbook_prompt
         self.control_agent = control_agent
+        self.knows_local = knows_local  # câu lệnh có trong bộ lệnh tại chỗ của PC không
         # Lệnh PC đang chạy hộ điện thoại: (id điện thoại, cmdId) -> phiên và câu hỏi duyệt đang chờ.
         self._commands: Dict[Tuple[str, str], Dict[str, str]] = {}
         # Yêu cầu lấy key đang chờ điện thoại trả lời (theo id điện thoại).
@@ -540,7 +542,10 @@ class MobileBridge:
             payload = {**payload, "cmdId": payload.get("cmdId") or uuid.uuid4().hex}
         # Chỉ gửi cho máy làm được: iPhone không có Kĩ Năng auto click.
         need = {"agent_dispatch": "skills" if payload.get("skillId") else "agent", "skill_sync": "skills"}.get(msg_type)
-        targets = [c for c in targets if not need or c.proto < 2 or need in c.caps]
+        if payload.get("local"):  # app cũ không hiểu cờ này và sẽ đưa câu lệnh cho AI
+            targets = [c for c in targets if "local" in c.caps]
+        else:
+            targets = [c for c in targets if not need or c.proto < 2 or need in c.caps]
         return sum(await asyncio.gather(*(c.send(msg_type, payload) for c in targets)))
 
     # ---------- đồng bộ API key ----------
@@ -867,7 +872,9 @@ class MobileBridge:
                 await self.hub.send_status(requester, {**extra, "cmdId": cid, "state": state, "message": message})
 
         started: Dict[str, Any] = {"ok": False, "reason": "PC đang tắt nhận lệnh từ điện thoại"}
-        if self.settings.get("accept_voice_agent") and self.start_agent:
+        if p.get("local") and not (self.knows_local and self.knows_local(prompt)):
+            started["reason"] = "PC không có lệnh này trong bộ lệnh tại máy."
+        elif self.settings.get("accept_voice_agent") and self.start_agent:
             started = await self.start_agent(prompt, on_status)
             run["session"] = str(started.get("session_id") or "")
         if on_status and not started.get("ok"):

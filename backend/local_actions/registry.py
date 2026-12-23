@@ -1,8 +1,10 @@
 """Bảng đăng ký tác vụ chạy tại máy. Thêm tác vụ mới: thêm luật vào rules.json và một hàm có @action trong tệp của nhóm đó."""
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any, Callable, Dict, List
+import asyncio
+import functools
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from .router import RULES, Match
 
@@ -18,13 +20,48 @@ class HandOver(Exception):
 
 
 @dataclass
+class Reply:
+    """Câu báo kết quả, có thể kèm ảnh (JPEG base64). `pill`: thu cửa sổ về Mini-Bar."""
+    text: str
+    image: str = ""
+    pill: bool = False
+
+
+@dataclass
+class Plan:
+    """Việc Tầng Cam: nói rõ sắp làm gì rồi mới làm. `ask` rỗng: không có gì để làm, `do` chỉ trả lời."""
+    ask: str
+    do: Callable[[], Union[str, Reply]]
+
+
+MAX_UNDO = 20
+UNDO = "Hoàn tác"
+
+
+@dataclass
 class Context:
     store: Any
     timers: Any
+    clips: Any = None  # clipboard.History
+    bridge: Callable[[], Any] = lambda: None  # MobileBridge, None khi chưa bật
+    loop: Optional[asyncio.AbstractEventLoop] = None
+    undos: List[Tuple[str, Optional[Callable[[], Any]]]] = field(default_factory=list)
+
+    def on_undo(self, label: str, back: Optional[Callable[[], Any]]) -> None:
+        """Ghi cách trả lại việc vừa làm. None: việc này không trả lại được."""
+        self.undos.append((label, back))
+        del self.undos[:-MAX_UNDO]
+
+    def wait(self, coro: Any) -> Any:
+        """Chờ một việc bất đồng bộ của backend từ luồng đang chạy tác vụ."""
+        assert self.loop
+        return asyncio.run_coroutine_threadsafe(coro, self.loop).result(20)
 
 
-Handler = Callable[[Match, Context], str]
+Handler = Callable[[Match, Context], Union[str, Reply]]
+Planner = Callable[[Match, Context], Plan]
 HANDLERS: Dict[str, Handler] = {}
+PLANS: Dict[str, Planner] = {}
 
 
 def action(*ids: str) -> Callable[[Handler], Handler]:
@@ -37,14 +74,37 @@ def action(*ids: str) -> Callable[[Handler], Handler]:
     return register
 
 
+def careful(action_id: str) -> Callable[[Planner], Planner]:
+    """Tác vụ Tầng Cam: hàm trả về Plan để hỏi người dùng trước."""
+    def register(planner: Planner) -> Planner:
+        action(action_id)(functools.partial(_run_plan, planner))
+        PLANS[action_id] = planner
+        return planner
+    return register
+
+
+def _run_plan(planner: Planner, match: Match, ctx: Context) -> Union[str, Reply]:
+    return planner(match, ctx).do()
+
+
 def catalog(platform: str = PLATFORM) -> List[Dict[str, Any]]:
     """Các tác vụ có trên nền tảng này."""
     return [{k: a[k] for k in ("id", "group", "name", "tier")} for a in RULES["actions"] if platform in a["on"]]
 
 
-def run(match: Match, ctx: Context) -> str:
-    """Chạy ngay và trả về câu báo kết quả. Có thể chờ Windows vài giây nên gọi trong luồng riêng."""
-    return HANDLERS[match.id](match, ctx)
+def call(ctx: Context, name: str, job: Callable[[], Union[str, Reply]]) -> Reply:
+    """Chạy một việc. Hẹn giờ mới tạo ra tự có đường hoàn tác, việc khác tự gọi ctx.on_undo."""
+    before, timers = ctx.undos[:], {i["id"] for i in ctx.timers.state()["items"]}
+    out = job()
+    added = [i["id"] for i in ctx.timers.state()["items"] if i["id"] not in timers]
+    if ctx.undos == before and name != UNDO:
+        ctx.on_undo(name, (lambda: [ctx.timers.cancel(item_id=i) for i in added]) if added else None)
+    return out if isinstance(out, Reply) else Reply(out)
 
 
-from . import apps, clocks, places, system, tools  # noqa: E402,F401  nạp các nhóm để chúng tự đăng ký
+def run(match: Match, ctx: Context) -> Reply:
+    """Chạy ngay và trả về kết quả. Có thể chờ Windows vài giây nên gọi trong luồng riêng."""
+    return call(ctx, match.name, lambda: HANDLERS[match.id](match, ctx))
+
+
+from . import apps, browser, clipboard, clocks, desktop, files, lan, macros, media, places, system, tools  # noqa: E402,F401  nạp các nhóm để chúng tự đăng ký

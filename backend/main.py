@@ -64,7 +64,8 @@ async def broadcast(payload: Dict[str, Any]) -> None:
 
 
 timers = TimerCenter(store.data_dir / "timers.json", broadcast)
-engine = RunPool(lambda: AgentEngine(store, llm, mcp_manager), LocalRunner(store, timers))
+local_runner = LocalRunner(store, timers, lambda: mobile_bridge)
+engine = RunPool(lambda: AgentEngine(store, llm, mcp_manager), local_runner)
 
 THEME_MEDIA_MANIFEST: Dict[str, Dict[str, str]] = {
     "classic": {
@@ -155,6 +156,7 @@ async def lifespan(_app: FastAPI):
     scheduler = AgentScheduler(store, engine, broadcast)
     scheduler.start()
     timers.start()
+    local_runner.ctx.clips.start(lambda chips: broadcast({"type": "copied", "chips": chips}))
     _media_cache_task = asyncio.create_task(_cache_theme_media_bg())
     global mobile_bridge
     mobile_bridge = MobileBridge(
@@ -167,6 +169,7 @@ async def lifespan(_app: FastAPI):
         key_import=lambda keys, device: key_sync.import_keys(store, keys, device),
         playbook_prompt=_mobile_playbook_prompt,
         control_agent=_control_mobile_run,
+        knows_local=lambda prompt: engine.local_match(prompt) is not None,
     )
     try:
         await mobile_bridge.start()
@@ -180,6 +183,7 @@ async def lifespan(_app: FastAPI):
     if scheduler:
         await scheduler.stop()
     await timers.stop()
+    local_runner.ctx.clips.stop()
     await engine.stop("Backend đang tắt.")
     await mcp_manager.shutdown_all()
 
@@ -304,6 +308,7 @@ class SettingsBody(BaseModel):
     lumi_saver: Optional[bool] = None
     home_address: Optional[str] = None
     work_address: Optional[str] = None
+    work_app: Optional[str] = None
     notify_done: Optional[bool] = None
     glass_opacity: Optional[int] = None
     glass_blur: Optional[int] = None

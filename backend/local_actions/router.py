@@ -80,6 +80,10 @@ def _rules(platform: str, plain: bool) -> List[Tuple[Dict[str, Any], Dict[str, A
 
 def match(text: str, platform: str = "pc") -> Optional[Match]:
     """Tác vụ tại máy khớp với câu này, hoặc None để chuyển cho AI."""
+    link = re.fullmatch(RULES["url"], unicodedata.normalize("NFC", text).strip(), re.IGNORECASE)
+    if link:  # xét trước khi bỏ dấu câu, vì đường dẫn có dấu ? và dấu chấm
+        opener = next(a for a in RULES["actions"] if a["id"] == "59")
+        return Match("59", opener["name"], opener["tier"], "url", {"url": link[1]})
     if len(text) > MAX_LENGTH or "\n" in text.strip():
         return None
     said = clean(text)
@@ -105,7 +109,7 @@ def _match(said: str, platform: str, plain: bool, shared: Dict[str, Pattern[str]
         groups = {k: v for k, v in m.groupdict().items() if v}
         # Câu nhắc tới máy khác thì không làm trên máy này, trừ khi chữ đó nằm trong nội dung cần nhắc.
         rest = said.replace(groups["text"], " ") if "text" in groups else said
-        if shared[f"other_{platform}"].search(rest):
+        if not action.get("lan") and shared[f"other_{platform}"].search(rest):
             return None
         fixed = dict(rule.get("set", {}))
         args = _args(action["id"], rule.get("op", ""), groups, shared, sure=bool(fixed.pop("sure", "")))
@@ -138,6 +142,8 @@ def _args(action: str, op: str, g: Dict[str, str], shared: Dict[str, Pattern[str
         if n is None or n > 100:
             return None
         out["n"] = calc.plain(n)
+    if "px" in g:
+        out["px"] = g["px"]
     if "a" in g:
         seconds = clock.duration(g)
         if seconds is None:

@@ -17,7 +17,15 @@
     "doi": "(?:(?:bật|mở|chuyển|đổi|để|dùng)(?: (?:qua|sang|về|thành|lại))* )",
     "giaodien": "(?:(?:giao diện|chế độ|nền|màu nền|màu giao diện|theme)(?: màu)?)",
     "token": "(?:[0-9.,+*/x×:÷^%()-]+(?:triệu|nghìn|ngàn|tỷ|tỉ|k)?|cộng|trừ|nhân|chia|mũ|phần trăm|của|triệu|nghìn|ngàn|tỷ|tỉ)",
-    "donvi": "(?:[a-zµ°²]+(?:/[a-z]+)?2?|độ [cfk]|(?:mét|cây|xăng|mi li|ki lô)[a-zé ]*?|độ|yến|tạ|tấn|lạng|cân|dặm|lít|giờ|phút|giây|ngày|tuần)"
+    "donvi": "(?:[a-zµ°²]+(?:/[a-z]+)?2?|độ [cfk]|(?:mét|cây|xăng|mi li|ki lô)[a-zé ]*?|độ|yến|tạ|tấn|lạng|cân|dặm|lít|giờ|phút|giây|ngày|tuần)",
+    "may": "(?:máy tính|pc|laptop|máy bàn)(?: của {toi})?",
+    "dt": "(?:điện thoại|iphone|android|ipad|máy kia|máy khác)(?: của {toi})?",
+    "moimay": "(?:cho |trên |ở )?(?:cả |tất cả |toàn bộ |mọi )+(?:các |hai |ba |2 |3 )?(?:máy|thiết bị)(?: cùng lúc)?",
+    "cuaso": "(?:cửa sổ|ứng dụng|app)(?: (?:này|hiện tại|đang dùng|đang mở))?",
+    "doan": "(?:đoạn văn bản|đoạn văn|đoạn chữ|đoạn|chữ|văn bản|nội dung|clipboard)",
+    "copy": "(?: (?:đang copy|vừa copy|đã copy|đang chép|vừa chép|trong clipboard|clipboard|này))*",
+    "anh": "(?:ảnh|hình ảnh|hình)(?: (?:này|đang chọn|vừa chọn|trong thư mục này|trong thư mục|hàng loạt))*",
+    "nhieu": "(?: (?:các|mấy|những|hết|tất cả|toàn bộ|hàng loạt))*"
   },
   "before": "(?:hãy|làm ơn|vui lòng|xin|này|ê|ơi|lumi ơi|lumi|bạn ơi|bạn|nhờ bạn|nhờ|phiền bạn|phiền|giúp {toi}|giúp|cho {toi} hỏi|cho {toi}|có thể|{toi} muốn|{toi} cần|{toi} nhờ bạn)",
   "after": "(?:đi|nhé|nha|nhá|với|ngay|ngay lập tức|ngay bây giờ|liền|luôn|ạ|giùm|giúp|hộ|nào|cái|coi|xem nào|được không|được không ạ|cảm ơn|giúp {toi}|giùm {toi}|hộ {toi}|cho {toi}|please)",
@@ -26,9 +34,49 @@
     "android": "(?:máy tính|pc|laptop|máy bàn|iphone|ipad|điện thoại kia|máy kia)",
     "ios": "(?:máy tính|pc|laptop|máy bàn|android|điện thoại kia|máy kia)"
   },
+  "url": "(?:mở|vào|xem|truy cập)(?: (?:liên kết|link|trang web|trang|web|địa chỉ))? (https?://[^ ]+)",
   "repeat": "(?:mỗi|hằng|hàng|cứ|thứ (?:hai|ba|tư|năm|sáu|bảy|[2-7])|chủ nhật|cuối tuần|đầu tuần|tuần sau|tuần tới|tháng|năm sau|nếu|khi nào|trước khi|sau khi|rồi)",
   "text_tail": "(?: (?:nhé|nha|nhá|ạ|với))+$",
   "actions": [
+    {"id": "71", "group": 8, "name": "Gửi clipboard sang máy khác", "tier": "green", "on": ["pc", "android", "ios"], "lan": true, "rules": [
+      {"op": "phones", "re": "(?:gửi|đẩy|chép|chuyển|đưa)(?: ngay)? (?:clipboard|bảng nhớ tạm|bộ nhớ tạm|(?:nội dung|đoạn chữ|đoạn|chữ)(?: (?:vừa|đang))? (?:copy|chép|sao chép))(?: (?:sang|qua|lên|xuống|vào|cho|tới))+ (?:{dt}|các máy|mọi máy)"},
+      {"op": "pc", "on": ["android", "ios"], "re": "(?:gửi|đẩy|chép|chuyển|đưa)(?: ngay)? (?:clipboard|bảng nhớ tạm|bộ nhớ tạm|(?:nội dung|đoạn chữ|đoạn|chữ)(?: (?:vừa|đang))? (?:copy|chép|sao chép))(?: (?:sang|qua|lên|xuống|vào|cho|tới))+ {may}|gửi (?:sang|qua|lên) {may}"}
+    ]},
+    {"id": "72", "group": 8, "name": "Mở trang trên máy tính", "tier": "green", "on": ["android", "ios"], "lan": true, "rules": [
+      {"re": "(?:mở|gửi|đẩy|chuyển)(?: ngay)? (?:trang web|trang|link|liên kết|web)(?: (?:này|đang xem|đang đọc|vừa copy|đang copy))*(?: (?:trên|sang|lên|qua|ở))+ {may}"}
+    ]},
+    {"id": "73", "group": 8, "name": "Gửi ảnh vừa chụp sang máy tính", "tier": "green", "on": ["android", "ios"], "lan": true, "rules": [
+      {"re": "(?:gửi|chuyển|đẩy)(?: ngay)? (?:tấm ảnh|bức ảnh|ảnh|hình)(?: (?:vừa chụp|mới chụp|mới nhất|gần nhất|cuối cùng))+ (?:sang|qua|lên|vào|tới) {may}"}
+    ]},
+    {"id": "74", "group": 8, "name": "Làm micro cho máy tính", "tier": "green", "on": ["android", "ios"], "lan": true, "rules": [
+      {"op": "on", "re": "(?:biến|dùng|lấy) (?:điện thoại|máy này|iphone)(?: này)? (?:thành|làm) (?:micro|mic)(?: không dây)?(?: cho {may})?|(?:bật|mở) (?:micro|mic)(?: không dây)? cho {may}"},
+      {"op": "off", "re": "{tat} (?:micro|mic)(?: không dây)? cho {may}|{tat} làm (?:micro|mic)(?: cho {may})?"}
+    ]},
+    {"id": "75", "group": 8, "name": "Làm webcam cho máy tính", "tier": "green", "on": ["android", "ios"], "lan": true, "rules": [
+      {"op": "on", "re": "(?:biến|dùng|lấy) (?:điện thoại|máy này|iphone|camera điện thoại|camera)(?: này)? (?:thành|làm) (?:webcam|camera)(?: phụ)?(?: cho {may})?|(?:bật|mở) (?:webcam|camera|máy ảnh) cho {may}"},
+      {"op": "off", "re": "{tat} (?:webcam|camera|máy ảnh) cho {may}|{tat} làm (?:webcam|camera)(?: cho {may})?"}
+    ]},
+    {"id": "76", "group": 8, "name": "Đo độ trễ mạng LAN", "tier": "green", "on": ["pc", "android", "ios"], "lan": true, "rules": [
+      {"re": "(?:(?:kiểm tra|đo|xem|thử) )?(?:tốc độ|độ trễ|ping|kết nối)(?: (?:kết nối|mạng|ping))* (?:lan|nội mạng|với (?:{may}|{dt})|giữa các máy)(?: (?:là )?bao nhiêu)?"},
+      {"re": "ping(?: (?:tới|đến|với))? (?:{may}|{dt}|các máy|lan)"}
+    ]},
+    {"id": "77", "group": 8, "name": "Đổ chuông tìm máy", "tier": "green", "on": ["pc", "android", "ios"], "lan": true, "rules": [
+      {"op": "here", "re": "(?:đổ|reo|phát|rung) chuông(?: ở)? máy này"},
+      {"op": "find", "on": ["pc"], "re": "(?:tìm|(?:đổ|reo|phát|rung|gọi) chuông)(?: tìm)? {dt}(?: (?:ở đâu|đâu rồi|để đâu))?|{dt} (?:ở đâu rồi|đâu rồi|để đâu rồi)"},
+      {"op": "find", "on": ["android", "ios"], "re": "(?:tìm|(?:đổ|reo|phát|rung|gọi) chuông)(?: tìm)? (?:{may}|{dt}|điện thoại kia|các máy)(?: (?:ở đâu|đâu rồi|để đâu))?"}
+    ]},
+    {"id": "78", "group": 8, "name": "Không làm phiền trên mọi máy", "tier": "green", "on": ["pc", "android", "ios"], "lan": true, "rules": [
+      {"op": "on", "re": "{doi}?(?:chế độ )?(?:không làm phiền|đừng làm phiền|dnd|yên tĩnh) {moimay}"},
+      {"op": "off", "re": "{tat}(?: chế độ)? (?:không làm phiền|đừng làm phiền|dnd|yên tĩnh) {moimay}"}
+    ]},
+    {"id": "79", "group": 8, "name": "Khóa máy tính từ xa", "tier": "orange", "on": ["android", "ios"], "lan": true, "rules": [
+      {"re": "khóa(?: ngay)?(?: màn hình)? {may}(?: (?:từ xa|lại))?"}
+    ]},
+    {"id": "80", "group": 8, "name": "Đổi giao diện trên mọi máy", "tier": "green", "on": ["pc", "android", "ios"], "lan": true, "rules": [
+      {"op": "light", "re": "{doi}?(?:{giaodien} )?(?:sáng|trắng|màu trắng) {moimay}"},
+      {"op": "liquid", "re": "{doi}?(?:{giaodien} )?(?:kính lỏng|kính|trong suốt) {moimay}"},
+      {"op": "dark", "re": "{doi}?(?:{giaodien} )?(?:tối|đen|màu đen) {moimay}"}
+    ]},
     {"id": "01", "group": 1, "name": "Chỉnh âm lượng", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
       {"op": "set", "re": "(?:chỉnh|đặt|để|cho|vặn|tăng|giảm|hạ|nâng)(?: mức)? {loa}(?: (?:lên|xuống|về|ở|còn|tới|đến|mức|khoảng|thành|ra))+ (?<n>{so}) ?(?:%|phần trăm)?"},
       {"op": "set", "re": "(?:chỉnh|đặt|để|cho|vặn)(?: mức)? {loa} (?<n>{so}) ?(?:%|phần trăm)?"},
@@ -212,7 +260,8 @@
       {"set": {"what": "pin"}, "re": "(?:(?:còn|máy còn|điện thoại còn|máy tính còn|laptop còn) )?(?:bao nhiêu|mấy)(?: phần trăm| %)? pin(?: (?:nữa|rồi))?|(?:xem |kiểm tra )?pin(?: (?:máy|điện thoại|laptop|máy tính))?(?: (?:còn|được))? (?:bao nhiêu|mấy)(?: (?:phần trăm|%))?(?: (?:nữa|rồi))?|(?:xem|kiểm tra) pin"},
       {"set": {"what": "disk"}, "re": "(?:xem |kiểm tra )?(?:dung lượng|bộ nhớ|ổ cứng|ổ đĩa)(?: (?:máy|trống|còn lại|điện thoại|máy tính))*(?: còn)?(?: (?:bao nhiêu|mấy))?(?: (?:gb|trống|nữa))*|(?:máy )?còn (?:bao nhiêu|mấy)(?: gb)? (?:dung lượng|bộ nhớ|gb)(?: trống)?"},
       {"set": {"what": "net"}, "re": "(?:xem|kiểm tra)(?: kết nối| trạng thái)? (?:mạng|internet)|(?:có|đang có) (?:mạng|internet) không"},
-      {"set": {"what": "all"}, "re": "(?:(?:xem|kiểm tra|khám)(?: nhanh)? )?(?:tình trạng|trạng thái|thông tin|sức khỏe)(?: của)? (?:máy|điện thoại|máy tính|laptop|hệ thống)|kiểm tra (?:máy|điện thoại|máy tính)|khám máy"}
+      {"set": {"what": "all"}, "re": "(?:(?:xem|kiểm tra)(?: nhanh)? )?(?:tình trạng|trạng thái|thông tin|sức khỏe)(?: của)? (?:máy|điện thoại|máy tính|laptop|hệ thống)|kiểm tra (?:máy|điện thoại|máy tính)"},
+      {"on": ["ios"], "set": {"what": "all"}, "re": "khám(?: nhanh)?(?: sức khỏe)? (?:máy|điện thoại|iphone)"}
     ]},
     {"id": "99", "group": 10, "name": "Tính nhanh, đổi đơn vị", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
       {"op": "calc", "set": {"sure": "1"}, "re": "(?:tính|tính nhanh|tính giúp|tính thử|kết quả)(?: của)? (?<expr>{token}(?: {token})*)(?: =)?(?: (?:bằng|là|được|ra)(?: (?:bao nhiêu|mấy))?)?"},
@@ -220,6 +269,203 @@
       {"op": "calc", "re": "(?<expr>{token}(?: {token})*)(?: ?=)?"},
       {"op": "convert", "re": "(?:(?:đổi|quy đổi|chuyển|chuyển đổi|tính) )?(?<v>-?(?:[0-9][0-9.,]*|{sochu})) ?(?<from>{donvi})(?: (?:sang|ra|thành|qua|bằng|là|=|bao nhiêu|mấy))+ (?<to>{donvi})"},
       {"op": "convert", "re": "(?<v>-?(?:[0-9][0-9.,]*|{sochu})) ?(?<from>{donvi}) =(?: ?\\?)? ?(?<to>{donvi})"}
+    ]},
+    {"id": "11", "group": 2, "name": "Chia đôi hai cửa sổ", "tier": "green", "on": ["pc"], "rules": [
+      {"re": "(?:chia|tách|xếp)(?: đôi)? (?:màn hình|(?:hai |2 )?(?:cửa sổ|ứng dụng)(?: đang (?:dùng|mở))?)(?: (?:cạnh nhau|làm đôi|làm hai|sang hai bên|sang trái và phải|trái phải|song song))*"}
+    ]},
+    {"id": "20", "group": 2, "name": "Thu nhỏ các cửa sổ khác", "tier": "green", "on": ["pc"], "rules": [
+      {"re": "(?:thu nhỏ|ẩn|thu gọn)(?: (?:hết|tất cả|toàn bộ|mọi|các))* cửa sổ (?:khác|còn lại)|chỉ (?:giữ|để)(?: lại)? {cuaso}"}
+    ]},
+    {"id": "12", "group": 2, "name": "Về màn hình nền", "tier": "green", "on": ["pc"], "rules": [
+      {"re": "(?:thu nhỏ|ẩn|hạ|thu gọn)(?: xuống)?(?: (?:hết|tất cả|toàn bộ|mọi|các))+ cửa sổ|(?:về|ra|hiện|xem|mở)(?: màn hình)? (?:desktop|màn hình nền|màn hình chính)"}
+    ]},
+    {"id": "13", "group": 2, "name": "Ghim cửa sổ trên cùng", "tier": "green", "on": ["pc"], "rules": [
+      {"op": "on", "re": "(?:ghim|giữ|để) {cuaso}(?: (?:luôn|nổi|nằm|lên|ở))* trên cùng|ghim {cuaso}"},
+      {"op": "off", "re": "(?:bỏ|hủy|gỡ) ghim(?: {cuaso})?(?: trên cùng)?"}
+    ]},
+    {"id": "14", "group": 2, "name": "Ẩn hiện thanh tác vụ", "tier": "green", "on": ["pc"], "rules": [
+      {"op": "hide", "re": "(?:ẩn|tự ẩn|giấu)(?: nhanh)? (?:thanh taskbar|taskbar|thanh tác vụ)(?: windows)?"},
+      {"op": "show", "re": "(?:hiện|bật|mở)(?: lại)? (?:thanh taskbar|taskbar|thanh tác vụ)(?: windows)?"}
+    ]},
+    {"id": "15", "group": 2, "name": "Chuyển màn hình ảo", "tier": "green", "on": ["pc"], "rules": [
+      {"op": "new", "re": "(?:tạo|thêm|mở)(?: một)? (?:màn hình ảo|desktop ảo|desktop)(?: mới)"},
+      {"op": "prev", "re": "(?:chuyển|đổi|sang|qua|về)(?: (?:sang|qua|tới|về))? (?:màn hình ảo|desktop ảo|desktop)(?: (?:bên trái|trước|trái))"},
+      {"op": "next", "re": "(?:chuyển|đổi|sang|qua)(?: (?:sang|qua|tới))? (?:màn hình ảo|desktop ảo|desktop)(?: (?:bên phải|tiếp theo|kế tiếp|sau|khác|phải))?"}
+    ]},
+    {"id": "16", "group": 2, "name": "Phóng to hoặc trả cỡ cửa sổ", "tier": "green", "on": ["pc"], "rules": [
+      {"op": "max", "re": "(?:phóng to|mở rộng)(?: toàn màn hình)? {cuaso}(?: (?:ra|lên|toàn màn hình|hết cỡ))*"},
+      {"op": "restore", "re": "(?:thu|trả|khôi phục|đưa)(?: lại)? {cuaso}(?: (?:về|lại))* (?:kích thước cũ|cỡ cũ|như cũ)"}
+    ]},
+    {"id": "17", "group": 2, "name": "Xem ứng dụng nặng máy", "tier": "green", "on": ["pc"], "rules": [
+      {"op": "open", "re": "(?:mở|xem)(?: nhanh)? (?:task manager|trình quản lý tác vụ|quản lý tác vụ)"},
+      {"op": "top", "re": "(?:xem )?(?:ứng dụng|app|phần mềm|cái gì)(?: nào)?(?: đang)? (?:nặng máy|ngốn ram|ngốn máy|chiếm ram|tốn ram)(?: nhất)?"}
+    ]},
+    {"id": "18", "group": 2, "name": "Tắt màn hình", "tier": "green", "on": ["pc"], "rules": [
+      {"re": "tắt màn hình(?: (?:nghỉ|tạm|máy tính|pc|một lúc))*|cho màn hình nghỉ"}
+    ]},
+    {"id": "19", "group": 2, "name": "Khởi động lại Explorer", "tier": "orange", "on": ["pc"], "rules": [
+      {"re": "(?:khởi động lại|restart|reset|chạy lại)(?: windows)? (?:file explorer|explorer|thanh tác vụ|taskbar)|(?:thanh tác vụ|taskbar)(?: (?:bị|đang))? (?:đứng|treo|đơ|liệt)(?: rồi)?"}
+    ]},
+    {"id": "21", "group": 3, "name": "Mở thư mục", "tier": "green", "on": ["pc", "android"], "rules": [
+      {"set": {"what": "downloads"}, "re": "(?:mở|vào|xem)(?: nhanh)? (?:thư mục )?(?:downloads?|tải xuống|tải về)"},
+      {"set": {"what": "desktop"}, "re": "(?:mở|vào|xem)(?: nhanh)? thư mục (?:desktop|màn hình nền)"},
+      {"set": {"what": "documents"}, "re": "(?:mở|vào|xem)(?: nhanh)? (?:thư mục (?:documents|tài liệu)|documents)"},
+      {"set": {"what": "pictures"}, "re": "(?:mở|vào|xem)(?: nhanh)? thư mục (?:ảnh|hình ảnh|hình|pictures)"},
+      {"set": {"what": "glassagent"}, "re": "(?:mở|vào|xem)(?: nhanh)? thư mục glass ?agent"}
+    ]},
+    {"id": "22", "group": 3, "name": "Gom gọn thư mục Tải xuống", "tier": "orange", "on": ["pc", "android"], "rules": [
+      {"re": "(?:dọn dẹp|dọn gọn|dọn|gom gọn|gom|sắp xếp|phân loại)(?: (?:gọn|lại|nhanh))*(?: (?:thư mục|tệp|file))* (?:downloads?|tải xuống|tải về)(?: theo loại)?(?: (?:gọn|lại))*"}
+    ]},
+    {"id": "23", "group": 3, "name": "Đổi tên hàng loạt kèm ngày", "tier": "orange", "on": ["pc"], "rules": [
+      {"re": "đổi tên(?: hàng loạt)?{nhieu} (?:tệp tin|tệp|file|ảnh)(?: (?:hàng loạt|trong thư mục này|trong thư mục|đang chọn|này))*(?: (?:theo|kèm) ngày)"},
+      {"re": "đổi tên hàng loạt(?:{nhieu} (?:tệp tin|tệp|file|ảnh))?(?: (?:trong thư mục này|trong thư mục|đang chọn|này))*"},
+      {"re": "thêm ngày vào(?: đầu)? tên{nhieu} (?:tệp tin|tệp|file|ảnh)(?: (?:trong thư mục này|trong thư mục|đang chọn|này))*"}
+    ]},
+    {"id": "24", "group": 3, "name": "Nén thành zip", "tier": "green", "on": ["pc", "android"], "rules": [
+      {"re": "(?:nén|zip)(?: lại)?{nhieu} (?:thư mục|tệp tin|tệp|file)(?: (?:này|đang chọn|đang mở|vừa chọn))*(?: (?:thành|sang|ra)(?: (?:tệp|file))? zip)?"}
+    ]},
+    {"id": "25", "group": 3, "name": "Giải nén tệp vừa tải", "tier": "green", "on": ["pc", "android"], "rules": [
+      {"re": "(?:giải nén|unzip|bung nén)(?: nhanh)?(?: (?:tệp|file))?(?: (?:zip|nén))?(?: (?:vừa tải về|mới tải về|vừa tải|mới tải|mới nhất|đang chọn|này))?"}
+    ]},
+    {"id": "26", "group": 3, "name": "Tìm tệp nặng nhất", "tier": "green", "on": ["pc", "android"], "rules": [
+      {"re": "(?:tìm|quét|xem|liệt kê)(?: (?:tìm|nhanh|10|mười|các|những|mấy))* (?:tệp tin|tệp|file)(?: nào)? (?:nặng|lớn|to)(?: nhất)?(?: (?:trong máy|trên máy|trong ổ cứng|đang chiếm ổ cứng|chiếm chỗ))?|(?:tệp|file) nào (?:nặng|lớn|to) nhất"}
+    ]},
+    {"id": "27", "group": 3, "name": "Dọn thùng rác", "tier": "orange", "on": ["pc"], "rules": [
+      {"re": "(?:dọn sạch|dọn|đổ|làm trống|làm sạch|xóa sạch|xóa hết)(?: hết)? thùng rác"}
+    ]},
+    {"id": "28", "group": 3, "name": "Xóa tệp tạm cũ", "tier": "orange", "on": ["pc"], "rules": [
+      {"re": "(?:dọn sạch|dọn|xóa hết|xóa)(?: các)? (?:tệp tạm|file tạm|tệp rác|file rác|rác hệ thống|temp|rác máy tính)(?: (?:cũ|trong máy|của máy|windows))*"}
+    ]},
+    {"id": "29", "group": 3, "name": "Tạo khung thư mục dự án", "tier": "green", "on": ["pc"], "rules": [
+      {"re": "(?:tạo|dựng)(?: nhanh)?(?: bộ)?(?: khung)? thư mục dự án(?: mới)?"},
+      {"re": "(?:tạo|dựng)(?: nhanh)?(?: bộ)?(?: khung)? thư mục dự án(?: mới)? (?:tên là|tên|cho) (?<text>.+)"}
+    ]},
+    {"id": "30", "group": 3, "name": "Chép đường dẫn tệp", "tier": "green", "on": ["pc"], "rules": [
+      {"re": "(?:sao chép|copy|chép|lấy) (?:đường dẫn|path)(?: đầy đủ)?(?: (?:của|tệp|file|thư mục|này|đang chọn|vừa chọn))*"}
+    ]},
+    {"id": "31", "group": 4, "name": "Bỏ định dạng", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
+      {"re": "(?:bỏ|xóa|gỡ)(?: hết)? (?:định dạng|format)(?:(?: (?:của|cho|trong))? {doan})?{copy}|dán (?:văn bản thuần|chữ thuần|không định dạng|bỏ định dạng)"}
+    ]},
+    {"id": "32", "group": 4, "name": "Đổi chữ hoa, chữ thường", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
+      {"op": "title", "re": "(?:chuyển|đổi|viết)(?: {doan}{copy})?(?: (?:sang|thành))? (?:viết hoa đầu|hoa đầu|hoa chữ cái đầu)(?: (?:mỗi|các))?(?: (?:từ|chữ))?|(?:chuyển|đổi)(?: {doan}{copy})? (?:sang|thành) (?:chữ |kiểu )?tiêu đề|viết hoa đầu (?:mỗi )?(?:từ|chữ)"},
+      {"op": "upper", "re": "(?:chuyển|đổi|viết)(?: {doan}{copy})?(?: (?:sang|thành))? (?:chữ in hoa|chữ hoa|in hoa|viết hoa|hoa hết)(?: hết)?"},
+      {"op": "lower", "re": "(?:chuyển|đổi|viết)(?: {doan}{copy})?(?: (?:sang|thành))? (?:chữ thường|viết thường|thường hết)(?: hết)?"}
+    ]},
+    {"id": "33", "group": 4, "name": "Xóa dòng trống, khoảng trắng thừa", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
+      {"re": "(?:xóa|bỏ|dọn)(?: hết)? (?:dòng trống|khoảng trắng|dấu cách)(?: thừa)?(?: và (?:dòng trống|khoảng trắng|dấu cách)(?: thừa)?)?(?:(?: (?:trong|của))? {doan})?{copy}"}
+    ]},
+    {"id": "34", "group": 4, "name": "Đếm từ, ký tự", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
+      {"re": "đếm(?: nhanh)?(?: số)? (?:từ|chữ|ký tự|kí tự|dòng)(?:(?: (?:trong|của))? {doan})?{copy}|{doan}(?: (?:này|vừa copy|đang copy)) (?:có )?(?:bao nhiêu|mấy) (?:từ|chữ|ký tự|kí tự|dòng)"}
+    ]},
+    {"id": "35", "group": 4, "name": "Đổi & thành và", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
+      {"re": "(?:thay|đổi|chuyển)(?: (?:hết|toàn bộ|tất cả|các))*(?: (?:dấu|ký tự|kí tự))? (?:&|và) (?:thành|sang|bằng) (?:chữ )?và(?:(?: (?:trong|của))? {doan})?{copy}"}
+    ]},
+    {"id": "36", "group": 4, "name": "Bỏ mã theo dõi khỏi link", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
+      {"re": "(?:dọn sạch|dọn|làm sạch) (?:link|liên kết|url){copy}|(?:cắt|xóa|bỏ|gỡ|dọn)(?: sạch)?(?: (?:tham số|đuôi|phần|mã|link))* (?:theo dõi|utm|fbclid|tracking)(?: (?:trong|khỏi|ở|của) (?:link|liên kết|url))?{copy}"}
+    ]},
+    {"id": "37", "group": 4, "name": "Tạo mã QR", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
+      {"re": "(?:tạo|làm|hiện)(?: (?:ngay|nhanh|một))* (?:mã )?qr(?:(?: (?:từ|cho|của))? (?:link|liên kết|đường dẫn|{doan}))?{copy}"}
+    ]},
+    {"id": "38", "group": 4, "name": "Lưu clipboard thành ghi chú", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
+      {"re": "(?:lưu|ghi)(?: nhanh)? {doan}{copy} (?:thành|vào|ra)(?: (?:một|tệp|file))* (?:ghi chú|txt|tệp|file|note)(?: txt)?"}
+    ]},
+    {"id": "39", "group": 4, "name": "Ghép các đoạn vừa copy", "tier": "green", "on": ["pc", "android"], "rules": [
+      {"re": "(?:ghép|nối|gộp)(?: (?:3|ba|các|mấy))? (?:mục|đoạn|lần)(?: (?:vừa copy|copy gần nhất|vừa chép|đã copy|copy))+(?: (?:gần nhất|lại|thành một đoạn|thành 1 đoạn|thành một|làm một))*"}
+    ]},
+    {"id": "40", "group": 4, "name": "Lịch sử clipboard", "tier": "green", "on": ["pc", "android"], "rules": [
+      {"op": "list", "re": "(?:mở|xem|hiện)(?: bảng)? lịch sử (?:clipboard|copy|sao chép|bộ nhớ tạm)"},
+      {"op": "pick", "re": "(?:chép|copy|lấy)(?: lại)? mục(?: số)? (?<n>{so})(?: (?:trong lịch sử|trong clipboard|clipboard))?"}
+    ]},
+    {"id": "51", "group": 6, "name": "Mở bộ trang hay dùng", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
+      {"re": "mở(?: nhanh)? (?:bộ trang|các trang|những trang|mấy trang)(?: web)? (?:hay dùng|hằng ngày|hàng ngày|quen thuộc|thường dùng)"}
+    ]},
+    {"id": "52", "group": 6, "name": "Mở lại tab vừa đóng", "tier": "green", "on": ["pc"], "rules": [
+      {"re": "(?:mở lại|khôi phục|lấy lại)(?: ngay)? (?:tab|trang)(?: (?:vừa|lỡ|mới|tay|đóng|tắt|nhầm))+"}
+    ]},
+    {"id": "53", "group": 6, "name": "Đóng tab trùng", "tier": "green", "on": ["pc"], "rules": [
+      {"re": "(?:đóng|tắt|dọn|xóa){nhieu} tab (?:trùng nhau|trùng lặp|trùng|mở trùng|bị trùng|giống nhau)"}
+    ]},
+    {"id": "54", "group": 6, "name": "Tắt tiếng tab", "tier": "green", "on": ["pc"], "rules": [
+      {"op": "on", "re": "(?:tắt|ngắt) tiếng(?: các)? (?:tab|trang web|trình duyệt)(?: (?:này|đang kêu|đang phát|làm ồn|đang ồn|ồn))*"},
+      {"op": "off", "re": "(?:bật|mở)(?: lại)? tiếng(?: các)? (?:tab|trang web|trình duyệt)(?: này)?"}
+    ]},
+    {"id": "55", "group": 6, "name": "Lưu danh sách tab", "tier": "green", "on": ["pc"], "rules": [
+      {"re": "lưu(?: lại)?(?: (?:toàn bộ|tất cả|các|hết|danh sách|những))* tab(?: (?:đang mở|đang làm|hiện tại|lại))*(?: (?:thành|ra) (?:danh sách|tệp|file)(?: link)?)?"}
+    ]},
+    {"id": "56", "group": 6, "name": "Mở cửa sổ ẩn danh", "tier": "green", "on": ["pc", "android"], "rules": [
+      {"re": "(?:mở|bật)(?: (?:nhanh|cửa sổ|tab|trình duyệt|chế độ|duyệt web|web|chrome))* (?:ẩn danh|riêng tư|incognito)"}
+    ]},
+    {"id": "57", "group": 6, "name": "Đưa trang về 100%", "tier": "green", "on": ["pc"], "rules": [
+      {"re": "(?:(?:đưa|để|trả|chỉnh|đặt) )?(?:zoom|thu phóng|tỷ lệ|tỉ lệ)(?: (?:thu phóng|trang web|trang|trình duyệt|này|về|lại|đúng))* (?:100(?: ?(?:%|phần trăm))?|bình thường|mặc định)"}
+    ]},
+    {"id": "58", "group": 6, "name": "Chép link trang đang xem", "tier": "green", "on": ["pc"], "rules": [
+      {"re": "(?:copy|sao chép|chép|lấy)(?: nhanh)? (?:đường link|link|liên kết|địa chỉ|url)(?: (?:của|trang web|trang|tab|này|đang xem|hiện tại|đang mở))*"}
+    ]},
+    {"id": "59", "group": 6, "name": "Mở link vừa copy", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
+      {"op": "clip", "re": "mở(?: (?:ngay|nhanh))? (?:đường link|link|liên kết|trang)(?: (?:đang copy|vừa copy|trong clipboard|đã copy|vừa chép))"}
+    ]},
+    {"id": "60", "group": 6, "name": "Tải lại trang bỏ bộ nhớ đệm", "tier": "green", "on": ["pc"], "rules": [
+      {"re": "(?:tải lại|load lại|refresh|làm mới)(?: (?:hoàn toàn|trang web|trang|tab|này))+(?: (?:kèm|và))?(?: (?:xóa|bỏ) (?:bộ nhớ đệm|cache))?|hard reload"}
+    ]},
+    {"id": "63", "group": 7, "name": "Đổi đầu ra âm thanh", "tier": "green", "on": ["pc", "android"], "rules": [
+      {"op": "headphones", "re": "(?:chuyển|đổi|phát)(?: (?:âm thanh|tiếng|nhạc|loa))?(?: (?:sang|qua|ra))+ (?:tai nghe bluetooth|tai nghe|loa bluetooth|bluetooth)"},
+      {"op": "speaker", "re": "(?:chuyển|đổi|phát)(?: (?:âm thanh|tiếng|nhạc))?(?: (?:sang|qua|ra))+ (?:loa ngoài|loa máy|loa)"},
+      {"op": "next", "re": "(?:chuyển|đổi) (?:đầu ra âm thanh|thiết bị âm thanh|loa)"}
+    ]},
+    {"id": "64", "group": 7, "name": "Thu nhỏ ảnh", "tier": "green", "on": ["pc", "android"], "rules": [
+      {"set": {"px": "1080"}, "re": "(?:thu nhỏ|giảm cỡ|resize){nhieu} {anh}"},
+      {"re": "(?:thu nhỏ|giảm cỡ|resize){nhieu} {anh} (?:về|còn|xuống)(?: cạnh dài)? (?<px>[0-9]{3,4})(?: ?(?:px|pixel|điểm ảnh))?"}
+    ]},
+    {"id": "65", "group": 7, "name": "Đổi định dạng ảnh", "tier": "green", "on": ["pc", "android"], "rules": [
+      {"op": "jpg", "re": "(?:đổi|chuyển){nhieu}(?: (?:đuôi|định dạng))? {anh}(?: (?:png|jpg|jpeg|webp))?(?: (?:sang|thành|qua|ra))+(?: (?:đuôi|định dạng))? (?:jpg|jpeg)"},
+      {"op": "png", "re": "(?:đổi|chuyển){nhieu}(?: (?:đuôi|định dạng))? {anh}(?: (?:png|jpg|jpeg|webp))?(?: (?:sang|thành|qua|ra))+(?: (?:đuôi|định dạng))? png"},
+      {"op": "webp", "re": "(?:đổi|chuyển){nhieu}(?: (?:đuôi|định dạng))? {anh}(?: (?:png|jpg|jpeg|webp))?(?: (?:sang|thành|qua|ra))+(?: (?:đuôi|định dạng))? webp"}
+    ]},
+    {"id": "66", "group": 7, "name": "Ghép ảnh thành PDF", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
+      {"re": "(?:ghép|gộp|chuyển|đổi|nối){nhieu} {anh}(?: (?:thành|sang|vào|ra))+(?: (?:một|1|tệp|file))* pdf"}
+    ]},
+    {"id": "67", "group": 7, "name": "Cắt một vùng màn hình", "tier": "green", "on": ["pc"], "rules": [
+      {"re": "(?:cắt|chụp)(?: một)?(?: (?:vùng|góc|phần))+ màn hình|cắt màn hình|mở (?:công cụ cắt|snipping tool)"}
+    ]},
+    {"id": "68", "group": 7, "name": "Ghi âm", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
+      {"op": "start", "re": "(?:(?:bắt đầu|bật|mở) )?(?:ghi âm|thu âm)(?: (?:giọng nói|nhanh))*"},
+      {"op": "stop", "re": "(?:dừng|ngừng|kết thúc|tắt|lưu|xong)(?: (?:bản|và lưu))? (?:ghi âm|thu âm)"}
+    ]},
+    {"id": "69", "group": 7, "name": "Quét tài liệu", "tier": "green", "on": ["android", "ios"], "rules": [
+      {"re": "(?:quét|scan)(?: nhanh)? (?:tài liệu|giấy tờ)|mở(?: (?:camera|máy ảnh))? quét tài liệu"}
+    ]},
+    {"id": "70", "group": 7, "name": "Tắt hoặc bật micro", "tier": "green", "on": ["pc"], "rules": [
+      {"op": "on", "re": "(?:tắt|ngắt|khóa)(?: tiếng)? (?:micro|mic)(?: (?:máy tính|toàn máy|toàn hệ thống))*|mute mic"},
+      {"op": "off", "re": "(?:bật|mở)(?: lại)?(?: tiếng)? (?:micro|mic)(?: (?:máy tính|toàn máy|toàn hệ thống))*|unmute mic"}
+    ]},
+    {"id": "91", "group": 10, "name": "Bắt đầu ngày mới", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
+      {"op": "run", "re": "(?:bắt đầu|khởi động|chào) (?:ngày mới|ngày làm việc)|bắt đầu làm việc"},
+      {"op": "save", "re": "(?:app|ứng dụng) làm việc(?: của {toi})? là (?<app>[^ ]+(?: [^ ]+){0,3})"}
+    ]},
+    {"id": "92", "group": 10, "name": "Tập trung sâu", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
+      {"set": {"sec": "2700"}, "re": "(?:(?:bật|vào|bắt đầu) )?(?:chế độ )?tập trung (?:sâu|cao độ)(?:(?: trong)? {dai})?"}
+    ]},
+    {"id": "93", "group": 10, "name": "Vào cuộc họp", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
+      {"re": "(?:vào|bắt đầu|chuẩn bị|{doi}?chế độ)(?: vào)? (?:cuộc họp|phòng họp|họp)"}
+    ]},
+    {"id": "94", "group": 10, "name": "Nghỉ trưa", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
+      {"set": {"sec": "1800"}, "re": "(?:(?:bật|bắt đầu) )?(?:chế độ )?(?:nghỉ trưa|ngủ trưa)(?:(?: trong)? {dai})?"}
+    ]},
+    {"id": "95", "group": 10, "name": "Tan làm gọn máy", "tier": "green", "on": ["pc"], "rules": [
+      {"re": "(?:tan làm|hết giờ làm)(?: (?:rồi|gọn máy|thôi))*|dọn máy tan làm|kết thúc ngày làm việc"}
+    ]},
+    {"id": "96", "group": 10, "name": "Chế độ đêm", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
+      {"op": "on", "re": "{doi}?chế độ (?:ban đêm|đêm)"},
+      {"op": "off", "re": "{tat} chế độ (?:ban đêm|đêm)"}
+    ]},
+    {"id": "97", "group": 10, "name": "Tiết kiệm pin tối đa", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
+      {"re": "{doi}?(?:chế độ )?tiết kiệm pin (?:tối đa|hết cỡ|cao nhất)"}
+    ]},
+    {"id": "98", "group": 10, "name": "Khám sức khỏe máy", "tier": "green", "on": ["pc", "android"], "rules": [
+      {"re": "khám(?: nhanh)?(?: sức khỏe)? (?:máy tính|máy|điện thoại)|(?:kiểm tra|xem)(?: nhanh)? (?:cpu|ram)(?: và (?:cpu|ram))?|(?:cpu|ram)(?: đang)?(?: dùng)? bao nhiêu"}
+    ]},
+    {"id": "100", "group": 10, "name": "Hoàn tác", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
+      {"re": "(?:hoàn tác|undo)(?: (?:lệnh|việc|thao tác|tác vụ))?(?: (?:vừa rồi|vừa xong|vừa làm|này|đó))?|(?:hủy|bỏ)(?: ngay)? (?:lệnh|việc|thao tác|tác vụ) (?:vừa rồi|vừa xong|vừa làm|vừa nãy)|dừng nhanh"}
     ]},
     {"id": "171", "group": 18, "name": "Mở ứng dụng", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
       {"re": "(?:mở|vào|khởi động|bật|chạy|open)(?: nhanh)?(?: (?:ứng dụng|app|phần mềm|chương trình))? (?<app>[^ ]+(?: [^ ]+){0,3})"}

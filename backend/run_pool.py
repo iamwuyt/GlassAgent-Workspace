@@ -5,26 +5,27 @@ Trò chuyện, tạo ảnh, Dựng Web và Viết Code thì chạy cùng nhau đ
 """
 from __future__ import annotations
 
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
 
 from agent_engine import AgentEngine
 from local_actions.router import Match
-from local_actions.runner import LocalRunner
+from local_actions.runner import LocalAsk, LocalRunner
 
 EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
 MAX_PARALLEL = 4
+Run = Union[AgentEngine, LocalAsk]
 
 
 class RunPool:
     def __init__(self, new_engine: Callable[[], AgentEngine], local: Optional[LocalRunner] = None) -> None:
         self._local = local
         self._new_engine = new_engine
-        self._runs: Dict[str, AgentEngine] = {}
+        self._runs: Dict[str, Run] = {}
         self._modes: Dict[str, str] = {}
         self._desktop: Optional[AgentEngine] = None  # dùng lại giữa các lượt để giữ cửa sổ Chrome đang mở
 
     # ---------- xem ----------
-    def _active(self) -> Dict[str, AgentEngine]:
+    def _active(self) -> Dict[str, Run]:
         return {sid: e for sid, e in self._runs.items() if e.status != "idle"}
 
     def _desktop_run(self) -> Optional[AgentEngine]:
@@ -70,8 +71,12 @@ class RunPool:
     async def start_run(self, session_id: str, user_prompt: str, emit: EmitFn, chat_mode: str = "agent", **options: Any) -> bool:
         # Việc tại máy không giữ chuột, bàn phím nên chạy được cả khi Agent đang bận ở phiên khác.
         found = None if session_id in self._active() else self.local_match(user_prompt, chat_mode, **options)
-        if found and await self._local.run(found, session_id, user_prompt, emit, chat_mode):
-            return True
+        if found:
+            def hold(ask: LocalAsk) -> None:  # việc Tầng Cam chờ duyệt
+                self._runs = {**self._active(), session_id: ask}
+                self._modes[session_id] = "local"
+            if await self._local.run(found, session_id, user_prompt, emit, chat_mode, hold):
+                return True
         reason = self.busy_reason(session_id, chat_mode)
         if reason:
             await emit({"type": "error", "busy": True, "session_id": session_id, "message": reason})

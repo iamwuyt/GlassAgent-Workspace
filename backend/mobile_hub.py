@@ -14,8 +14,9 @@ if TYPE_CHECKING:
 
 PC_ID = "pc"
 ALL = "all"
-PC_CAPS = ["agent", "playbooks", "files", "keys", "clipboard"]
-KNOWN_CAPS = {"agent", "skills", "files", "keys", "clipboard"}
+# "local": chạy được lệnh có cờ `local` bằng bộ lệnh tại chỗ, không cần AI.
+PC_CAPS = ["agent", "playbooks", "files", "keys", "clipboard", "local"]
+KNOWN_CAPS = {"agent", "skills", "files", "keys", "clipboard", "local"}
 
 # Loại gói được chuyển giữa các máy -> khả năng máy nhận phải có ("" = máy nào cũng nhận).
 ROUTED: Dict[str, str] = {
@@ -108,7 +109,7 @@ class Hub:
         if msg_type == "cmd_status":
             await self.send_status(to, payload, sender)
             return
-        cap = ROUTED[msg_type]
+        cap = "local" if msg_type == "agent_dispatch" and payload.get("local") else ROUTED[msg_type]
         clients = self.bridge.clients
         if to == ALL:
             targets = [c for c in list(clients.values()) if c is not sender and not self.check(sender, c, cap)]

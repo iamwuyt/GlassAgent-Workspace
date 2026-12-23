@@ -2,16 +2,23 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import subprocess
 import sys
+import threading
+import time
 import uuid
 from pathlib import Path
-from typing import Any, List, Optional, Tuple
+from typing import Any, Callable, Collection, Dict, List, NamedTuple, Optional, Set, Tuple
 
 NOT_WINDOWS = "Tác vụ này chỉ chạy trên Windows."
 
-VK = {"play": 0xB3, "next": 0xB0, "prev": 0xB1}
+VK = {
+    "play": 0xB3, "next": 0xB0, "prev": 0xB1, "ctrl": 0x11, "shift": 0x10, "win": 0x5B, "esc": 0x1B, "left": 0x25, "right": 0x27,
+    "0": 0x30, "c": 0x43, "d": 0x44, "l": 0x4C, "r": 0x52, "t": 0x54,
+}
+EXTENDED = {"play", "next", "prev", "win", "left", "right"}
 
 
 def need_windows() -> None:
@@ -40,8 +47,22 @@ def _release(pointer: ctypes.c_void_p) -> None:
         ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(table[2])(pointer)  # type: ignore[attr-defined]
 
 
+def _create(clsid: str, iid: str) -> ctypes.c_void_p:
+    made = ctypes.c_void_p()
+    create = ctypes.windll.ole32.CoCreateInstance  # type: ignore[attr-defined]
+    create.restype = ctypes.HRESULT
+    create(ctypes.byref(_GUID(clsid)), None, 23, ctypes.byref(_GUID(iid)), ctypes.byref(made))
+    return made
+
+
+def _enumerator() -> ctypes.c_void_p:
+    return _create("BCDE0395-E52F-467C-8E3D-C4579291692E", "A95664D2-9614-4F35-A746-DE8DB63617E6")
+
+
 class Speaker:
     """Loa mặc định của máy."""
+    flow = 0
+    missing = "Không thấy loa hay tai nghe nào đang nối với máy."
 
     def __enter__(self) -> "Speaker":
         need_windows()
@@ -49,20 +70,17 @@ class Speaker:
         self._started = ole.CoInitializeEx(None, 0) in (0, 1)
         self._owned: List[ctypes.c_void_p] = []
         try:
-            enumerator, device, self._volume = (ctypes.c_void_p() for _ in range(3))
-            create = ole.CoCreateInstance
-            create.restype = ctypes.HRESULT
-            create(ctypes.byref(_GUID("BCDE0395-E52F-467C-8E3D-C4579291692E")), None, 23,
-                   ctypes.byref(_GUID("A95664D2-9614-4F35-A746-DE8DB63617E6")), ctypes.byref(enumerator))
+            device, self._volume = ctypes.c_void_p(), ctypes.c_void_p()
+            enumerator = _enumerator()
             self._owned.append(enumerator)
-            _method(enumerator, 4, ctypes.c_int, ctypes.c_int, ctypes.c_void_p)(0, 1, ctypes.byref(device))
+            _method(enumerator, 4, ctypes.c_int, ctypes.c_int, ctypes.c_void_p)(self.flow, 1, ctypes.byref(device))
             self._owned.append(device)
             _method(device, 3, ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p)(
                 ctypes.byref(_GUID("5CDF2C82-841E-4546-9722-0CF74078229A")), 23, None, ctypes.byref(self._volume))
             self._owned.append(self._volume)
         except OSError as exc:
             self.__exit__()
-            raise OSError("Không thấy loa hay tai nghe nào đang nối với máy.") from exc
+            raise OSError(self.missing) from exc
         return self
 
     def __exit__(self, *_exc: Any) -> None:
@@ -92,12 +110,178 @@ class Speaker:
         _method(self._volume, 14, ctypes.c_int, ctypes.c_void_p)(int(on), None)
 
 
+class Microphone(Speaker):
+    """Micro mặc định của máy."""
+    flow = 1
+    missing = "Không thấy micro nào đang nối với máy."
+
+
+class Output(NamedTuple):
+    id: str
+    name: str
+    current: bool
+
+
+def _take_text(pointer: ctypes.c_void_p) -> str:
+    """Đọc chuỗi do Windows cấp phát rồi trả lại bộ nhớ."""
+    text = ctypes.wstring_at(pointer) if pointer else ""
+    ctypes.windll.ole32.CoTaskMemFree(pointer)  # type: ignore[attr-defined]
+    return text
+
+
+def _device_id(device: ctypes.c_void_p) -> str:
+    text = ctypes.c_void_p()
+    _method(device, 5, ctypes.c_void_p)(ctypes.byref(text))
+    return _take_text(text)
+
+
+def _device_name(device: ctypes.c_void_p) -> str:
+    class Key(ctypes.Structure):
+        _fields_ = [("group", _GUID), ("number", ctypes.c_ulong)]
+
+    class Variant(ctypes.Structure):
+        _fields_ = [("kind", ctypes.c_ushort), ("pad", ctypes.c_ushort * 3), ("text", ctypes.c_void_p), ("more", ctypes.c_void_p)]
+
+    shelf, value = ctypes.c_void_p(), Variant()
+    _method(device, 4, ctypes.c_ulong, ctypes.c_void_p)(0, ctypes.byref(shelf))
+    try:
+        _method(shelf, 5, ctypes.c_void_p, ctypes.c_void_p)(ctypes.byref(Key(_GUID("A45C254E-DF1C-4EFD-8020-67D146A850E0"), 14)), ctypes.byref(value))
+        return ctypes.wstring_at(value.text) if value.kind == 31 and value.text else "Thiết bị âm thanh"
+    finally:
+        ctypes.windll.ole32.PropVariantClear(ctypes.byref(value))  # type: ignore[attr-defined]
+        _release(shelf)
+
+
+def outputs() -> List[Output]:
+    """Loa và tai nghe đang nối với máy."""
+    with Speaker():  # báo lỗi dễ hiểu khi không có thiết bị nào, và giữ COM mở
+        enumerator, group, now, count = _enumerator(), ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_uint()
+        try:
+            _method(enumerator, 4, ctypes.c_int, ctypes.c_int, ctypes.c_void_p)(0, 1, ctypes.byref(now))
+            current = _device_id(now)
+            _method(enumerator, 3, ctypes.c_int, ctypes.c_ulong, ctypes.c_void_p)(0, 1, ctypes.byref(group))
+            _method(group, 3, ctypes.c_void_p)(ctypes.byref(count))
+            found = []
+            for i in range(count.value):
+                device = ctypes.c_void_p()
+                _method(group, 4, ctypes.c_uint, ctypes.c_void_p)(i, ctypes.byref(device))
+                try:
+                    key = _device_id(device)
+                    found.append(Output(key, _device_name(device), key == current))
+                finally:
+                    _release(device)
+            return found
+        finally:
+            for pointer in (now, group, enumerator):
+                _release(pointer)
+
+
+def use_output(device_id: str) -> None:
+    """Đặt loa mặc định. Windows không có hàm công khai cho việc này, IPolicyConfig là cách mọi phần mềm đổi loa đang dùng."""
+    with Speaker():
+        policy = _create("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9", "F8679F50-850A-41CF-9C72-430F290290C8")
+        try:
+            for role in range(3):
+                _method(policy, 13, ctypes.c_wchar_p, ctypes.c_int)(device_id, role)
+        finally:
+            _release(policy)
+
+
+def mute_apps(exes: Collection[str], muted: bool) -> Set[str]:
+    """Tắt hoặc bật tiếng riêng các chương trình đang phát. Trả về tên những chương trình có trong bộ trộn âm."""
+    import psutil
+
+    hit: Set[str] = set()
+    with Speaker():
+        enumerator = _enumerator()
+        device, manager, group, count = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_int()
+        try:
+            _method(enumerator, 4, ctypes.c_int, ctypes.c_int, ctypes.c_void_p)(0, 1, ctypes.byref(device))
+            _method(device, 3, ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_void_p)(
+                ctypes.byref(_GUID("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F")), 23, None, ctypes.byref(manager))
+            _method(manager, 5, ctypes.c_void_p)(ctypes.byref(group))
+            _method(group, 3, ctypes.c_void_p)(ctypes.byref(count))
+            for i in range(count.value):
+                session, detail, volume, owner = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_ulong()
+                try:
+                    _method(group, 4, ctypes.c_int, ctypes.c_void_p)(i, ctypes.byref(session))
+                    _method(session, 0, ctypes.c_void_p, ctypes.c_void_p)(ctypes.byref(_GUID("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D")), ctypes.byref(detail))
+                    _method(detail, 14, ctypes.c_void_p)(ctypes.byref(owner))
+                    exe = psutil.Process(owner.value).name().lower()
+                    if exe in exes:
+                        _method(session, 0, ctypes.c_void_p, ctypes.c_void_p)(ctypes.byref(_GUID("87CE5498-68D6-44E5-9215-6DA47EF883D8")), ctypes.byref(volume))
+                        _method(volume, 5, ctypes.c_int, ctypes.c_void_p)(int(muted), None)
+                        hit.add(exe)
+                except (OSError, psutil.Error):  # tiếng hệ thống và chương trình vừa đóng
+                    continue
+                finally:
+                    for pointer in (volume, detail, session):
+                        _release(pointer)
+        finally:
+            for pointer in (group, manager, device, enumerator):
+                _release(pointer)
+    return hit
+
+
+class Recorder(threading.Thread):
+    """Ghi âm micro ra tệp .wav. Windows buộc mở, lưu và đóng trên cùng một luồng."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(daemon=True)
+        self.path, self.error, self.started_at = path, "", time.time()
+        self._ready, self._done = threading.Event(), threading.Event()
+
+    def _say(self, command: str) -> None:
+        code = ctypes.windll.winmm.mciSendStringW(command, None, 0, None)  # type: ignore[attr-defined]
+        if code:
+            text = ctypes.create_unicode_buffer(256)
+            ctypes.windll.winmm.mciGetErrorStringW(code, text, 256)  # type: ignore[attr-defined]
+            raise OSError(text.value or "không rõ lý do")
+
+    def run(self) -> None:
+        opened = False
+        try:
+            self._say("open new type waveaudio alias lumi_memo")
+            opened = True
+            self._say("set lumi_memo time format ms bitspersample 16 channels 1 samplespersec 16000 bytespersec 32000 alignment 2")
+            self._say("record lumi_memo")
+            self._ready.set()
+            self._done.wait()
+            self._say("stop lumi_memo")
+            self._say(f'save lumi_memo "{self.path}"')
+        except OSError as exc:
+            self.error = str(exc)
+        finally:
+            if opened:
+                try:
+                    self._say("close lumi_memo")
+                except OSError:
+                    pass
+            self._ready.set()
+
+    def begin(self) -> None:
+        need_windows()
+        self.start()
+        self._ready.wait(5)
+        if self.error:
+            raise OSError(f"Không ghi âm được: {self.error}")
+
+    def finish(self) -> float:
+        """Lưu tệp, trả về số giây đã ghi."""
+        length = time.time() - self.started_at
+        self._done.set()
+        self.join(30)
+        if self.error or not self.path.exists():
+            raise OSError(f"Không lưu được bản ghi âm: {self.error or 'tệp chưa được tạo'}")
+        return length
+
+
 # ---------- độ sáng ----------
 def powershell(script: str, timeout: float = 15) -> str:
     need_windows()
     done = subprocess.run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop';" + script],
-        capture_output=True, text=True, timeout=timeout, creationflags=0x08000000,
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop';[Console]::OutputEncoding=[Text.Encoding]::UTF8;" + script],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, creationflags=0x08000000,
     )
     if done.returncode:
         raise OSError(done.stderr.strip()[:200] or "PowerShell báo lỗi")
@@ -134,29 +318,30 @@ def _monitors() -> List[Tuple[Any, int, int, int]]:
     return found
 
 
-def set_brightness(target: Optional[int], change: int = 0) -> int:
-    """Đặt độ sáng (0 đến 100) hoặc tăng giảm `change`. Trả về mức mới."""
+def set_brightness(target: Optional[int], change: int = 0) -> Tuple[int, int]:
+    """Đặt độ sáng (0 đến 100) hoặc tăng giảm `change`. Trả về mức cũ và mức mới."""
     need_windows()
     want = "$now" if target is None else str(target)
     try:  # màn hình liền của laptop
-        return int(powershell(
+        old, new = powershell(
             "$now=(Get-CimInstance -Namespace root/WMI WmiMonitorBrightness | Select-Object -First 1).CurrentBrightness;"
             f"$to=[Math]::Max(5,[Math]::Min(100,{want}+({change})));"
             "Get-CimInstance -Namespace root/WMI WmiMonitorBrightnessMethods | Invoke-CimMethod -MethodName WmiSetBrightness "
-            "-Arguments @{Timeout=[uint32]1;Brightness=[byte]$to} | Out-Null;$to"
-        ))
+            "-Arguments @{Timeout=[uint32]1;Brightness=[byte]$to} | Out-Null;\"$now $to\""
+        ).split()
+        return int(old), int(new)
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
-    monitors, level = _monitors(), 0
+    monitors, before, level = _monitors(), 0, 0
     if not monitors:
         raise OSError("Màn hình này không cho phần mềm chỉnh độ sáng. Bạn chỉnh bằng nút trên màn hình giúp mình nhé.")
     dxva2 = ctypes.windll.dxva2  # type: ignore[attr-defined]
     for handle, low, now, high in monitors:
-        percent = (now - low) * 100 / (high - low) if target is None else target
-        level = round(max(5, min(100, percent + change)))
+        before = round((now - low) * 100 / (high - low))
+        level = round(max(5, min(100, (before if target is None else target) + change)))
         dxva2.SetMonitorBrightness(handle, low + round((high - low) * level / 100))
         dxva2.DestroyPhysicalMonitor(handle)
-    return level
+    return before, level
 
 
 # ---------- việc lặt vặt ----------
@@ -166,12 +351,14 @@ def lock() -> None:
         raise OSError("Windows không cho khóa màn hình lúc này.")
 
 
-def press(key: str) -> None:
-    """Bấm một phím nhạc trên bàn phím."""
+def press(*keys: str) -> None:
+    """Bấm một phím hoặc một tổ hợp phím, ví dụ press("win", "d")."""
     need_windows()
     user32 = ctypes.windll.user32  # type: ignore[attr-defined]
-    user32.keybd_event(VK[key], 0, 1, 0)
-    user32.keybd_event(VK[key], 0, 3, 0)
+    for key in keys:
+        user32.keybd_event(VK[key], 0, int(key in EXTENDED), 0)
+    for key in reversed(keys):
+        user32.keybd_event(VK[key], 0, int(key in EXTENDED) | 2, 0)
 
 
 def open_target(target: str) -> None:
@@ -186,10 +373,230 @@ def shortcuts() -> List[Tuple[str, str]]:
     folders = [Path(os.environ.get(base, "")) / "Microsoft/Windows/Start Menu/Programs" for base in ("APPDATA", "PROGRAMDATA")]
     found = [(p.stem, str(p)) for folder in folders if folder.is_dir() for p in folder.rglob("*") if p.suffix.lower() in (".lnk", ".url")]
     try:  # app từ Microsoft Store không có tệp lối tắt
-        for line in powershell("[Console]::OutputEncoding=[Text.Encoding]::UTF8;Get-StartApps | ForEach-Object { $_.Name + '|' + $_.AppID }").splitlines():
+        for line in powershell("Get-StartApps | ForEach-Object { $_.Name + '|' + $_.AppID }").splitlines():
             name, _, app_id = line.partition("|")
             if app_id:
                 found.append((name.strip(), "shell:AppsFolder\\" + app_id.strip()))
     except (OSError, subprocess.SubprocessError):
         pass
     return found
+
+
+# ---------- cửa sổ ----------
+class Window(NamedTuple):
+    handle: int
+    title: str
+    exe: str
+
+
+OURS = ("glassagent", "electron")
+SHELL = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
+
+
+def _user32() -> Any:
+    from ctypes import wintypes
+
+    need_windows()
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    hwnd = wintypes.HWND
+    for name, types in {
+        "IsWindowVisible": [hwnd], "IsIconic": [hwnd], "IsZoomed": [hwnd], "SetForegroundWindow": [hwnd], "ShowWindow": [hwnd, ctypes.c_int],
+        "GetWindowTextW": [hwnd, wintypes.LPWSTR, ctypes.c_int], "GetClassNameW": [hwnd, wintypes.LPWSTR, ctypes.c_int],
+        "GetWindowThreadProcessId": [hwnd, ctypes.c_void_p], "GetWindowLongW": [hwnd, ctypes.c_int], "MonitorFromWindow": [hwnd, wintypes.DWORD],
+        "SetWindowPos": [hwnd, hwnd, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT],
+        "GetWindowPlacement": [hwnd, ctypes.c_void_p], "SetWindowPlacement": [hwnd, ctypes.c_void_p], "GetMonitorInfoW": [wintypes.HMONITOR, ctypes.c_void_p],
+    }.items():
+        getattr(user32, name).argtypes = types
+    user32.MonitorFromWindow.restype = wintypes.HMONITOR
+    user32.GetForegroundWindow.restype = hwnd
+    return user32
+
+
+def app_windows() -> List[Window]:
+    """Cửa sổ ứng dụng đang hiện, cửa sổ dùng gần nhất đứng đầu. Bỏ qua cửa sổ của GlassAgent."""
+    from ctypes import wintypes
+
+    import psutil
+
+    user32 = _user32()
+    handles: List[int] = []
+    keep = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(lambda h, _data: handles.append(h) or True)  # type: ignore[attr-defined]
+    user32.EnumWindows(keep, 0)
+    found = []
+    text = ctypes.create_unicode_buffer(300)
+    for handle in handles:
+        if not user32.IsWindowVisible(handle) or user32.IsIconic(handle) or user32.GetWindowLongW(handle, -20) & 0x80:
+            continue
+        hidden = ctypes.c_int()  # cửa sổ của màn hình ảo khác và app Store đang ngủ
+        ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(handle), 14, ctypes.byref(hidden), 4)  # type: ignore[attr-defined]
+        user32.GetClassNameW(handle, text, 300)
+        if hidden.value or text.value in SHELL:
+            continue
+        user32.GetWindowTextW(handle, text, 300)
+        title, owner = text.value, wintypes.DWORD()
+        user32.GetWindowThreadProcessId(handle, ctypes.byref(owner))
+        try:
+            exe = psutil.Process(owner.value).name().lower()
+        except psutil.Error:
+            exe = ""
+        if title and not exe.startswith(OURS):
+            found.append(Window(handle, title, exe))
+    return found
+
+
+def show_window(window: Window, how: str) -> None:
+    _user32().ShowWindow(window.handle, {"max": 3, "min": 6, "restore": 9}[how])
+
+
+def focus(window: Window) -> None:
+    """Đưa cửa sổ lên trước. Windows chỉ cho phép khi tiến trình vừa tạo ra thao tác phím."""
+    user32 = _user32()
+    user32.keybd_event(0, 0, 0, 0)
+    user32.SetForegroundWindow(window.handle)
+    for _ in range(10):
+        if user32.GetForegroundWindow() == window.handle:
+            return
+        time.sleep(0.05)
+    raise OSError(f"Windows không cho đưa \"{window.title[:60]}\" lên trước. Bạn bấm vào cửa sổ đó rồi thử lại nhé.")
+
+
+def side_by_side(left: Window, right: Window) -> Callable[[], None]:
+    """Xếp hai cửa sổ chia đôi màn hình. Trả về cách đưa chúng về chỗ cũ."""
+    from ctypes import wintypes
+
+    class Placement(ctypes.Structure):
+        _fields_ = [("size", wintypes.UINT), ("flags", wintypes.UINT), ("show", wintypes.UINT), ("low", wintypes.POINT), ("high", wintypes.POINT), ("rect", wintypes.RECT)]
+
+    class Monitor(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("all", wintypes.RECT), ("work", wintypes.RECT), ("flags", wintypes.DWORD)]
+
+    user32 = _user32()
+    screen = Monitor(size=ctypes.sizeof(Monitor))
+    user32.GetMonitorInfoW(user32.MonitorFromWindow(left.handle, 2), ctypes.byref(screen))
+    area, before = screen.work, []
+    half = (area.right - area.left) // 2
+    for index, window in enumerate((left, right)):
+        old = Placement(size=ctypes.sizeof(Placement))
+        user32.GetWindowPlacement(window.handle, ctypes.byref(old))
+        before.append((window.handle, old))
+        user32.ShowWindow(window.handle, 9)
+        if not user32.SetWindowPos(window.handle, None, area.left + half * index, area.top, half, area.bottom - area.top, 0x14):
+            raise OSError(f"Windows không cho xếp cửa sổ \"{window.title[:60]}\", có thể nó đang chạy bằng quyền quản trị.")
+
+    def back() -> None:
+        for handle, old in before:
+            user32.SetWindowPlacement(handle, ctypes.byref(old))
+    return back
+
+
+def keep_on_top(window: Window, on: bool) -> None:
+    if not _user32().SetWindowPos(window.handle, -1 if on else -2, 0, 0, 0, 0, 0x13):
+        raise OSError("Windows không cho ghim cửa sổ này, có thể nó đang chạy bằng quyền quản trị.")
+
+
+def hide_taskbar(hide: bool) -> bool:
+    """Bật hoặc tắt tự ẩn thanh tác vụ. Trả về trạng thái trước đó."""
+    from ctypes import wintypes
+
+    class Bar(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("handle", wintypes.HWND), ("message", wintypes.UINT), ("edge", wintypes.UINT), ("rect", wintypes.RECT), ("value", wintypes.LPARAM)]
+
+    need_windows()
+    shell32, bar = ctypes.windll.shell32, Bar(size=ctypes.sizeof(Bar))  # type: ignore[attr-defined]
+    state = shell32.SHAppBarMessage(4, ctypes.byref(bar))
+    bar.value = state | 1 if hide else state & ~1
+    shell32.SHAppBarMessage(10, ctypes.byref(bar))
+    return bool(state & 1)
+
+
+def screen_off() -> None:
+    need_windows()
+    time.sleep(0.8)  # chờ người dùng nhả phím, không thì màn hình sáng lại ngay
+    ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x112, 0xF170, 2, 2, 1000, None)  # type: ignore[attr-defined]
+
+
+def restart_explorer() -> None:
+    need_windows()
+    subprocess.run(["taskkill", "/f", "/im", "explorer.exe"], capture_output=True, timeout=15, creationflags=0x08000000)
+    time.sleep(1)
+    subprocess.Popen(["explorer.exe"])
+
+
+# ---------- thư mục, thùng rác, clipboard ----------
+FOLDERS = {
+    "downloads": ("374DE290-123F-4565-9164-39C4925E467B", "Downloads"), "desktop": ("B4BFCC3A-DB2C-424C-B029-7FE99A87C641", "Desktop"),
+    "documents": ("FDD39AD0-238F-46AF-ADB4-6C85480369C7", "Documents"), "pictures": ("33E28130-4E1E-4676-835A-98395C3BC3BB", "Pictures"),
+}
+
+
+def folder(name: str) -> Path:
+    """Thư mục quen thuộc của người dùng, kể cả khi đã chuyển sang ổ khác hay OneDrive."""
+    guid, plain = FOLDERS[name]
+    if sys.platform == "win32":
+        text = ctypes.c_void_p()
+        if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(_GUID(guid)), 0, None, ctypes.byref(text)) == 0:
+            return Path(_take_text(text))
+    return Path.home() / plain
+
+
+def explorer_folders() -> List[Dict[str, Any]]:
+    """Các cửa sổ File Explorer: {handle, folder, items (tệp đang chọn)}, cửa sổ dùng gần nhất đứng đầu."""
+    raw = powershell(
+        "$out=@((New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.Document.Folder } | ForEach-Object {"
+        "@{handle=[long]$_.HWND;folder=$_.Document.Folder.Self.Path;items=@($_.Document.SelectedItems() | ForEach-Object { $_.Path })} });"
+        "ConvertTo-Json -Compress -Depth 4 -InputObject $out"
+    )
+    found = [w for w in json.loads(raw or "[]") if w and os.path.isdir(str(w.get("folder") or ""))]
+    order = {w.handle: i for i, w in enumerate(app_windows())}
+    return sorted(found, key=lambda w: order.get(w["handle"], len(order)))
+
+
+def recycle_bin() -> Tuple[int, int]:
+    """Số mục và số byte trong Thùng rác."""
+    class Info(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_ulong), ("bytes", ctypes.c_longlong), ("items", ctypes.c_longlong)]
+
+    need_windows()
+    info = Info(size=ctypes.sizeof(Info))
+    if ctypes.windll.shell32.SHQueryRecycleBinW(None, ctypes.byref(info)):  # type: ignore[attr-defined]
+        raise OSError("Không xem được Thùng rác.")
+    return info.items, info.bytes
+
+
+def empty_recycle_bin() -> None:
+    need_windows()
+    if ctypes.windll.shell32.SHEmptyRecycleBinW(None, None, 7):  # type: ignore[attr-defined]
+        raise OSError("Windows không dọn được Thùng rác lúc này.")
+
+
+def read_clipboard() -> str:
+    import pyperclip
+
+    try:
+        return pyperclip.paste() or ""
+    except pyperclip.PyperclipException as exc:
+        raise OSError("Không đọc được clipboard lúc này.") from exc
+
+
+def write_clipboard(text: str) -> None:
+    import pyperclip
+
+    try:
+        pyperclip.copy(text)
+    except pyperclip.PyperclipException as exc:
+        raise OSError("Không ghi được vào clipboard lúc này.") from exc
+
+
+def clipboard_serial() -> int:
+    """Số tăng mỗi lần clipboard đổi."""
+    need_windows()
+    return ctypes.windll.user32.GetClipboardSequenceNumber()  # type: ignore[attr-defined]
+
+
+def clipboard_secret() -> bool:
+    """Trình quản lý mật khẩu đánh dấu nội dung không được ghi lại."""
+    if sys.platform != "win32":
+        return False
+    user32 = ctypes.windll.user32
+    return any(user32.IsClipboardFormatAvailable(user32.RegisterClipboardFormatW(name))
+               for name in ("ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore"))

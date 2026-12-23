@@ -20,7 +20,7 @@ from run_pool import RunPool
 
 DATA = json.loads((Path(__file__).with_name("local_phrases.json")).read_text(encoding="utf-8"))
 PLATFORMS = ("pc", "android", "ios")
-CORE = [f"{n:02d}" for n in (*range(1, 11), *range(41, 51), *range(81, 91))]
+FIRST_HUNDRED = [f"{n:02d}" for n in range(1, 101)]
 
 
 # ---------- nhận câu ----------
@@ -86,11 +86,40 @@ def test_every_chip_runs_without_ai():
 def test_registry_is_complete():
     ids = [a["id"] for a in router.RULES["actions"]]
     assert len(ids) == len(set(ids))
-    assert set(CORE) <= set(ids)
+    assert set(FIRST_HUNDRED) <= set(ids)
     assert {a["id"] for a in registry.catalog("pc")} == set(registry.HANDLERS)
     tiers = {a["id"]: a["tier"] for a in router.RULES["actions"]}
     assert set(tiers.values()) <= {"green", "orange"}
-    assert {i for i, t in tiers.items() if t == "orange"} == {"84", "86"}
+    assert {i for i, t in tiers.items() if t == "orange"} == {"19", "22", "23", "27", "28", "79", "84", "86"}
+    # Việc Cam nào cũng phải nói rõ sắp làm gì trước khi hỏi.
+    assert set(registry.PLANS) == {a["id"] for a in registry.catalog("pc") if a["tier"] == "orange"}
+
+
+def test_every_action_is_covered_by_a_sentence():
+    for platform in PLATFORMS:
+        said = {c["id"] for c in DATA["say"] if platform in c.get("on", PLATFORMS)}
+        assert {a["id"] for a in registry.catalog(platform)} <= said
+
+
+def _owners(text, platform):
+    """Mọi tác vụ có luật khớp câu này, không tính "mở ứng dụng" vì đó là luật vét cuối bảng."""
+    said = router.clean(text)
+    plain = calc.fold(said) == said.lower()
+    shared = router._shared(plain)
+    while True:
+        found = {action["id"] for action, _rule, pattern in router._rules(platform, plain) if pattern.fullmatch(said)} - {"171"}
+        shorter = shared["after"].sub("", shared["before"].sub("", said))
+        if found or shorter == said:
+            return found
+        said = shorter
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_sentences_match_only_their_own_action(platform):
+    """Không có câu mẫu nào khớp luật của hai tác vụ, nên thứ tự trong rules.json không quyết định kết quả."""
+    for case in DATA["say"]:
+        if platform in case.get("on", PLATFORMS):
+            assert _owners(case["say"], platform) <= {case["id"]}, case["say"]
 
 
 def test_registering_twice_is_refused():
@@ -116,9 +145,9 @@ def pc(tmp_path, monkeypatch):
     done = []
     monkeypatch.setattr(windows, "Speaker", FakeSpeaker)
     monkeypatch.setattr(windows, "open_target", lambda target: done.append(target))
-    monkeypatch.setattr(windows, "press", lambda key: done.append(key))
+    monkeypatch.setattr(windows, "press", lambda *keys: done.append("+".join(keys)))
     monkeypatch.setattr(windows, "lock", lambda: done.append("lock"))
-    monkeypatch.setattr(windows, "set_brightness", lambda target, change=0: done.append((target, change)) or 70)
+    monkeypatch.setattr(windows, "set_brightness", lambda target, change=0: done.append((target, change)) or (60, 70))
     monkeypatch.setattr(windows, "shortcuts", lambda: [("Zalo", "zalo.lnk"), ("Word 2021", "word.lnk"), ("Uninstall Zalo PC", "bad.lnk")])
     events = []
 
@@ -238,7 +267,7 @@ def test_real_windows_calls():
         assert "loa" in str(exc)
     assert windows.shortcuts()
     try:
-        assert 5 <= windows.set_brightness(50) <= 100
+        assert 5 <= windows.set_brightness(50)[1] <= 100
     except OSError as exc:
         assert "độ sáng" in str(exc)
 

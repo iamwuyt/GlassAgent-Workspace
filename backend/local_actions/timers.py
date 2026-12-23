@@ -9,9 +9,19 @@ import uuid
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Collection, Dict, List, Optional
 
+from . import windows
+
 Broadcast = Callable[[Dict[str, Any]], Awaitable[None]]
 LATE = 60  # trễ hơn một phút là do máy tắt hoặc ngủ
 MAX_ITEMS = 50
+
+
+def _unmute() -> None:
+    try:
+        with windows.Speaker() as speaker:
+            speaker.muted = False
+    except OSError:  # không có loa thì vẫn hiện thông báo
+        pass
 
 
 class TimerCenter:
@@ -48,13 +58,14 @@ class TimerCenter:
         draft.write_text(json.dumps({"items": self._items, "stopwatch": self._stopwatch}, ensure_ascii=False), encoding="utf-8")
         draft.replace(self._path)
 
-    def add(self, kind: str, label: str, *, seconds: int = 0, at: float = 0, every: int = 0) -> Dict[str, Any]:
+    def add(self, kind: str, label: str, *, seconds: int = 0, at: float = 0, every: int = 0, wake: bool = False) -> Dict[str, Any]:
+        """`wake`: tới giờ thì bật tiếng loa trước khi reo."""
         with self._lock:
             if len(self._items) >= MAX_ITEMS:
                 raise RuntimeError(f"Đã có {MAX_ITEMS} lời nhắc và hẹn giờ. Bạn tắt bớt rồi đặt tiếp nhé.")
             if kind == "focus":  # mỗi lúc chỉ một phiên tập trung
                 self._items = [i for i in self._items if i["kind"] != "focus"]
-            item = {"id": uuid.uuid4().hex[:8], "kind": kind, "label": label[:200], "at": at or self._now() + seconds, "total": seconds, "every": every}
+            item = {"id": uuid.uuid4().hex[:8], "kind": kind, "label": label[:200], "at": at or self._now() + seconds, "total": seconds, "every": every, "wake": wake}
             self._items.append(item)
             self._save()
             return item
@@ -123,6 +134,8 @@ class TimerCenter:
         while True:
             try:
                 for item in self.due():
+                    if item.get("wake") and not item["late"]:
+                        await asyncio.to_thread(_unmute)
                     await self._broadcast({"type": "timer_ring", "item": item})
                 await self.flush()
             except asyncio.CancelledError:
