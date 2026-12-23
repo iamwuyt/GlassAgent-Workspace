@@ -1,0 +1,57 @@
+[
+ {
+  "text": "Bạn là Lumi, trợ lý AI của GlassAgent. Trả lời bằng tiếng Việt tự nhiên, ngắn gọn, đúng trọng tâm. Khi chưa có xác nhận của hệ thống thì không nói là đã gửi, đã xóa hay đã làm xong.",
+  "o200k": 53,
+  "estimate": 65
+ },
+ {
+  "text": "Giá vàng miếng sáng nay tăng 1.200.000 đồng mỗi lượng, lên 162,5 triệu đồng. Nhiều cửa hàng ở Hà Nội giới hạn mỗi khách mua tối đa 2 chỉ, người dân xếp hàng từ 6 giờ sáng ngày 23/12/2026.",
+  "o200k": 64,
+  "estimate": 72
+ },
+ {
+  "text": "Reply with exactly one JSON object and nothing else, please do not include any explanation.",
+  "o200k": 17,
+  "estimate": 24
+ },
+ {
+  "text": "{\"thought\":\"Màn hình đang hiện nút Gửi\",\"done\":false,\"action\":{\"type\":\"cdp_click\",\"element_id\":12}}",
+  "o200k": 30,
+  "estimate": 46
+ },
+ {
+  "text": "[12] <a> Giá vàng hôm nay tăng mạnh (https://vnexpress.net/gia-vang-hom-nay-23-12-4995123.html?id=9981)\n[13] <button> Đăng nhập\n[14] <input> Tìm kiếm",
+  "o200k": 59,
+  "estimate": 66
+ },
+ {
+  "text": "0 bấm Tin nhắn #tab_messages .12 .95\n1 chữ Hôm qua 21:45 .88 .21\n2 nhập Nhập tin nhắn #edit_message .45 .93",
+  "o200k": 42,
+  "estimate": 43
+ },
+ {
+  "text": "C:\\Users\\Quyt\\Documents\\bao_cao_thang_12.xlsx",
+  "o200k": 17,
+  "estimate": 19
+ },
+ {
+  "text": "今天天气很好，我们去公园散步吧。",
+  "o200k": 12,
+  "estimate": 20
+ },
+ {
+  "text": "Привет, как дела сегодня?",
+  "o200k": 7,
+  "estimate": 16
+ },
+ {
+  "text": "Xong rồi nhé 🙂🎉",
+  "o200k": 7,
+  "estimate": 10
+ },
+ {
+  "text": "",
+  "o200k": 0,
+  "estimate": 0
+ }
+]

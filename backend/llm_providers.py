@@ -15,6 +15,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 import httpx
 
 from config_store import ConfigStore
+import context_packer
 import key_roles
 import rate_limiter
 
@@ -210,6 +211,29 @@ def _drop_reasoning_if_rejected(payload: Dict[str, Any], status_code: int, body_
     dropped = payload.pop("reasoning_effort", None) is not None
     dropped = (payload.pop("reasoning", None) is not None) or dropped
     return dropped
+
+
+def _drop_json_mode(payload: Dict[str, Any]) -> bool:
+    gen = payload.get("generationConfig") or {}
+    return payload.pop("response_format", None) is not None or gen.pop("responseMimeType", None) is not None
+
+
+def _drop_json_mode_if_rejected(payload: Dict[str, Any], status_code: int, body_text: str) -> bool:
+    """Model không có chế độ JSON, hoặc Groq báo json_validate_failed → bỏ chế độ này để gửi lại 1 lần."""
+    low = (body_text or "").lower()
+    if status_code not in (400, 422) or not any(k in low for k in ("json", "response_format", "mime")):
+        return False
+    return _drop_json_mode(payload)
+
+
+def _fit_small_window(provider: str, payload: Dict[str, Any], *texts: Optional[str], image: bool = False) -> None:
+    """Groq miễn phí từ chối lượt gọi có câu hỏi cộng max_tokens quá 8.000, nên chừa đúng phần còn lại."""
+    if provider != "groq" or "max_tokens" not in payload:
+        return
+    used = sum(context_packer.estimate_tokens(t or "") for t in texts) + (context_packer.IMAGE_TOKENS if image else 0)
+    room = context_packer.TOTAL_TOKENS - used
+    if room >= 1000:  # chật hơn nữa thì gói miễn phí đằng nào cũng từ chối, để nguyên cho gói trả tiền
+        payload["max_tokens"] = min(payload["max_tokens"], room)
 
 
 def _drop_gemini_thinking_if_rejected(payload: Dict[str, Any], status_code: int, body_text: str) -> bool:
@@ -531,7 +555,9 @@ async def _call_single_key(
     max_tokens: int = 1200,
     media_base64: Optional[str] = None,
     media_mime: Optional[str] = None,
+    json_mode: bool = False,
 ) -> str:
+    """json_mode: bật chế độ chỉ trả JSON của hãng. Claude không có chế độ này nên chỉ dựa vào câu dặn trong prompt."""
     timeout = httpx.Timeout(60.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
         if provider == "gemini":
@@ -562,6 +588,8 @@ async def _call_single_key(
                 "contents": [{"role": "user", "parts": parts}],
                 "generationConfig": gemini_generation_config(model, max_tokens),
             }
+            if json_mode and not model.lower().startswith("gemma"):
+                payload["generationConfig"]["responseMimeType"] = "application/json"
             if system_prompt:
                 if model.lower().startswith("gemma"):
                     parts[0]["text"] = f"{system_prompt}\n\n{user_prompt}"
@@ -569,9 +597,10 @@ async def _call_single_key(
                     payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
 
             resp = await client.post(url, json=payload)
-            if resp.status_code != 200 and _drop_gemini_thinking_if_rejected(payload, resp.status_code, resp.text):
-                await _before_extra_request()
-                resp = await client.post(url, json=payload)
+            for drop_rejected in (_drop_gemini_thinking_if_rejected, _drop_json_mode_if_rejected):
+                if resp.status_code != 200 and drop_rejected(payload, resp.status_code, resp.text):
+                    await _before_extra_request()
+                    resp = await client.post(url, json=payload)
             if resp.status_code != 200:
                 _raise_for_provider_error(provider, model, resp.status_code, resp.text)
             data = resp.json()
@@ -609,7 +638,8 @@ async def _call_single_key(
             if provider == "groq" and "gpt-oss" in model.lower():
                 effective_system = (
                     effective_system
-                    + "\nQUAN TRỌNG: Không dùng tool_calls / function calling API. Chỉ trả lời bằng văn bản thuần."
+                    + "\nQUAN TRỌNG: Không dùng tool_calls / function calling API."
+                    + ("" if json_mode else " Chỉ trả lời bằng văn bản thuần.")
                 ).strip()
             messages: List[Dict[str, Any]] = []
             if effective_system:
@@ -638,25 +668,30 @@ async def _call_single_key(
                 "messages": messages,
                 **_openai_compat_params(provider, model, max_tokens),
             }
+            if json_mode and provider != "cloudflare":  # Cloudflare chỉ có chế độ JSON ở vài model
+                payload["response_format"] = {"type": "json_object"}
+            _fit_small_window(provider, payload, effective_system, user_prompt, image=bool(image_base64))
             headers = {"Authorization": f"Bearer {auth_token}", **extra_headers}
-            resp = await client.post(
-                base_url,
-                headers=headers,
-                json=payload,
-            )
-            if resp.status_code != 200 and _drop_reasoning_if_rejected(payload, resp.status_code, resp.text):
-                await _before_extra_request()
+            while True:
                 resp = await client.post(base_url, headers=headers, json=payload)
-            if resp.status_code != 200:
-                _raise_for_provider_error(provider, model, resp.status_code, resp.text)
-            data = resp.json()
-            choices = data.get("choices") or []
-            if not choices:
-                raise RuntimeError(f"{provider} không trả về nội dung: {json.dumps(data, ensure_ascii=False)[:220]}")
-            content = (choices[0].get("message") or {}).get("content") or ""
-            if isinstance(content, list):  # some gateways return content parts
-                content = "".join(str(p.get("text", "")) for p in content if isinstance(p, dict))
-            return strip_reasoning(str(content))
+                for drop_rejected in (_drop_reasoning_if_rejected, _drop_json_mode_if_rejected):
+                    if resp.status_code != 200 and drop_rejected(payload, resp.status_code, resp.text):
+                        await _before_extra_request()
+                        resp = await client.post(base_url, headers=headers, json=payload)
+                if resp.status_code != 200:
+                    _raise_for_provider_error(provider, model, resp.status_code, resp.text)
+                data = resp.json()
+                choices = data.get("choices") or []
+                if not choices:
+                    raise RuntimeError(f"{provider} không trả về nội dung: {json.dumps(data, ensure_ascii=False)[:220]}")
+                content = (choices[0].get("message") or {}).get("content") or ""
+                if isinstance(content, list):  # some gateways return content parts
+                    content = "".join(str(p.get("text", "")) for p in content if isinstance(p, dict))
+                answer = strip_reasoning(str(content))
+                # Ở chế độ JSON, DeepSeek có lúc trả toàn khoảng trắng: hỏi lại một lần không dùng chế độ này.
+                if answer or not _drop_json_mode(payload):
+                    return answer
+                await _before_extra_request()
 
         if provider == "anthropic":
             content: Any
@@ -842,6 +877,7 @@ async def _stream_single_key(
                 **_openai_compat_params(provider, model, max_tokens),
                 "stream": True,
             }
+            _fit_small_window(provider, payload, effective_system, user_prompt, image=bool(image_base64))
             headers = {"Authorization": f"Bearer {auth_token}", **extra_headers}
             for _try in range(2):
                 if _try:
@@ -1329,8 +1365,14 @@ class MultiProviderLLM:
         media_mime: Optional[str] = None,
         on_delta: Optional[Callable[[str], Awaitable[None]]] = None,
         on_reset: Optional[Callable[[], Awaitable[None]]] = None,
+        wide_prompt: Optional[str] = None,
+        json_example: Optional[str] = None,
     ) -> Tuple[str, Dict[str, Any]]:
-        """Gọi model theo vai trò; áp dụng Chế độ AI (Nhanh/Xem kĩ/Cẩn trọng = low/medium/high) cho MỌI chế độ."""
+        """Gọi model theo vai trò; áp dụng Chế độ AI (Nhanh/Xem kĩ/Cẩn trọng = low/medium/high) cho MỌI chế độ.
+
+        wide_prompt: bản câu hỏi đủ chữ hơn user_prompt, chỉ gửi cho nguồn AI có cửa sổ lớn.
+        json_example khác None: câu trả lời phải là JSON (xem context_packer.format_guard).
+        """
         effort = effort_from_profile(self.store.config.get("settings", {}).get("ai_profile"))
         token = _effort_var.set(effort)
         try:
@@ -1338,7 +1380,8 @@ class MultiProviderLLM:
             if "[CHẾ ĐỘ AI:" not in sys_p:
                 sys_p = sys_p + ai_profile_instruction(effort)
             text, meta = await self._complete_impl(
-                role, sys_p, user_prompt, image_base64, max_tokens, media_base64, media_mime, on_delta, on_reset
+                role, sys_p, user_prompt, image_base64, max_tokens, media_base64, media_mime, on_delta, on_reset,
+                wide_prompt, json_example,
             )
             meta["effort"] = effort
             return text, meta
@@ -1356,6 +1399,8 @@ class MultiProviderLLM:
         media_mime: Optional[str] = None,
         on_delta: Optional[Callable[[str], Awaitable[None]]] = None,
         on_reset: Optional[Callable[[], Awaitable[None]]] = None,
+        wide_prompt: Optional[str] = None,
+        json_example: Optional[str] = None,
     ) -> Tuple[str, Dict[str, Any]]:
         effective_role = "vision" if (image_base64 or media_base64) else role
         role_cfg = self.store.config["model_roles"].get(effective_role) or self.store.config["model_roles"].get(role)
@@ -1439,17 +1484,20 @@ class MultiProviderLLM:
 
         async def _attempt_raw(provider: str, api_key: str, model: str) -> str:
             use_media = provider == "gemini"
+            fitted_prompt = wide_prompt if wide_prompt and not context_packer.is_small_window(provider) else user_prompt
+            guarded_system = system_prompt + context_packer.format_guard(provider, json_example)
             if on_delta is None:
                 text = await _call_single_key(
                     provider=provider,
                     api_key=api_key,
                     model=model,
-                    system_prompt=system_prompt,
-                    user_prompt=user_prompt,
+                    system_prompt=guarded_system,
+                    user_prompt=fitted_prompt,
                     image_base64=image_base64,
                     max_tokens=max_tokens,
                     media_base64=media_base64 if use_media else None,
                     media_mime=media_mime if use_media else None,
+                    json_mode=json_example is not None,
                 )
             else:
                 if stream_state["emitted"] and on_reset is not None:
@@ -1460,8 +1508,8 @@ class MultiProviderLLM:
                     provider=provider,
                     api_key=api_key,
                     model=model,
-                    system_prompt=system_prompt,
-                    user_prompt=user_prompt,
+                    system_prompt=guarded_system,
+                    user_prompt=fitted_prompt,
                     image_base64=image_base64,
                     max_tokens=max_tokens,
                     media_base64=media_base64 if use_media else None,

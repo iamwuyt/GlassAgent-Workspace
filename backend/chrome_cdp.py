@@ -19,8 +19,9 @@ CDP_BASE = f"http://127.0.0.1:{CDP_PORT}"
 # JavaScript injected via CDP Runtime.evaluate to extract clean text + numbered interactive elements
 EXTRACT_SNAPSHOT_JS = r"""
 (() => {
-  const MAX_TEXT = 3200;
-  const MAX_ELS = 35;
+  // Lấy rộng tay, context_packer.page_block chọn lại phần đáng giữ theo số token.
+  const MAX_TEXT = 6000;
+  const MAX_ELS = 150;
   const vh = window.innerHeight || 900;
   const old = document.querySelectorAll('[data-ga-id]');
   old.forEach(el => el.removeAttribute('data-ga-id'));
@@ -42,10 +43,14 @@ EXTRACT_SNAPSHOT_JS = r"""
   const vpCandidates = allCandidates.filter(inViewport);
   const ordered = vpCandidates.length >= 6 ? vpCandidates : vpCandidates.concat(allCandidates.filter(el => !inViewport(el)));
 
+  // Trang quá nhiều liên kết: ô nhập và nút được giữ trước, rồi đánh số theo đúng thứ tự trên trang.
+  const isLink = (el) => el.tagName === 'A';
+  const kept = new Set([...ordered.filter(el => !isLink(el)), ...ordered.filter(isLink)].slice(0, MAX_ELS));
+
   const els = [];
   let idCounter = 1;
   for (const el of ordered) {
-    if (els.length >= MAX_ELS) break;
+    if (!kept.has(el)) continue;
     const tag = el.tagName.toLowerCase();
     // Mật khẩu trình duyệt điền sẵn không bao giờ được rời khỏi trang.
     const secret = tag === 'input' && el.type === 'password';
@@ -470,18 +475,3 @@ class ChromeCDPTabClient(ChromeCDPClient):
     def __init__(self, port: int, target_id: str) -> None:
         super().__init__(port=port)
         self._active_target_id = target_id
-
-
-def format_snapshot_for_llm(snap: Dict[str, Any]) -> str:
-    els_lines = []
-    for e in snap.get("elements", [])[:35]:
-        href_part = f" ({e['href']})" if e.get("href") else ""
-        els_lines.append(f"[{e['id']}] <{e['tag']}> {e.get('text', '')}{href_part}")
-    return (
-        f"TIÊU ĐỀ: {snap.get('title', '')}\n"
-        f"URL: {snap.get('url', '')}\n"
-        f"CUỘN: {snap.get('scrollY', 0)}/{snap.get('scrollHeight', 0)}px\n\n"
-        f"NỘI DUNG TRANG:\n{snap.get('text', '(Trống)')}\n\n"
-        f"PHẦN TỬ TƯƠNG TÁC (dùng số [id] để cdp_click / cdp_type):\n"
-        + ("\n".join(els_lines) if els_lines else "(Không có)")
-    )

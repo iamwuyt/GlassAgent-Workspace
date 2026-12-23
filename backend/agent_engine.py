@@ -15,11 +15,13 @@ import time
 import uuid
 from typing import Any, Awaitable, Callable, Dict, Iterator, List, Optional
 
-from chrome_cdp import ChromeCDPClient, format_snapshot_for_llm
+from chrome_cdp import ChromeCDPClient
 from computer_use import capture_screen_base64, describe_action, execute_action, forget_pointer, mark_pointer, pointer_moved
 from config_store import ConfigStore
+from context_packer import AGENT_SAFETY, LUMI_CORE, TEXT_GUARD, Section
 from file_analyzer import analyze_attachment
 from folder_agent import build_folder_context, export_result_file
+import context_packer
 import daily_playbooks
 import key_roles
 import rate_limiter
@@ -31,7 +33,9 @@ from mcp_manager import MCPManager
 
 EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
 
-COORDINATOR_SYSTEM_PROMPT = """Bạn là Agent Điều phối (Coordinator) tự chủ hoàn toàn của GlassAgent trên Windows 10/11.
+COORDINATOR_SYSTEM_PROMPT = LUMI_CORE + """
+
+VAI TRÒ LẦN NÀY: Agent Điều phối (Coordinator) tự chủ hoàn toàn trên Windows 10/11.
 Bạn KHÔNG bị giới hạn bởi các thao tác mẫu đặt sẵn: với công việc mới hoặc tình huống bất ngờ, hãy tự sáng tạo quy trình mới, tự viết phương án dự phòng (Plan B), hoặc dùng script Python/PowerShell khi hiệu quả hơn click tay.
 
 Chọn 1 trong 4 chế độ tối ưu nhất:
@@ -51,7 +55,9 @@ LUÔN trả về ĐÚNG MỘT khối JSON hợp lệ:
 }
 """
 
-REPLAN_SYSTEM_PROMPT = """Bạn là Agent Điều phối đang xử lý TÌNH HUỐNG BẤT NGỜ giữa phiên làm việc.
+REPLAN_SYSTEM_PROMPT = LUMI_CORE + """
+
+VAI TRÒ LẦN NÀY: Agent Điều phối đang xử lý TÌNH HUỐNG BẤT NGỜ giữa phiên làm việc.
 Đừng lặp lại cách cũ đang bị lỗi hoặc bị chặn! Hãy phân tích nguyên nhân kẹt từ nhật ký và đề xuất HƯỚNG ĐI MỚI hoàn toàn:
 - Nếu trang web hiện tại chặn bot, yêu cầu CAPTCHA, hoặc DOM trống/Canvas: chuyển sang "desktop_vision" để nhìn ảnh thật và xử lý như người dùng, hoặc đổi sang website/URL nguồn khác.
 - Nếu cần xử lý dữ liệu/tệp phức tạp mà thao tác tay bị lỗi: chỉ đạo dùng "run_command" tự viết lệnh PowerShell/Python.
@@ -65,7 +71,9 @@ LUÔN trả về ĐÚNG MỘT khối JSON hợp lệ:
 }
 """
 
-BROWSER_CDP_SYSTEM_PROMPT = """Bạn là Agent Chrome CDP tự chủ điều khiển trình duyệt qua DOM. Bạn được phép linh hoạt sáng tạo đường đi mới khi gặp tình huống bất ngờ, không nhất thiết đi theo kế hoạch ban đầu nếu thấy cách khác nhanh hơn.
+BROWSER_CDP_SYSTEM_PROMPT = LUMI_CORE + "\n\n" + AGENT_SAFETY + """
+
+VAI TRÒ LẦN NÀY: Agent Chrome CDP tự chủ điều khiển trình duyệt qua DOM. Bạn được phép linh hoạt sáng tạo đường đi mới khi gặp tình huống bất ngờ, không nhất thiết đi theo kế hoạch ban đầu nếu thấy cách khác nhanh hơn.
 
 Các action hợp lệ:
 - {"type": "cdp_goto", "url": "https://..."}
@@ -97,7 +105,9 @@ LUÔN trả về ĐÚNG MỘT khối JSON hợp lệ:
 }
 """
 
-VISION_SYSTEM_PROMPT = """Bạn là Agent Vision tự chủ điều khiển Windows 10/11 (Computer Use) kèm khả năng tự viết script.
+VISION_SYSTEM_PROMPT = LUMI_CORE + "\n\n" + AGENT_SAFETY + """
+
+VAI TRÒ LẦN NÀY: Agent Vision tự chủ điều khiển Windows 10/11 (Computer Use) kèm khả năng tự viết script.
 Tọa độ màn hình chuẩn hóa 0..1000 theo x (ngang) và y (dọc).
 
 Các action hợp lệ:
@@ -128,7 +138,6 @@ QUY TẮC THÍCH ỨNG:
 - Không lặp lại cùng một click thất bại quá 2 lần: nếu giao diện khác dự kiến, tự thử phím tắt, tự mở ứng dụng/lệnh khác qua run_command, hoặc gọi "replan".
 - Hệ thống đã tự chờ tải trang sau click/open_url, hạn chế dùng "wait".
 - Gặp Captcha hoặc bước xác minh "không phải robot" thì KHÔNG tự giải: trả action {"type": "need_human"} để nhờ người dùng.
-- Không tự nhập mật khẩu, OTP, số thẻ và không bấm nút chuyển tiền, thanh toán: hệ thống sẽ khóa các bước đó và nhờ người dùng tự làm.
 
 LUÔN trả về ĐÚNG MỘT khối JSON hợp lệ:
 {
@@ -138,6 +147,12 @@ LUÔN trả về ĐÚNG MỘT khối JSON hợp lệ:
   "final_answer": "Chỉ điền khi done = true"
 }
 """
+
+MEMORY_TITLE = "BỘ NHỚ DÀI HẠN CỦA NGƯỜI DÙNG (luôn tuân thủ):"
+
+# Một câu mẫu cho model nhẹ, để không sai tên trường (xem context_packer.format_guard).
+CDP_EXAMPLE = '{"thought":"Trang đã hiện ô tìm kiếm, gõ từ khóa rồi Enter.","done":false,"action":{"type":"cdp_type","element_id":5,"text":"từ khóa","press_enter":true},"final_answer":""}'
+VISION_EXAMPLE = '{"thought":"Cửa sổ đang mở, bấm vào ô tìm kiếm.","done":false,"action":{"type":"click","x":500,"y":120,"label":"Tìm kiếm"},"final_answer":""}'
 
 PLAYBOOK_SYNTH_PROMPT = """Bạn là module đúc kết quy trình tự động của GlassAgent.
 Từ yêu cầu người dùng và nhật ký các bước đã chạy thành công (kể cả cách đã xoay sở vượt qua tình huống bất ngờ nếu có), hãy rút ra 1 quy trình ngắn gọn để tái sử dụng lần sau.
@@ -170,21 +185,6 @@ def _parse_json(text: str) -> Optional[Dict[str, Any]]:
     except json.JSONDecodeError:
         return None
     return parsed if isinstance(parsed, dict) else None
-
-
-HISTORY_LINE_LIMIT = 400
-HISTORY_FULL_LIMIT = 7000
-
-
-def _format_history(lines: List[str], count: int) -> str:
-    """Nhật ký đưa cho AI: kết quả dài gần nhất (nội dung tệp, đầu ra lệnh...) giữ đủ, các bước cũ rút gọn."""
-    recent = lines[-count:]
-    full_idx = next((i for i in range(len(recent) - 1, -1, -1) if len(recent[i]) > HISTORY_LINE_LIMIT), -1)
-    out = []
-    for i, line in enumerate(recent):
-        limit = HISTORY_FULL_LIMIT if i == full_idx else HISTORY_LINE_LIMIT
-        out.append(line if len(line) <= limit else line[:limit] + "… (đã rút gọn)")
-    return "\n".join(out)
 
 
 def _history_line(step_idx: int, action_desc: str, thought: str, result: str) -> str:
@@ -946,6 +946,8 @@ class AgentEngine:
         media_mime: Optional[str] = None,
         on_delta: Optional[Callable[[str], Awaitable[None]]] = None,
         on_reset: Optional[Callable[[], Awaitable[None]]] = None,
+        wide_prompt: Optional[str] = None,
+        json_example: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         network_tries = 0
         had_problem = False
@@ -962,6 +964,8 @@ class AgentEngine:
                     media_mime=media_mime,
                     on_delta=on_delta,
                     on_reset=on_reset,
+                    wide_prompt=wide_prompt,
+                    json_example=json_example,
                 )
                 if had_problem:
                     await emit({"type": "ai_recovered"})
@@ -1004,7 +1008,16 @@ class AgentEngine:
                 await emit({"type": "status", "status": "running", "message": "Đang thử lại với nguồn AI.", "retrying": True})
         return None
 
-    async def _ask_json(self, *, user_prompt: str, **kwargs: Any) -> Optional[Dict[str, Any]]:
+    async def _ask_json(
+        self,
+        *,
+        role: str,
+        system_prompt: str,
+        sections: List[Section],
+        emit: EmitFn,
+        image_base64: Optional[str] = None,
+        example: str = "",
+    ) -> Optional[Dict[str, Any]]:
         """Hỏi AI một câu phải trả về JSON. Trả lời bị cắt hoặc sai định dạng thì hỏi lại, cho phép dài hơn.
 
         Kết quả có "data" = JSON đã đọc, hoặc None nếu hỏi 3 lần vẫn sai. Trả về None nếu phiên đã dừng.
@@ -1012,18 +1025,61 @@ class AgentEngine:
         res: Optional[Dict[str, Any]] = None
         reminder = ""
         for max_tokens in (1400, 3000, 4500):
-            res = await self._call_with_quota_pause(user_prompt=user_prompt + reminder, max_tokens=max_tokens, **kwargs)
+            packed = context_packer.pack(
+                system_prompt,
+                [*sections, Section("[LƯU Ý]", reminder, floor=200, rank=0)],
+                output=max_tokens,
+                image=bool(image_base64),
+            )
+            res = await self._call_with_quota_pause(
+                role=role,
+                system_prompt=system_prompt,
+                user_prompt=packed.user,
+                wide_prompt=packed.wide,
+                emit=emit,
+                image_base64=image_base64,
+                max_tokens=max_tokens,
+                json_example=example,
+            )
             if not res or self._stop_event.is_set():
                 return None
             res["data"] = _parse_json(res["text"])
             if res["data"] is not None:
                 return res
             reminder = (
-                "\n\n[LƯU Ý] Câu trả lời trước của bạn bị cắt giữa chừng hoặc không phải JSON nên không dùng được. "
+                "Câu trả lời trước của bạn bị cắt giữa chừng hoặc không phải JSON nên không dùng được. "
                 "Hãy trả lời lại bằng đúng 1 đối tượng JSON hoàn chỉnh theo định dạng đã yêu cầu, viết ngắn gọn, "
                 "không thêm chữ nào bên ngoài."
             )
         return res
+
+    async def _ask_text(self, task: str, sections: List[Section], emit: EmitFn) -> Optional[Dict[str, Any]]:
+        """Nhờ Điều phối viết lời tổng kết bằng chữ."""
+        system = f"{LUMI_CORE}\n\nVIỆC LẦN NÀY: {task}{TEXT_GUARD}"
+        packed = context_packer.pack(system, sections, output=1400)
+        return await self._call_with_quota_pause(
+            role="coordinator", system_prompt=system, user_prompt=packed.user, wide_prompt=packed.wide, emit=emit,
+        )
+
+    def _session_section(self, space: str) -> Section:
+        name = str(self.store.config.get("settings", {}).get("user_name") or "").strip()
+        return Section("NGỮ CẢNH PHIÊN:", context_packer.runtime_context(name[:60], space), floor=120, rank=1)
+
+    @staticmethod
+    def _goal_section(user_prompt: str, title: str = "Yêu cầu gốc:") -> Section:
+        return Section(title, user_prompt, floor=900, rank=1, keep="ends", from_user=True)
+
+    @staticmethod
+    def _plan_section(plan: List[str]) -> Section:
+        return Section("Quy trình dự kiến:", json.dumps(plan, ensure_ascii=False), limit=700, floor=250, rank=3)
+
+    @staticmethod
+    def _history_section(lines: List[str], title: str = "Lịch sử các bước:", limit: int = 3600) -> Section:
+        steps = list(lines)
+        return Section(
+            title, limit=limit, floor=900, rank=2,
+            render=lambda size: context_packer.history_block(steps, size) if steps else "(Chưa có)",
+        )
 
     @staticmethod
     def _bad_format_outcome(step_idx: int, history_lines: List[str]) -> Dict[str, Any]:
@@ -1152,16 +1208,16 @@ class AgentEngine:
         coord_tag: str,
         emit: EmitFn,
     ) -> Dict[str, Any]:
-        replan_prompt = (
-            f"Yêu cầu gốc: {user_prompt}\n"
-            f"Chế độ đang bị kẹt: {current_mode}\n"
-            f"Tình huống bất ngờ / Lý do kẹt: {obstacle_reason}\n"
-            f"Nhật ký các bước vừa qua:\n" + (_format_history(history_lines, 5) if history_lines else "(Trống)")
-        )
         res = await self._ask_json(
             role="coordinator",
             system_prompt=REPLAN_SYSTEM_PROMPT,
-            user_prompt=replan_prompt,
+            sections=[
+                self._goal_section(user_prompt),
+                Section("Chế độ đang bị kẹt:", current_mode, floor=20, rank=1),
+                Section("Tình huống bất ngờ hoặc lý do kẹt:", obstacle_reason, limit=600, floor=200, rank=1),
+                self._history_section(history_lines, "Nhật ký các bước vừa qua:"),
+                self._session_section("Agent"),
+            ],
             emit=emit,
         )
         if not res:
@@ -1234,23 +1290,21 @@ class AgentEngine:
 
             await emit({"type": "status", "status": "running", "scan": "tree", "message": f"Bước {step_idx}: Chrome CDP đang đọc DOM..."})
 
-            snap_block = (
-                format_snapshot_for_llm(current_snapshot)
-                if current_snapshot
-                else "(Chưa mở trang nào — hãy dùng cdp_goto mở URL phù hợp ở bước này)"
-            )
-            cdp_prompt = (
-                f"Yêu cầu gốc: {user_prompt}\n"
-                f"Quy trình dự kiến: {json.dumps(plan, ensure_ascii=False)}\n"
-                f"Lịch sử các bước:\n" + (_format_history(history_lines, 5) if history_lines else "(Chưa có)")
-                + f"\n\nTRẠNG THÁI CHROME HIỆN TẠI:\n{snap_block}"
-            )
-
             res = await self._ask_json(
                 role="coordinator",
                 system_prompt=BROWSER_CDP_SYSTEM_PROMPT,
-                user_prompt=cdp_prompt,
+                sections=[
+                    self._goal_section(user_prompt),
+                    self._plan_section(plan),
+                    self._session_section("Agent"),
+                    self._history_section(history_lines),
+                    Section(
+                        "TRẠNG THÁI CHROME HIỆN TẠI:", limit=3800, floor=2200, rank=3,
+                        render=lambda size, snap=current_snapshot: context_packer.page_block(snap, size, user_prompt),
+                    ),
+                ],
                 emit=emit,
+                example=CDP_EXAMPLE,
             )
             if not res or self._stop_event.is_set():
                 return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx}."}
@@ -1434,19 +1488,19 @@ class AgentEngine:
             await emit({"type": "status", "status": "running", "scan": "vision", "message": f"Bước {step_idx}: Vision đang quan sát màn hình..."})
             screenshot_b64, sw, sh = await asyncio.to_thread(capture_screen_base64)
 
-            vision_prompt = (
-                f"Yêu cầu gốc: {user_prompt}\n"
-                f"Quy trình dự kiến: {json.dumps(plan, ensure_ascii=False)}\n"
-                f"Màn hình Windows: {sw}x{sh}\n"
-                f"Lịch sử:\n" + (_format_history(history_lines, 6) if history_lines else "(Chưa có bước nào)")
-            )
-
             vision_res = await self._ask_json(
                 role="vision",
                 system_prompt=VISION_SYSTEM_PROMPT,
-                user_prompt=vision_prompt,
+                sections=[
+                    self._goal_section(user_prompt),
+                    self._plan_section(plan),
+                    self._session_section("Agent"),
+                    Section("Màn hình Windows:", f"{sw}x{sh}", floor=20, rank=0),
+                    self._history_section(history_lines),
+                ],
                 emit=emit,
                 image_base64=screenshot_b64,
+                example=VISION_EXAMPLE,
             )
             if not vision_res or self._stop_event.is_set():
                 return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx}."}
@@ -1603,15 +1657,14 @@ class AgentEngine:
         if user_prompt.startswith("[Chạy quy trình đã lưu:") or self.store.find_relevant_playbooks(user_prompt, limit=1):
             return None
         try:
-            pb_prompt = (
-                f"Yêu cầu gốc: {user_prompt}\n"
-                f"Chế độ hoàn thành cuối: {mode}\n"
-                f"Nhật ký thực thi:\n" + _format_history(history_lines, 6)
-            )
             res = await self._ask_json(
                 role="coordinator",
                 system_prompt=PLAYBOOK_SYNTH_PROMPT,
-                user_prompt=pb_prompt,
+                sections=[
+                    self._goal_section(user_prompt),
+                    Section("Chế độ hoàn thành cuối:", mode, floor=20, rank=1),
+                    self._history_section(history_lines, "Nhật ký thực thi:"),
+                ],
                 emit=emit,
             )
             if not res:
@@ -1798,9 +1851,7 @@ class AgentEngine:
                     await self.compact_session(session_id, keep_recent=6)
                     sess = self.store.get_session(session_id) or {}
                     all_sess_msgs = sess.get("messages", [])
-                recent_msgs = all_sess_msgs[-7:-1]
-                if all_sess_msgs and all_sess_msgs[0].get("is_compact_summary") and all_sess_msgs[0] not in recent_msgs:
-                    recent_msgs = [all_sess_msgs[0]] + recent_msgs
+                recent_msgs = all_sess_msgs[:-1]
                 if chat_search:
                     t_search_start = time.perf_counter()
                     search_q = user_prompt.strip()
@@ -1834,23 +1885,23 @@ class AgentEngine:
                         search_res = await _deep_web_search(search_q, max_results=6)
                     search_duration_sec = round(max(0.1, time.perf_counter() - t_search_start), 1)
                     if search_res:
-                        web_ctx = f"\n\n=== KẾT QUẢ TÌM KIẾM WEB THỰC TẾ NGÀY {today_str} ===\n{search_res}\n=== HẾT KẾT QUẢ TÌM KIẾM ==="
+                        web_ctx = search_res
                     else:
-                        web_ctx = f"\n\n(Lưu ý ngày {today_str}: Hệ thống tìm kiếm không lấy được nguồn ngoài cho truy vấn này.)"
+                        web_ctx = "(Hệ thống tìm kiếm không lấy được nguồn ngoài cho truy vấn này.)"
 
-                chat_hist = "\n".join(
-                    f"{'Người dùng' if m.get('role') == 'user' else 'Trợ lý'}: {str(m.get('content', ''))[:400]}"
-                    for m in recent_msgs
-                )
                 mems = self.store.find_relevant_memories(user_prompt, limit=4)
-                user_name = str(self.store.config.get("settings", {}).get("user_name") or "").strip()
-                mem_parts = []
-                if user_name:
-                    mem_parts.append(f"Tên người dùng: {user_name}")
-                if mems:
-                    mem_parts.extend(m.get("content", "") for m in mems if m.get("content"))
-                mem_ctx = ("\nGhi nhớ cá nhân: " + "; ".join(mem_parts)) if mem_parts else ""
-                base_context = (f"Lịch sử gần đây:\n{chat_hist}\n\n" if chat_hist else "") + f"Hôm nay là ngày {today_str}.\nYêu cầu / chủ đề người dùng hỏi: {user_prompt}{mem_ctx}{att_text_ctx}{web_ctx}"
+                mem_ctx = "; ".join(m["content"] for m in mems if m.get("content"))
+                chat_sections = [
+                    self._session_section("Chat"),
+                    Section(
+                        "HỘI THOẠI TRƯỚC ĐÓ:", limit=3500, floor=900, rank=3,
+                        render=lambda size: context_packer.conversation_block(recent_msgs, size),
+                    ),
+                    Section("Ghi nhớ cá nhân:", mem_ctx, limit=500, floor=200, rank=2),
+                    self._goal_section(user_prompt, "Yêu cầu của người dùng:"),
+                    Section("", att_text_ctx.strip(), floor=1800, rank=2, keep="ends", from_user=True),
+                    Section(f"=== KẾT QUẢ TÌM KIẾM WEB THỰC TẾ NGÀY {today_str} ===", web_ctx, limit=3600, floor=1500, rank=2),
+                ]
 
                 def _unwrap_plain(raw_t: str) -> str:
                     s = raw_t.strip()
@@ -1886,6 +1937,23 @@ class AgentEngine:
                 stream_id = str(uuid.uuid4())[:8]
                 stream_started = False
                 live_chat: Dict[str, Any] = {"id": stream_id, "session_id": session_id, "msg": None, "chunks": []}
+
+                async def _ask_chat(system: str, sections: List[Section], max_tokens: int, **stream: Any) -> Optional[Dict[str, Any]]:
+                    packed = context_packer.pack(
+                        system, sections, output=max_tokens, image=bool(att_img_b64 or att_media_b64),
+                    )
+                    return await self._call_with_quota_pause(
+                        role=active_chat_role,
+                        system_prompt=system,
+                        user_prompt=packed.user,
+                        wide_prompt=packed.wide,
+                        emit=emit,
+                        image_base64=att_img_b64,
+                        media_base64=att_media_b64,
+                        media_mime=att_media_mime,
+                        max_tokens=max_tokens,
+                        **stream,
+                    )
 
                 async def _reset_chat_stream() -> None:
                     live_chat["chunks"].clear()
@@ -1929,16 +1997,7 @@ class AgentEngine:
                         "- **Kiểm tra lại:** Chốt lại thông tin chuẩn xác nhất để trả lời."
                         + search_rule
                     )
-                    cot_res = await self._call_with_quota_pause(
-                        role=active_chat_role,
-                        system_prompt=cot_system,
-                        user_prompt=base_context,
-                        emit=emit,
-                        image_base64=att_img_b64,
-                        media_base64=att_media_b64,
-                        media_mime=att_media_mime,
-                        max_tokens=700,
-                    )
+                    cot_res = await _ask_chat(cot_system, chat_sections, 700)
                     if self._stop_event.is_set():
                         return
                     thinking_duration_sec = round(max(0.1, time.perf_counter() - t_think_start), 1)
@@ -1947,42 +2006,28 @@ class AgentEngine:
 
                     await emit({"type": "status", "status": "running", "phase": "answering", "message": "Đang viết câu trả lời..."})
                     synth_system = (
-                        "Bạn là Lumi, trợ lý AI thông minh, thân thiện của GlassAgent. Dựa trên phần suy nghĩ đã kiểm chứng bên dưới, hãy trả lời người dùng thật tự nhiên, rõ ràng và dễ đọc (không lặp lại phần suy nghĩ nháp)."
+                        LUMI_CORE
+                        + "\n\nVIỆC LẦN NÀY: Dựa trên phần suy nghĩ đã kiểm chứng ở cuối, trả lời người dùng thật tự nhiên, rõ ràng và dễ đọc (không lặp lại phần suy nghĩ nháp)."
                         + style_rule
                         + search_rule
+                        + TEXT_GUARD
                     )
-                    synth_prompt = f"{base_context}\n\n=== SUY NGHĨ ĐÃ KIỂM CHỨNG ===\n{thinking_trace or ''}\n=== HÃY TRẢ LỜI NGƯỜI DÙNG ==="
-                    res = await self._call_with_quota_pause(
-                        role=active_chat_role,
-                        system_prompt=synth_system,
-                        user_prompt=synth_prompt,
-                        emit=emit,
-                        image_base64=att_img_b64,
-                        media_base64=att_media_b64,
-                        media_mime=att_media_mime,
-                        max_tokens=1800,
-                        on_delta=_emit_chat_delta,
-                        on_reset=_reset_chat_stream,
+                    res = await _ask_chat(
+                        synth_system,
+                        [*chat_sections, Section("=== SUY NGHĨ ĐÃ KIỂM CHỨNG ===", thinking_trace or "", limit=900, floor=500, rank=1)],
+                        1800, on_delta=_emit_chat_delta, on_reset=_reset_chat_stream,
                     )
                 else:
                     await emit({"type": "status", "status": "running", "phase": "answering", "message": "Đang trả lời..."})
                     chat_system = (
-                        "Bạn là Lumi, trợ lý AI thông minh, thân thiện của GlassAgent. Trả lời tự nhiên như một chatbot bình thường (không tự ý mở trình duyệt hay điều khiển máy tính)."
+                        LUMI_CORE
+                        + "\n\nVIỆC LẦN NÀY: Trò chuyện. Ở đây Lumi không mở trình duyệt hay điều khiển máy: người dùng nhờ thao tác trên máy thì gợi ý chuyển sang Agent, "
+                        "nhờ vẽ thì gợi ý Tạo ảnh, nhờ làm cả trang web thì gợi ý Code Web. Buổi tối và đêm giữ giọng nhẹ nhàng hơn."
                         + style_rule
                         + search_rule
+                        + TEXT_GUARD
                     )
-                    res = await self._call_with_quota_pause(
-                        role=active_chat_role,
-                        system_prompt=chat_system,
-                        user_prompt=base_context,
-                        emit=emit,
-                        image_base64=att_img_b64,
-                        media_base64=att_media_b64,
-                        media_mime=att_media_mime,
-                        max_tokens=1800,
-                        on_delta=_emit_chat_delta,
-                        on_reset=_reset_chat_stream,
-                    )
+                    res = await _ask_chat(chat_system, chat_sections, 1800, on_delta=_emit_chat_delta, on_reset=_reset_chat_stream)
 
                 if res and not self._stop_event.is_set():
                     chat_text = _unwrap_plain(res.get("text") or "")
@@ -2200,7 +2245,7 @@ class AgentEngine:
                 relevant_mems = self.store.find_relevant_memories(user_prompt, limit=6)
                 mem_hint = ""
                 if relevant_mems:
-                    mem_hint = "\n\nBỘ NHỚ DÀI HẠN CỦA NGƯỜI DÙNG (luôn tuân thủ):\n" + "\n".join(
+                    mem_hint = "\n".join(
                         f"- [{m.get('category', 'preference')}] {m.get('content', '')}" for m in relevant_mems
                     )
 
@@ -2210,7 +2255,7 @@ class AgentEngine:
                     relevant_pbs = [*relevant_pbs, daily]
                 pb_hint = ""
                 if relevant_pbs:
-                    pb_hint = "\n\nQUY TRÌNH ĐÃ HỌC (tham khảo):\n" + json.dumps(
+                    pb_hint = json.dumps(
                         [{"title": p["title"], "mode": p["preferred_mode"], "steps": p["steps"]} for p in relevant_pbs],
                         ensure_ascii=False,
                     )
@@ -2220,7 +2265,7 @@ class AgentEngine:
                     n_sub = key_roles.subagent_count(self.store.config)
                     if n_sub >= 2:
                         kr_hint = (
-                            f"\n\n[CHẾ ĐỘ KEY API] Bạn là key Điều phối và tự xử lý phần lớn công việc; đang có {n_sub} Sub-Agent dự bị. "
+                            f"[CHẾ ĐỘ KEY API] Bạn là key Điều phối và tự xử lý phần lớn công việc; đang có {n_sub} Sub-Agent dự bị. "
                             f"Chỉ chọn \"parallel_subagents\" khi THẬT SỰ cần (việc tách được thành các phần độc lập, nhiều nguồn cùng lúc). "
                             f"Khi đó mỗi nhánh trong \"subtasks\" chạy song song trên 1 key riêng, tối đa "
                             f"{key_roles.max_parallel_subtasks(self.store.config)} nhánh."
@@ -2228,7 +2273,13 @@ class AgentEngine:
                 coord_res = await self._ask_json(
                     role="coordinator",
                     system_prompt=COORDINATOR_SYSTEM_PROMPT,
-                    user_prompt=user_prompt + mem_hint + pb_hint + kr_hint,
+                    sections=[
+                        self._goal_section(user_prompt, ""),
+                        Section(MEMORY_TITLE, mem_hint, limit=900, floor=300, rank=2),
+                        Section("QUY TRÌNH ĐÃ HỌC (tham khảo):", pb_hint, limit=1500, floor=500, rank=3),
+                        Section("", kr_hint, floor=250, rank=1),
+                        self._session_section("Agent"),
+                    ],
                     emit=emit,
                 )
                 if not coord_res or self._stop_event.is_set():
@@ -2307,7 +2358,7 @@ class AgentEngine:
                         sub_hist: List[str] = []
                         res = await self._run_browser_cdp_loop(
                             session_id=session_id,
-                            user_prompt=st_goal + mem_hint,
+                            user_prompt=f"{st_goal}\n\n{MEMORY_TITLE}\n{mem_hint}" if mem_hint else st_goal,
                             plan=[st_goal],
                             autonomy_mode=autonomy_mode,
                             history_lines=sub_hist,
@@ -2316,7 +2367,7 @@ class AgentEngine:
                             agent_label=st_name,
                             max_steps_override=8,
                         )
-                        return f"[{st_name}]: {res.get('summary') or _format_history(sub_hist, 3)}"
+                        return f"[{st_name}]: {res.get('summary') or context_packer.history_block(sub_hist, 800)}"
                     except Exception as exc:
                         return f"[{st_name}]: Lỗi - {exc}"
                     finally:
@@ -2326,11 +2377,13 @@ class AgentEngine:
 
                 sub_results = await asyncio.gather(*[_run_subtask(i, st) for i, st in enumerate(subtasks)])
                 if not self._stop_event.is_set():
-                    synth = await self._call_with_quota_pause(
-                        role="coordinator",
-                        system_prompt="Tổng hợp ngắn gọn, rõ ràng kết quả từ các Sub-Agent bằng tiếng Việt.",
-                        user_prompt=f"Yêu cầu: {user_prompt}\n\nKết quả các nhánh:\n" + "\n".join(sub_results),
-                        emit=emit,
+                    synth = await self._ask_text(
+                        "Tổng hợp ngắn gọn, rõ ràng kết quả từ các Sub-Agent. Phần nào bị lỗi thì nói rõ.",
+                        [
+                            self._goal_section(user_prompt, "Yêu cầu:"),
+                            *[Section("Kết quả một nhánh:", r, floor=4000 // len(sub_results), rank=2, keep="ends") for r in sub_results],
+                        ],
+                        emit,
                     )
                     final_text = synth["text"] if synth else "\n".join(sub_results)
                     await self._push_agent_message(
@@ -2438,17 +2491,13 @@ class AgentEngine:
             )
             if generic_summary and history_lines and not self._stop_event.is_set():
                 try:
-                    synth_prompt = (
-                        f"Yêu cầu gốc của người dùng: {user_prompt}\n"
-                        f"Các bước và dữ liệu đã thu thập:\n"
-                        + _format_history(history_lines, 6)
-                        + "\n\nHãy tổng hợp đầy đủ, rõ ràng bằng tiếng Việt kết quả tốt nhất cho người dùng (viết trực tiếp, không trả JSON)."
-                    )
-                    synth = await self._call_with_quota_pause(
-                        role="coordinator",
-                        system_prompt="Bạn là trợ lý tổng hợp kết quả rõ ràng, súc tích bằng tiếng Việt.",
-                        user_prompt=synth_prompt,
-                        emit=emit,
+                    synth = await self._ask_text(
+                        "Tổng hợp đầy đủ, rõ ràng kết quả tốt nhất cho người dùng từ các bước đã chạy, viết trực tiếp.",
+                        [
+                            self._goal_section(user_prompt),
+                            self._history_section(history_lines, "Các bước và dữ liệu đã thu thập:", limit=5000),
+                        ],
+                        emit,
                     )
                     if synth and synth.get("text", "").strip():
                         final_summary = synth["text"].strip()
