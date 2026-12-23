@@ -4,10 +4,10 @@ import { api } from '../services/api';
 import { HOLD_MS, record } from './voice.mjs';
 
 /**
- * Nút gửi của giao diện Lumi: bấm để gửi, giữ để nói.
+ * Nút gửi của giao diện Lumi: mũi tên nằm giữa vòng Lumi (`ring`), bấm để gửi, giữ để nói.
  * Lời nói được đưa vào ô nhập cho người dùng xem lại, không tự gửi đi.
  */
-export default function SendButton({ running, onSend, onText, onState, onError }) {
+export default function SendButton({ ring, running, onSend, onText, onState, onError }) {
   const [state, setState] = useState(''); // '' | 'listening' | 'writing'
   const hold = useRef({ timer: 0, spoke: false, pressed: false, session: null });
 
@@ -104,7 +104,8 @@ export default function SendButton({ running, onSend, onText, onState, onError }
   const hint = running ? 'Dừng ngay' : state === 'listening' ? 'Thả nút khi nói xong' : state === 'writing' ? 'Đang chép lời nói' : 'Gửi lệnh (giữ nút hoặc giữ Ctrl + phím cách để nói)';
   return (
     <button type="button" className={`send-btn ${running ? 'stopping' : ''} ${state}`} onPointerDown={down} onPointerUp={up} onPointerCancel={() => { up(); hold.current.spoke = false; }} onContextMenu={(e) => e.preventDefault()} onClick={click} title={hint} aria-label={hint} data-testid="lumi-send">
-      {running ? <Square size={11} color="currentColor" fill="currentColor" /> : <ArrowUp size={16} color="currentColor" strokeWidth={2.8} />}
+      {ring}
+      {running ? <Square size={11} color="currentColor" fill="currentColor" /> : <ArrowUp size={15} color="currentColor" strokeWidth={2.6} />}
     </button>
   );
 }
