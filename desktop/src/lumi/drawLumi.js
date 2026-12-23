@@ -1,7 +1,7 @@
 import { faceItems, faceSway } from './faces.mjs';
 
 // Vẽ Lumi bằng Canvas 2D: vòng kính 5 lớp và đôi mắt. Mọi số đo theo khung thiết kế 260 đơn vị.
-// Bản Android (LumiRenderer.kt) và iPhone (LumiView.swift) dùng cùng công thức; sửa một nơi thì sửa cả ba.
+// Bản Android (LumiRenderer.kt) và iPhone (ios/Shared/LumiDrawing.swift) dùng cùng công thức; sửa một nơi thì sửa cả ba.
 const TAU = Math.PI * 2;
 const SEGMENTS = 104;
 /** Sóng cam lan ba lượt rồi thôi, để thẻ xong việc không nhấp nháy mãi. */
