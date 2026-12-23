@@ -115,6 +115,19 @@ Thời gian (`ts`, `timestamp`, `serverTime`) luôn là **epoch mili giây** (s�
 - Người dùng có thể dán chuỗi JSON này bằng tay thay cho quét.
 - Token chỉ đổi khi bấm "Tạo mã mới" trên PC; lúc đó mọi điện thoại đang kết nối bị đóng `4401`.
 
+### 2.1b. Nhập tay địa chỉ và mã PIN (khi không quét được QR)
+
+PC chỉ có mã PIN khi người dùng bấm **Tạo mã PIN** trong tab Kết nối điện thoại: 6 số, hết hạn sau 10 phút, dùng một lần, sai 5 lần thì bỏ. Điện thoại nhận địa chỉ `IP:cổng`, mở `wss://IP:(cổng+2)/mobile-bridge` rồi gửi gói đầu tiên:
+
+```json
+{"type":"pin_hello","payload":{"pin":"482910","deviceName":"SM-S918B"}}
+```
+
+PC trả `pin_ok` với `payload` đúng bằng nội dung mã QR ở 2.1 rồi đóng `1000`. Lỗi thì trả `auth_error {message}` rồi đóng `4401`; hiện nguyên `message` cho người dùng.
+
+- Lúc này điện thoại chưa biết `fp`, nên chấp nhận chứng chỉ bất kỳ **chỉ cho kết nối đổi PIN này**, và phải so `fp` nhận được với chứng chỉ vừa thấy: khác nhau thì bỏ kết quả. Mọi kết nối sau đó ghim `fp` như thường.
+- Qua cổng thường (`ws://`) PC luôn từ chối.
+
 ### 2.2. Tìm PC bằng UDP broadcast
 
 **Android → PC** (PR A#4, UDP tới cổng `port+1` của các địa chỉ: `255.255.255.255`, broadcast của mọi card mạng đang bật trên điện thoại, và `a.b.c.255` đoán từ từng IP trong QR):
@@ -631,12 +644,28 @@ Một gói lệnh dùng chung cho mọi máy nhận:
 | `queued` | máy đang bận, đã xếp hàng | |
 | `running` | đã bắt đầu | |
 | `approval` | đang chờ duyệt trên máy chạy; `message` là việc cần duyệt | |
+| `paused` | đang tạm dừng (chỉ PC gửi) | |
 | `done` | xong; `message` là câu trả lời cuối | ✅ |
 | `error` | lỗi hoặc bị dừng; `message` là lý do | ✅ |
 | `rejected` | không nhận lệnh (bận, tắt nhận lệnh, thiếu quyền) | ✅ |
 
 - `message` tối đa 4000 ký tự. Bỏ qua `state` lạ.
 - **Máy ra lệnh mất kết nối giữa chừng** (iPhone ra nền): PC giữ trạng thái **mới nhất** của từng lệnh trong 30 phút và gửi lại ngay sau `peer_list` khi máy đó nối lại. Có thể nhận trùng một trạng thái.
+
+**Tiến độ kèm theo (chỉ khi lệnh chạy trên PC, đều có thể vắng mặt):** `step` số bước đã làm, `action` tên bước vừa làm, `remaining` và `limit` số giây còn lại và số giây cho phép, `ask` mã câu hỏi khi `state` là `approval`, `control: true` nếu điều khiển từ xa được. PC gửi lại khi xong một bước hoặc đổi trạng thái, không gửi mỗi giây; máy nhận tự đếm lùi.
+
+### 7.5b. Điều khiển lệnh đang chạy trên PC: `cmd_control`
+
+```json
+{"type":"cmd_control","payload":{"cmdId":"c-1","action":"allow","ask":"3f2a9c1d"}}
+```
+
+`action`: `pause`, `resume`, `stop`, `allow` (cho phép một lần), `deny`. Quy tắc:
+
+- Chỉ nhận qua kết nối mã hóa, và chỉ cho lệnh do chính máy đó gửi.
+- `allow` và `deny` phải kèm đúng `ask` của câu hỏi đang chờ. Câu hỏi đã được trả lời hoặc PC đang hỏi việc khác thì bị từ chối.
+- Không có “luôn cho phép” từ xa; việc đó chỉ bật được trên PC.
+- Không làm được thì PC gửi `route_error` có `type: "cmd_control"`, `code`: `insecure`, `unsupported`, `gone`. Lệnh vẫn chạy bình thường, đừng coi là lệnh bị từ chối.
 
 ### 7.6. Danh sách Kĩ Năng: `skill_list_request`, `skill_list`
 

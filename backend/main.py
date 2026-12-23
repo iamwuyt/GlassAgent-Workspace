@@ -20,15 +20,21 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 
 from agent_engine import AgentEngine
+from run_pool import RunPool
 from computer_use import capture_screen_base64
 from folder_agent import export_result_file, inspect_folder
 from config_store import ConfigStore
 import daily_playbooks
 import key_roles
-from llm_providers import MultiProviderLLM, fetch_provider_models_detailed, test_api_connection
+from llm_providers import MultiProviderLLM, NoApiKeyError, fetch_provider_models_detailed, test_api_connection
 from mcp_manager import MCPManager
 import key_sync
+import lan_doctor
+import run_log
+import ai_problems
+import voice_input
 from mobile_bridge import OUTBOUND_TYPES, MobileBridge, StatusFn
+from mobile_hub import FINAL_STATES
 from scheduler import AgentScheduler
 import skill_sync
 
@@ -38,7 +44,7 @@ _NO_WINDOW: Dict[str, Any] = {"creationflags": 0x08000000} if os.name == "nt" el
 store = ConfigStore()
 llm = MultiProviderLLM(store)
 mcp_manager = MCPManager()
-engine = AgentEngine(store, llm, mcp_manager)
+engine = RunPool(lambda: AgentEngine(store, llm, mcp_manager))
 active_sockets: Set[WebSocket] = set()
 scheduler: Optional[AgentScheduler] = None
 mobile_bridge: Optional[MobileBridge] = None
@@ -147,6 +153,7 @@ async def lifespan(_app: FastAPI):
         key_export=lambda: key_sync.export_keys(store),
         key_import=lambda keys, device: key_sync.import_keys(store, keys, device),
         playbook_prompt=_mobile_playbook_prompt,
+        control_agent=_control_mobile_run,
     )
     try:
         await mobile_bridge.start()
@@ -277,6 +284,10 @@ class SettingsBody(BaseModel):
     kill_switch_hotkey: Optional[str] = None
     step_delay_ms: Optional[int] = None
     max_steps: Optional[int] = None
+    smart_stop_battery: Optional[bool] = None
+    smart_stop_network: Optional[bool] = None
+    smart_stop_captcha: Optional[bool] = None
+    smart_stop_target: Optional[bool] = None
     computer_use_priority: Optional[str] = None
     app_mode: Optional[str] = None
     ai_profile: Optional[str] = None
@@ -290,6 +301,11 @@ class SettingsBody(BaseModel):
     glass_prismatic_rim: Optional[bool] = None
     glass_always_on_top: Optional[bool] = None
     glass_sound: Optional[bool] = None
+    sound_timbre: Optional[str] = None
+    sound_volume: Optional[int] = None
+    music_volume: Optional[int] = None
+    intro_on_open: Optional[bool] = None
+    tour_done: Optional[bool] = None
     key_roles_enabled: Optional[bool] = None
     coordinator_key: Optional[str] = None
     coordinator_rpm: Optional[int] = None
@@ -299,6 +315,7 @@ class SettingsBody(BaseModel):
 
 class ApprovalBody(BaseModel):
     decision: str
+    session_id: Optional[str] = None
 
 
 class MCPServersBody(BaseModel):
@@ -895,13 +912,19 @@ async def update_session(session_id: str, body: UpdateSessionBody) -> Dict[str, 
 
 @app.post("/api/sessions/{session_id}/compact")
 async def compact_session(session_id: str) -> Dict[str, Any]:
-    result = await engine.compact_session(session_id, keep_recent=4)
+    result = await AgentEngine(store, llm, mcp_manager).compact_session(session_id, keep_recent=4)
     return {"ok": True, "result": result, "sessions": store.list_sessions()}
+
+
+@app.get("/api/sessions/{session_id}/log")
+async def session_log(session_id: str) -> Dict[str, Any]:
+    return {"entries": run_log.read(session_id)}
 
 
 @app.delete("/api/sessions/{session_id}")
 async def delete_session(session_id: str) -> Dict[str, Any]:
     store.delete_session(session_id)
+    run_log.delete(session_id)
     return {"ok": True, "sessions": store.list_sessions()}
 
 
@@ -984,15 +1007,32 @@ async def api_backup_import(body: BackupImportBody) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail=f"Không thể nhập sao lưu: {exc}")
 
 
+@app.post("/api/voice/transcribe")
+async def transcribe_voice(request: Request) -> Dict[str, Any]:
+    """Giữ nút gửi để nói. Thân yêu cầu là tệp WAV."""
+    wav = await request.body()
+    if len(wav) > voice_input.MAX_BYTES:
+        raise HTTPException(status_code=413, detail="Đoạn ghi âm quá dài, bạn nói ngắn hơn nhé.")
+    if not wav.startswith(b"RIFF"):
+        raise HTTPException(status_code=400, detail="Đoạn ghi âm không đọc được.")
+    try:
+        return await voice_input.transcribe(llm, wav)
+    except NoApiKeyError:
+        raise HTTPException(status_code=400, detail="Muốn nói thay gõ, bạn thêm một key Groq, OpenAI hoặc Gemini trong Cài đặt.")
+    except Exception as exc:
+        problem = ai_problems.describe(exc, store.config)
+        raise HTTPException(status_code=502, detail=f"Chưa đổi được giọng nói thành chữ: {problem['title'] if problem else str(exc)[:200]}.")
+
+
 @app.post("/api/agent/pause")
-async def pause_agent() -> Dict[str, Any]:
-    paused = await engine.pause(broadcast)
+async def pause_agent(session_id: Optional[str] = None) -> Dict[str, Any]:
+    paused = await engine.pause(broadcast, session_id)
     return {"ok": paused, "state": engine.get_state()}
 
 
 @app.post("/api/agent/stop")
-async def stop_agent() -> Dict[str, Any]:
-    await engine.stop("Đã dừng khẩn cấp qua phím tắt / nút Stop.")
+async def stop_agent(session_id: Optional[str] = None) -> Dict[str, Any]:
+    await engine.stop("Đã dừng khẩn cấp qua phím tắt / nút Stop.", session_id)
     return {"ok": True, "state": engine.get_state()}
 
 
@@ -1000,22 +1040,19 @@ async def stop_agent() -> Dict[str, Any]:
 async def approve_action(body: ApprovalBody) -> Dict[str, Any]:
     if body.decision not in ("allow_once", "allow_always", "deny"):
         raise HTTPException(status_code=400, detail="Decision không hợp lệ.")
-    engine.resolve_approval(body.decision)
+    engine.resolve_approval(body.decision, body.session_id)
     return {"ok": True}
 
 
 @app.post("/api/agent/resume")
-async def resume_agent() -> Dict[str, Any]:
-    if engine.status == "paused_user":
-        await engine.resume_user(broadcast)
-    else:
-        engine.resume_after_quota()
+async def resume_agent(session_id: Optional[str] = None) -> Dict[str, Any]:
+    await engine.resume(broadcast, session_id)
     return {"ok": True, "state": engine.get_state()}
 
 
 async def _start_agent_from_mobile(prompt: str, on_status: Optional[StatusFn] = None) -> Dict[str, Any]:
     """Lệnh giọng nói từ điện thoại -> chạy Agent trên PC trong một phiên mới."""
-    if engine.status != "idle":
+    if engine.busy_reason(None):
         return {"ok": False, "reason": "Agent trên PC đang bận"}
     session = store.create_session("Lệnh giọng nói từ điện thoại")
     emit = _report_run(session["id"], on_status) if on_status else broadcast
@@ -1028,11 +1065,12 @@ async def _start_agent_from_mobile(prompt: str, on_status: Optional[StatusFn] = 
 def _report_run(session_id: str, on_status: StatusFn) -> Callable[[Dict[str, Any]], Awaitable[None]]:
     """Emit của một lượt chạy: vẫn đẩy lên giao diện PC, đồng thời báo tiến độ cho máy đã ra lệnh."""
     state, answer, failed = "running", "", False
+    progress: Dict[str, Any] = {}
 
     async def emit(evt: Dict[str, Any]) -> None:
         nonlocal state, answer, failed
         await broadcast(evt)
-        kind, report = evt.get("type"), None
+        kind, report, ask = evt.get("type"), None, ""
         if kind == "agent_message":
             answer = str(evt.get("content") or "") or answer
         elif kind == "message_stream_end":
@@ -1040,24 +1078,54 @@ def _report_run(session_id: str, on_status: StatusFn) -> Callable[[Dict[str, Any
         elif kind == "error":
             failed, answer = True, str(evt.get("message") or answer)
         elif kind == "approval_required":
-            report = ("approval", str(evt.get("description") or "Cần duyệt một thao tác trên PC"))
+            report, ask = ("approval", str(evt.get("description") or "Cần duyệt một thao tác trên PC")), str(evt.get("request_id") or "")
         elif kind == "quota_paused":
-            report = ("approval", "PC hết lượt gọi API, cần thêm key hoặc bấm Tiếp tục trên PC")
+            report = ("approval", str((evt.get("problem") or {}).get("title") or "PC hết lượt gọi AI") + ", cần xử lý trên PC")
+        elif kind == "log_added":
+            step = next((e for e in reversed(evt.get("entries") or []) if e.get("kind") == "step" and e.get("tier") != "smart_stop"), None)
+            if step:
+                progress.update(step=step["n"], action=step["title"])
+                report = ("running", "")
+        elif kind == "timer_tick":
+            # Nhịp mỗi giây cũng cho biết PC vừa được tạm dừng, chạy tiếp hoặc duyệt ngay tại chỗ.
+            now, first = {"running": "running", "paused_user": "paused"}.get(str(evt.get("status"))), "remaining" not in progress
+            progress.update(remaining=evt.get("remaining_sec"), limit=max(progress.get("limit", 0), int(evt.get("remaining_sec") or 0)))
+            if now and (first or now != state):
+                report = (now, "")
+        elif kind == "status" and evt.get("guard"):
+            report = ("paused", str(evt.get("message") or ""))
         elif kind == "status" and evt.get("status") == "running" and state != "running":
             report = ("running", "")
         elif kind == "run_finished":
-            if engine.was_stopped:
+            if engine.was_stopped(session_id):
                 report = ("error", "Đã dừng trên PC." + (f" {answer}" if answer else ""))
             else:
                 report = ("error" if failed else "done", answer or "Đã xong")
         if report:
             state = report[0]
             try:
-                await on_status(*report)
+                await on_status(*report, **({} if report[0] in FINAL_STATES else {**progress, "ask": ask}))
             except Exception:
                 pass
 
     return emit
+
+
+async def _control_mobile_run(session_id: str, action: str) -> bool:
+    """Điện thoại điều khiển lệnh nó đã gửi. False nếu phiên không còn ở trạng thái làm được việc đó."""
+    status = next((r.get("status") for r in engine.get_state()["runs"] if r["session_id"] == session_id), "idle")
+    if action == "pause":
+        return await engine.pause(broadcast, session_id)
+    if action == "stop" and status != "idle":
+        await engine.stop("Đã dừng từ điện thoại.", session_id)
+        return True
+    if action == "resume" and status == "paused_user":
+        await engine.resume(broadcast, session_id)
+        return True
+    if action in ("allow", "deny") and status == "awaiting_approval":
+        engine.resolve_approval("allow_once" if action == "allow" else "deny", session_id)
+        return True
+    return False
 
 
 def _mobile_playbook_prompt(playbook_id: str) -> Optional[str]:
@@ -1142,6 +1210,31 @@ async def api_mobile_settings(body: MobileSettingsBody) -> Dict[str, Any]:
 @app.post("/api/mobile/token/regenerate")
 async def api_mobile_regenerate_token() -> Dict[str, Any]:
     return await _require_bridge().regenerate_token()
+
+
+@app.post("/api/mobile/pin")
+async def api_mobile_pin() -> Dict[str, Any]:
+    return _require_bridge().new_pin()
+
+
+@app.get("/api/mobile/doctor")
+async def api_mobile_doctor() -> Dict[str, Any]:
+    """Kiểm tra mạng và tường lửa Windows cho cổng của cầu nối."""
+    bridge = _require_bridge()
+    return await asyncio.to_thread(lan_doctor.check, bridge.port, bridge.pairing()["host"])
+
+
+@app.post("/api/mobile/doctor/open-port")
+async def api_mobile_open_port() -> Dict[str, Any]:
+    """Người dùng bấm nút mở cổng: Windows hỏi quyền quản trị rồi mới thêm quy tắc, chỉ cho mạng Riêng."""
+    bridge = _require_bridge()
+    if sys.platform != "win32":
+        raise HTTPException(status_code=400, detail="Chỉ cần mở cổng trên Windows.")
+    try:
+        await asyncio.to_thread(lan_doctor.open_port, bridge.port)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return await api_mobile_doctor()
 
 
 @app.post("/api/mobile/send")
@@ -1325,11 +1418,11 @@ async def ws_agent(websocket: WebSocket) -> None:
                     aspect_ratio=str(data.get("aspect_ratio") or "1:1"),
                 )
             elif msg_type == "stop":
-                await engine.stop("Người dùng bấm nút Dừng.")
+                await engine.stop("Người dùng bấm nút Dừng.", data.get("session_id"))
             elif msg_type == "approval":
-                engine.resolve_approval(str(data.get("decision", "deny")))
+                engine.resolve_approval(str(data.get("decision", "deny")), data.get("session_id"))
             elif msg_type == "resume_quota":
-                engine.resume_after_quota()
+                await engine.resume(broadcast)
     except WebSocketDisconnect:
         active_sockets.discard(websocket)
     except Exception:

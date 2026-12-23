@@ -31,7 +31,15 @@ BROADCAST = {"agent_dispatch", "clipboard_sync"}
 KEY_TYPES = {"key_sync_request", "key_sync"}
 
 FINAL_STATES = {"done", "error", "rejected"}
-CMD_STATES = FINAL_STATES | {"queued", "running", "approval"}
+CMD_STATES = FINAL_STATES | {"queued", "running", "approval", "paused"}
+# Tiến độ gửi kèm khi lệnh chạy trên PC: số bước đã làm, tên bước, giây còn lại, giây cho phép, mã câu hỏi duyệt, có điều khiển từ xa được không.
+CMD_EXTRA = ("step", "action", "remaining", "limit", "ask", "control")
+CMD_ACTIONS = {"pause", "resume", "stop", "allow", "deny"}
+CONTROL_ERRORS = {
+    "insecure": "Chỉ duyệt và dừng từ xa được khi kết nối đã mã hóa. Hãy quét lại mã QR trên PC.",
+    "unsupported": "PC không làm được thao tác này.",
+    "gone": "Việc này đã xong hoặc đã được trả lời trên PC.",
+}
 MAX_STATUS_CHARS = 4000
 MAX_CMD_ID = 64
 STATUS_KEEP_SEC = 30 * 60
@@ -138,6 +146,8 @@ class Hub:
         if not cid or state not in CMD_STATES:
             return
         clean = {"cmdId": cid, "state": state, "message": str(payload.get("message") or "")[:MAX_STATUS_CHARS]}
+        if runner is None:
+            clean.update({k: payload[k] for k in CMD_EXTRA if payload.get(k) not in (None, "")})
         key = (to, runner.id if runner else PC_ID, cid)
         self._kept.pop(key, None)
         self._kept[key] = _Kept(clean, (runner.id, runner.device_name) if runner else None)

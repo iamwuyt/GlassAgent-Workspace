@@ -23,9 +23,13 @@
 - **Đa Agent trao đổi trực tiếp:** Quan sát luồng phối hợp thời gian thực giữa **Agent Điều phối**, **Agent Vision (Computer Use)** và **Agent MCP** ngay trong đoạn chat.
 - **Chế độ Mini-Bar nổi (`Always-on-Top`):** Tự thu gọn hoặc bật tay trong **Cài đặt → An toàn & Mini-Bar** để không che Windows/Chrome, hiển thị đồng hồ đếm ngược, nút **Dừng** và duyệt lệnh 3 nút.
 - **Đa nhà cung cấp API & Chia vai Model:** Hỗ trợ **Google Gemini, Groq, Anthropic Claude, OpenAI**, nhiều API key xoay vòng tự động, tải danh sách model thật theo key, kiểm tra kết nối kèm độ trễ (ms) và tự tạm dừng khi hết quota để đổi key chạy tiếp.
+- **Giữ nút gửi để nói** (giao diện Lumi): lời nói được đổi thành chữ bằng key Groq, OpenAI hoặc Gemini của bạn và hiện trong ô nhập để xem lại.
+- **Icon ở khay hệ thống:** mở, ẩn, tạm dừng, dừng và thoát.
 - **An toàn tuyệt đối:**
   - **`Ctrl + Alt + K`**: Global Kill Switch dừng khẩn cấp toàn Windows.
   - **Giới hạn thời gian** đếm ngược tự dừng an toàn khi về `00:00`.
+  - **Tầng Đỏ:** chuyển tiền, OTP, mật khẩu, số thẻ và trang ngân hàng luôn bị khóa. Agent dừng lại để bạn tự làm rồi bấm Tiếp tục, kể cả ở chế độ Tự động.
+  - **Smart Stop:** tự tạm dừng khi pin dưới 20%, mất mạng, gặp Captcha hoặc đủ số bước (chọn trong Cài đặt).
   - **2 chế độ tự chủ:** *Tự động* hoặc *Xin duyệt* (*Cho phép lần này* / *Luôn luôn cho phép* / *Không cho phép*).
   - Dữ liệu cấu hình, API key và lịch sử chat lưu cục bộ tại `%APPDATA%\GlassAgent\`.
 

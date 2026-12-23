@@ -47,12 +47,18 @@ EXTRACT_SNAPSHOT_JS = r"""
   for (const el of ordered) {
     if (els.length >= MAX_ELS) break;
     const tag = el.tagName.toLowerCase();
-    const text = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('title') || el.value || '').replace(/\s+/g, ' ').trim();
+    // Mật khẩu trình duyệt điền sẵn không bao giờ được rời khỏi trang.
+    const secret = tag === 'input' && el.type === 'password';
+    const caption = (tag === 'input' || tag === 'textarea') && el.labels && el.labels[0] ? el.labels[0].innerText : '';
+    const text = (el.innerText || caption || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('title') || (secret ? '' : el.value) || '').replace(/\s+/g, ' ').trim();
     const href = tag === 'a' ? (el.href || '') : '';
     if (!text && tag !== 'input' && tag !== 'textarea') continue;
     el.setAttribute('data-ga-id', String(idCounter));
     const entry = { id: idCounter, tag, text: text.slice(0, 90) };
     if (tag === 'input') entry.inputType = el.type || 'text';
+    const kind = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/).pop();
+    if (secret) entry.field = 'password';
+    else if (kind) entry.field = kind;
     if (href && href.startsWith('http')) entry.href = href.slice(0, 140);
     els.push(entry);
     idCounter++;

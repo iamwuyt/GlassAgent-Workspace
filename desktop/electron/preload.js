@@ -6,7 +6,9 @@ contextBridge.exposeInMainWorld('glassElectron', {
   close: () => ipcRenderer.send('window-close'),
   setPillMode: (enabled, height = 112) =>
     ipcRenderer.send('set-pill-mode', { enabled, height }),
-  resizePill: (height) => ipcRenderer.send('resize-pill', height),
+  resizePill: (height, width) => ipcRenderer.send('resize-pill', height, width),
+  setTrayState: (state) => ipcRenderer.send('tray-state', state),
+  rememberSplash: (info) => ipcRenderer.send('remember-splash', info),
   triggerKillSwitch: () => ipcRenderer.send('trigger-kill-switch'),
   pickFolder: () => ipcRenderer.invoke('pick-folder'),
   openPath: (targetPath) => ipcRenderer.invoke('open-path', targetPath),

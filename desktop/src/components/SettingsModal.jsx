@@ -33,10 +33,14 @@ import { api } from '../services/api';
 import BackupRestoreCard from './BackupRestoreCard';
 import MobileBridgeCard from './MobileBridgeCard';
 import UpdateCard from './UpdateCard';
+import SafetyCard from './SafetyCard';
 import KeyRolesCard from './KeyRolesCard';
 import DailyPlaybooksCard from './DailyPlaybooksCard';
 import { effectiveMaterial, getSystemInfo, supportsSeeThroughGlass } from '../utils/system';
 import { LUMI_LOOKS, LUMI_WALLPAPERS, lumiSettings } from '../lumi/looks';
+import { sound } from '../lumi/sound';
+import SoundCard from '../lumi/SoundCard';
+import { LogList, SettingsTabs } from '../lumi/settingsTabs';
 
 const SKILL_CONVERTER_PROMPT = `Hãy đóng vai Kỹ sư chuyển đổi Skill cho GlassAgent (Windows 10/11 Desktop Agent).
 Dưới đây là Skill / Quy trình thao tác có sẵn từ AI khác (Claude in Chrome, Antigravity, hoặc hướng dẫn công việc của tôi).
@@ -102,6 +106,9 @@ export default function SettingsModal({
   onConfigChange,
   onMinimizeToPill,
   onRunPlaybook,
+  onReplayTour,
+  logSessions = [],
+  onOpenLog,
 }) {
   const [tab, setTab] = useState(initialTab);
   const [selectedProvider, setSelectedProvider] = useState('gemini');
@@ -318,6 +325,12 @@ export default function SettingsModal({
     }
   }
 
+  function pickLook(id) {
+    if (id === 'dark') sound.track('night');
+    sound.sfx('theme_switch');
+    handleSettingPatch({ lumi_look: id });
+  }
+
   async function handleRevokeAlways(actionType) {
     try {
       const res = await api.revokeAlwaysAllowed(actionType);
@@ -379,6 +392,7 @@ export default function SettingsModal({
   async function handleCopySkillPrompt() {
     try {
       await navigator.clipboard.writeText(SKILL_CONVERTER_PROMPT);
+      sound.sfx('copy_clip');
       setFeedback({ ok: true, text: 'Đã copy Prompt chuyển đổi Skill! Hãy dán kèm Skill AI cũ vào Claude/Gemini rồi dán JSON kết quả xuống dưới.' });
     } catch (err) {
       setFeedback({ ok: false, text: 'Không copy được: ' + err.message });
@@ -516,6 +530,7 @@ export default function SettingsModal({
         </div>
 
         <div className="settings-layout">
+          {lumiOn ? <SettingsTabs tab={tab} onPick={setTab} /> : (
           <aside className="settings-nav">
             <div className="settings-nav-group">Trí tuệ nhân tạo</div>
             <button className={`settings-nav-btn ${tab === 'keys' ? 'active' : ''}`} onClick={() => setTab('keys')}>
@@ -568,6 +583,7 @@ export default function SettingsModal({
               <span className="settings-nav-label"><Download size={14} /> Cập nhật</span>
             </button>
           </aside>
+          )}
 
           <div className="settings-pane">
             <div className="settings-pane-head">
@@ -585,6 +601,7 @@ export default function SettingsModal({
                 {tab === 'mobile' && 'Kết nối điện thoại'}
                 {tab === 'keyroles' && 'Chế độ Key API'}
                 {tab === 'update' && 'Cập nhật'}
+                {tab === 'logs' && 'Việc đã chạy'}
               </div>
               <div className="settings-pane-sub">
                 {tab === 'keys' && 'Kết nối nhà cung cấp AI, kiểm tra key và xem danh sách model sẵn có.'}
@@ -600,6 +617,7 @@ export default function SettingsModal({
                 {tab === 'mobile' && 'Quét mã QR bằng app GlassAgent Android để đồng bộ clipboard, Kĩ Năng và lệnh Agent qua Wi-Fi.'}
                 {tab === 'keyroles' && '1 key làm Điều phối cho mọi chế độ, 5 Sub-Agent chỉ được gọi khi cần. Đặt số lần gọi mỗi phút cho từng key.'}
                 {tab === 'update' && 'Tải bản mới nhất từ GitHub. Cập nhật xong, tắt và mở lại app là dùng bản mới.'}
+                {tab === 'logs' && 'Chọn một việc để xem lại từng bước Agent đã làm, đã hỏi và đã dừng.'}
               </div>
             </div>
 
@@ -1081,6 +1099,8 @@ export default function SettingsModal({
                 </div>
               </div>
 
+              <SafetyCard settings={config.settings} onChange={handleSettingPatch} />
+
               <div className="s-card">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 600, fontSize: 13 }}>
                   <Shield size={14} color="#34d399" /> Các lệnh đã chọn "Luôn luôn cho phép"
@@ -1226,10 +1246,11 @@ export default function SettingsModal({
               }}
             />
           )}
-          {tab === 'mobile' && <MobileBridgeCard playbooks={playbooks} onConfigChange={onConfigChange} />}
+          {tab === 'mobile' && <MobileBridgeCard playbooks={playbooks} onConfigChange={onConfigChange} lightInk={config.settings.theme_pack === 'lumi' ? lumi.lightInk : null} />}
 
           {tab === 'keyroles' && <KeyRolesCard config={config} onPatch={handleSettingPatch} />}
           {tab === 'update' && <UpdateCard />}
+          {tab === 'logs' && <LogList sessions={logSessions} onOpen={onOpenLog} />}
 
           {tab === 'mcp' && (
             <div className="s-card">
@@ -1818,7 +1839,7 @@ export default function SettingsModal({
                 <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 8 }}>Màu giao diện</div>
                 <div className="mode-choice-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
                   {LUMI_LOOKS.map((l) => (
-                    <button key={l.id} type="button" className={`mode-choice-card ${lumi.look === l.id ? 'active' : ''}`} onClick={() => handleSettingPatch({ lumi_look: l.id })}>
+                    <button key={l.id} type="button" className={`mode-choice-card ${lumi.look === l.id ? 'active' : ''}`} onClick={() => pickLook(l.id)}>
                       <div style={{ fontWeight: 600, fontSize: 12.5 }}>{l.name}</div>
                       <div style={{ fontSize: 11, color: 'rgb(var(--ink, 255 255 255) / .78)', marginTop: 2 }}>{l.desc}</div>
                     </button>
@@ -1922,6 +1943,7 @@ export default function SettingsModal({
                   />
                 </label>
 
+                {!lumiOn && (
                 <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', gap: 12 }}>
                   <span style={{ fontWeight: 500, fontSize: 13 }}>Âm thanh chạm pha lê</span>
                   <input
@@ -1930,7 +1952,20 @@ export default function SettingsModal({
                     onChange={(e) => handleSettingPatch({ glass_sound: e.target.checked })}
                   />
                 </label>
+                )}
               </div>
+
+              {lumiOn && <SoundCard settings={config.settings} onPatch={handleSettingPatch} />}
+
+              {lumiOn && (
+                <div className="role-card lumi-sound">
+                  <label className="lumi-sound-head">
+                    <span>Lumi chào khi mở app</span>
+                    <input type="checkbox" checked={config.settings?.intro_on_open !== false} onChange={(e) => handleSettingPatch({ intro_on_open: e.target.checked })} />
+                  </label>
+                  <button type="button" className="lumi-sound-more" onClick={onReplayTour}>Xem lại hướng dẫn 8 bước</button>
+                </div>
+              )}
 
               <div className="role-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, background: 'rgba(56, 189, 248, 0.12)', borderColor: 'rgba(125, 211, 252, 0.32)' }}>
                 <span style={{ fontWeight: 600, fontSize: 12.5 }}>Glass Lens · Ctrl + Shift + G</span>

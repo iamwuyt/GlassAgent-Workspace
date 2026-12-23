@@ -55,8 +55,7 @@ class AgentScheduler:
             self.snapshot_schedule(sch)
 
     def _is_engine_busy(self) -> bool:
-        st = self.engine.get_state() or {}
-        return st.get("status", "idle") != "idle" or bool(st.get("running"))
+        return bool(self.engine.busy_reason(None))
 
     async def _execute_schedule(self, sch: Dict[str, Any], extra_context: str = "") -> bool:
         if self._is_engine_busy():

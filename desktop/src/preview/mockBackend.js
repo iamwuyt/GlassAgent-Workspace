@@ -109,11 +109,16 @@ const db = {
     },
   ],
   gallery: [],
+  logs: {},
 };
 // ?theme=classic, ?look=dark, ?wallpaper=black: mở sẵn một bộ giao diện để xem hoặc chụp ảnh.
 for (const [param, key] of [['theme', 'theme_pack'], ['look', 'lumi_look'], ['wallpaper', 'lumi_wallpaper'], ['mode', 'app_mode']]) {
   if (params.get(param)) db.config.settings[key] = params.get(param);
 }
+
+// Bản xem thử vào thẳng màn hình chính; ?intro=1 và ?tour=1 để xem mở đầu và hướng dẫn.
+db.config.settings.intro_on_open = params.has('intro');
+db.config.settings.tour_done = !params.has('tour');
 
 function session(id) {
   return db.sessions.find((s) => s.id === id);
@@ -126,6 +131,19 @@ function ensureSession(id) {
   }
   return s;
 }
+function lanDoctor() {
+  const kind = params.get('lan');
+  const rule = 'netsh advfirewall firewall add rule name="GlassAgent LAN 3777" dir=in action=allow';
+  return {
+    supported: Boolean(kind),
+    port: 3777,
+    network: kind === 'public' ? 'public' : 'private',
+    network_name: 'Home_5G',
+    firewall: kind === 'firewall' && !db.lanFixed ? 'blocked' : 'open',
+    commands: [`${rule} protocol=TCP localport=3777,3779 profile=private`, `${rule} protocol=UDP localport=3778 profile=private`],
+  };
+}
+
 function pushMsg(sid, msg) {
   const s = ensureSession(sid);
   s.messages.push(msg);
@@ -189,6 +207,7 @@ const routes = [
     await sleep(500);
     const k = body.key_id && findKey(body.provider, body.key_id);
     if (k) Object.assign(k, { status: 'ok', last_latency_ms: 300 + Math.round(Math.random() * 400) });
+    if (body.api_key === 'sai') return { ok: false, status_hint: 'invalid', error: 'preview' };
     return { ok: true, latency_ms: k?.last_latency_ms || 420, message: 'Kết nối OK (preview)' };
   }],
   ['PUT', /^\/api\/roles$/, (_m, body) => {
@@ -299,23 +318,35 @@ const routes = [
   })],
   ['GET', /^\/api\/backup\/export/, () => ({ ok: true, data: { version: 1, config: db.config, sessions: db.sessions } })],
   ['POST', /^\/api\/backup\/import$/, () => ({ ok: true, imported: { sessions: 0 } })],
+  ['GET', /^\/api\/sessions\/([^/]+)\/log$/, (m) => ({ entries: db.logs[m[1]] || [] })],
   ['POST', /^\/api\/agent\/pause$/, () => ({ ok: true })],
-  ['POST', /^\/api\/agent\/stop$/, () => {
-    agent.stop('Người dùng bấm nút Dừng.');
+  ['POST', /^\/api\/agent\/stop$/, (_m, _b, u) => {
+    liveAgents(u.searchParams.get('session_id')).forEach((a) => a.stop('Người dùng bấm nút Dừng.'));
     return { ok: true };
   }],
   ['POST', /^\/api\/agent\/approval$/, (_m, body) => {
-    agent.resolveApproval(body.decision);
+    liveAgents(body.session_id).forEach((a) => a.resolveApproval(body.decision));
     return { ok: true };
   }],
-  ['POST', /^\/api\/agent\/resume$/, () => {
-    agent.resumeQuota();
+  ['POST', /^\/api\/agent\/resume$/, (_m, _b, u) => {
+    liveAgents(u.searchParams.get('session_id')).forEach((a) => a.resumeQuota());
     return { ok: true };
   }],
-  ['GET', /^\/api\/mobile\/status$/, () => ({ ...db.mobile, clients: db.mobile.clients.map((c) => ({ ...c, last_seen: nowSec() - 3 })) })],
+  ['GET', /^\/api\/mobile\/status$/, () => ({ ...db.mobile, clients: (params.get('lan') ? [] : db.mobile.clients).map((c) => ({ ...c, last_seen: nowSec() - 3 })) })],
   ['PUT', /^\/api\/mobile\/settings$/, (_m, body) => {
     db.mobile.settings = { ...db.mobile.settings, ...(body || {}) };
     return { ok: true, ...db.mobile };
+  }],
+  // ?lan=firewall | public để xem thẻ báo lỗi cầu nối
+  ['GET', /^\/api\/mobile\/doctor$/, () => lanDoctor()],
+  ['POST', /^\/api\/mobile\/doctor\/open-port$/, async () => {
+    await sleep(900);
+    db.lanFixed = true;
+    return lanDoctor();
+  }],
+  ['POST', /^\/api\/mobile\/pin$/, () => {
+    db.mobile.pin = { code: String(Math.floor(Math.random() * 1e6)).padStart(6, '0'), expires_at: nowSec() + 600 };
+    return db.mobile.pin;
   }],
   ['POST', /^\/api\/mobile\/token\/regenerate$/, () => {
     db.mobile.qr.token = uid() + uid();
@@ -440,7 +471,7 @@ class MockSocket {
       this.readyState = 1;
       sockets.add(this);
       this.onopen?.({});
-      this._deliver(JSON.stringify({ type: 'state_sync', state: { status: agent.status } }));
+      this._deliver(JSON.stringify({ type: 'state_sync', state: { runs: liveAgents().map((a) => ({ session_id: a.sid, status: a.status, chat_mode: a.mode })) } }));
     }, 150);
   }
   _deliver(raw) {
@@ -453,10 +484,7 @@ class MockSocket {
     } catch (_) {
       return;
     }
-    if (data.type === 'start_run') agent.start(data);
-    else if (data.type === 'stop') agent.stop('Người dùng bấm nút Dừng.');
-    else if (data.type === 'approval') agent.resolveApproval(data.decision);
-    else if (data.type === 'resume_quota') agent.resumeQuota();
+    if (data.type === 'start_run') agentFor(ensureSession(data.session_id).id).start(data);
   }
   close() {
     this.readyState = 3;
@@ -478,18 +506,22 @@ if (!USE_REAL_BACKEND) {
 }
 
 // ---------------------------------------------------------------- Agent giả (kịch bản)
-const agent = {
+const agentKind = {
   status: 'idle',
+  mode: 'agent',
   runId: 0,
   approvalResolver: null,
   quotaResolver: null,
 
+  emit(evt) {
+    emit({ session_id: this.sid, ...evt });
+  },
   stop(reason) {
     if (this.status === 'idle') return;
     this.runId += 1;
     this.approvalResolver?.('deny');
     this.status = 'idle';
-    emit({ type: 'run_finished', status: 'idle', message: reason });
+    this.emit({ type: 'run_finished', status: 'idle', message: reason });
   },
   resolveApproval(decision) {
     const r = this.approvalResolver;
@@ -504,7 +536,7 @@ const agent = {
 
   async start(data) {
     if (this.status !== 'idle') {
-      emit({ type: 'error', message: 'Agent đang chạy một tác vụ khác. Hãy dừng trước khi chạy mới.' });
+      this.emit({ type: 'error', busy: true, message: 'Phiên này đang chạy. Hãy dừng trước khi chạy mới.' });
       return;
     }
     const myRun = ++this.runId;
@@ -513,8 +545,10 @@ const agent = {
     const prompt = String(data.prompt || '');
     pushMsg(sid, { role: 'user', content: prompt, ts: Date.now() });
     const mode = data.chat_mode || 'agent';
+    this.mode = mode;
+    ensureSession(sid).mode = mode;
     this.status = 'running';
-    emit({
+    this.emit({
       type: 'run_started',
       session_id: sid,
       chat_mode: mode,
@@ -527,51 +561,85 @@ const agent = {
         await sleep(700);
         throw new Error('Lỗi giả lập: API trả về 500 (preview).');
       }
+      const failed = low.match(/#(quota|key|mang|ban|nokey)/)?.[1];
+      if (failed && mode === 'chat') {
+        await sleep(400);
+        const problem = this.problem(failed);
+        if (failed === 'ban' || failed === 'nokey') throw Object.assign(new Error(`${problem.title}. ${problem.body}`), { problem });
+        await this.pauseFor(problem);
+        if (!alive()) return;
+      }
       if (mode === 'chat') await this.chat(sid, prompt, data, alive);
       else if (mode === 'image_gen') await this.image(sid, prompt, alive);
       else if (mode === 'web_builder' || mode === 'code_studio') await this.code(sid, prompt, mode, alive);
       else await this.computerUse(sid, prompt, data, alive);
       if (!alive()) return;
       this.status = 'idle';
-      emit({ type: 'run_finished', status: 'idle', session_id: sid, message: 'Đã hoàn tất.' });
+      if (mode === 'agent') this.addLog({ kind: 'end', status: 'done' });
+      this.emit({ type: 'run_finished', status: 'idle', session_id: sid, message: 'Đã hoàn tất.' });
     } catch (e) {
       if (!alive()) return;
       this.status = 'idle';
-      emit({ type: 'error', message: e.message });
-      emit({ type: 'run_finished', status: 'error', error: true, session_id: sid, message: e.message });
+      if (e.problem) pushMsg(sid, { role: 'assistant', agent: 'coord', agentName: 'Điều phối', content: e.message, ts: Date.now() });
+      this.emit({ type: 'error', message: e.message, problem: e.problem });
+      this.emit({ type: 'run_finished', status: 'error', error: true, session_id: sid, message: e.message });
     }
+  },
+
+  // Cùng hình dạng với backend/ai_problems.py
+  problem(name) {
+    const gemini = { provider: 'gemini', label: 'Gemini', retry_at: null, auto_retry_at: null, backup: null };
+    return {
+      quota: { ...gemini, kind: 'quota', code: 'HTTP 429', title: 'Gemini đã hết lượt dùng', body: 'Lumi đã giữ nguyên cuộc trò chuyện. Bạn có thể đổi sang nguồn khác hoặc thêm một key mới.', retry_at: Date.now() + 8048000, backup: { provider: 'groq', label: 'Groq', model: 'openai/gpt-oss-120b' } },
+      key: { ...gemini, kind: 'auth', code: 'HTTP 401', title: 'Key Gemini không dùng được', body: 'Key có thể đã hết hạn, bị thu hồi hoặc dán thiếu ký tự. Dán key mới vào ô bên dưới rồi kiểm tra.' },
+      mang: { ...gemini, kind: 'network', code: 'Không có kết nối', title: 'Mất kết nối tới máy chủ AI', body: 'Lumi giữ nguyên việc đang làm và tự thử lại. Bạn nên kiểm tra Wi-Fi hoặc mạng dây.', auto_retry_at: Date.now() + 5000 },
+      ban: { ...gemini, kind: 'busy', code: 'HTTP 503', title: 'Gemini đang quá tải', body: 'Máy chủ của hãng đang bận, thường chỉ vài phút là hết. Tin nhắn của bạn vẫn còn trong ô nhập.' },
+      nokey: { ...gemini, provider: '', label: 'Nguồn AI', kind: 'no_key', code: '', title: 'Chưa có key AI nào đang bật', body: 'Dán một key vào ô bên dưới để bắt đầu. Groq và Gemini có gói miễn phí.' },
+    }[name];
+  },
+  async pauseFor(problem) {
+    this.status = 'paused_quota';
+    this.emit({ type: 'quota_paused', provider: problem.provider, message: `${problem.title}. ${problem.body}`, problem });
+    await new Promise((r) => {
+      this.quotaResolver = r;
+      if (problem.auto_retry_at) setTimeout(r, problem.auto_retry_at - Date.now());
+    });
+    this.status = 'running';
+    this.emit({ type: 'status', status: 'running', message: 'Đang thử lại với nguồn AI.', retrying: true });
+    await sleep(900);
+    this.emit({ type: 'ai_recovered' });
   },
 
   async stream(sid, base, text, alive) {
     const id = uid();
     const msg = { id, ts: Date.now(), content: '', streaming: true, ...base };
-    emit({ type: 'message_stream_start', session_id: sid, message: msg });
+    this.emit({ type: 'message_stream_start', session_id: sid, message: msg });
     const words = text.split(/(\s+)/);
     let acc = '';
     for (let i = 0; i < words.length; i += 3) {
       if (!alive()) {
-        emit({ type: 'message_stream_abort', session_id: sid, id });
+        this.emit({ type: 'message_stream_abort', session_id: sid, id });
         return;
       }
       const delta = words.slice(i, i + 3).join('');
       acc += delta;
-      emit({ type: 'message_stream_delta', session_id: sid, id, delta });
+      this.emit({ type: 'message_stream_delta', session_id: sid, id, delta });
       await sleep(45);
     }
-    emit({ type: 'message_stream_end', session_id: sid, message: { ...msg, content: acc, streaming: false } });
+    this.emit({ type: 'message_stream_end', session_id: sid, message: { ...msg, content: acc, streaming: false } });
   },
 
   async chat(sid, prompt, data, alive) {
     const role = db.config.model_roles.chat || {};
     if (data.chat_search) {
-      emit({ type: 'status', status: 'running', phase: 'searching', message: `Đang tìm kiếm Google: ${prompt.slice(0, 54)}...` });
+      this.emit({ type: 'status', status: 'running', phase: 'searching', message: `Đang tìm kiếm Google: ${prompt.slice(0, 54)}...` });
       await sleep(900);
     }
     if (data.chat_thinking) {
-      emit({ type: 'status', status: 'running', phase: 'thinking', message: 'Đang suy nghĩ...' });
+      this.emit({ type: 'status', status: 'running', phase: 'thinking', message: 'Đang suy nghĩ...' });
       await sleep(1100);
     }
-    emit({ type: 'status', status: 'running', phase: 'answering', message: 'Đang viết câu trả lời...' });
+    this.emit({ type: 'status', status: 'running', phase: 'answering', message: 'Đang viết câu trả lời...' });
     const answer =
       `Đây là câu trả lời **giả lập** cho: _"${prompt.slice(0, 80)}"_\n\n` +
       '- Giao diện chạy ở chế độ **Preview** trong trình duyệt\n' +
@@ -595,7 +663,7 @@ const agent = {
   },
 
   async image(sid, prompt, alive) {
-    emit({ type: 'status', status: 'running', phase: 'generating', message: 'AI đang vẽ ảnh...' });
+    this.emit({ type: 'status', status: 'running', phase: 'generating', message: 'AI đang vẽ ảnh...' });
     await sleep(1400);
     if (!alive()) return;
     const hue = Math.floor(Math.random() * 360);
@@ -603,7 +671,7 @@ const agent = {
     const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
     const filename = `preview_${Date.now()}.svg`;
     db.gallery.unshift({ filename, url: dataUrl, data_url: dataUrl, created_at: nowSec(), prompt });
-    emit({
+    this.emit({
       type: 'agent_message',
       session_id: sid,
       agent: 'image',
@@ -618,7 +686,7 @@ const agent = {
 
   async code(sid, prompt, mode, alive) {
     const isWeb = mode === 'web_builder';
-    emit({ type: 'status', status: 'running', phase: 'coding', message: isWeb ? 'Đang dựng giao diện web...' : 'Đang viết code...' });
+    this.emit({ type: 'status', status: 'running', phase: 'coding', message: isWeb ? 'Đang dựng giao diện web...' : 'Đang viết code...' });
     const code = isWeb
       ? `<!doctype html>\n<html><head><meta charset="utf-8"><style>body{font-family:sans-serif;display:grid;place-items:center;height:100vh;margin:0;background:linear-gradient(135deg,#6ee7f9,#a78bfa)}.card{background:#fff9;padding:32px 40px;border-radius:24px;backdrop-filter:blur(12px)}</style></head>\n<body><div class="card"><h1>Preview Web</h1><p>${prompt.slice(0, 60).replace(/</g, '&lt;')}</p><button onclick="this.textContent='Đã bấm!'">Bấm thử</button></div></body></html>`
       : `def xin_chao(ten: str) -> str:\n    return f"Xin chào {ten}!"\n\nprint(xin_chao("Quýt"))\n`;
@@ -640,7 +708,7 @@ const agent = {
     const s = session(sid);
     const last = s.messages[s.messages.length - 1];
     if (last) last.artifact = artifact;
-    emit({
+    this.emit({
       type: 'agent_message',
       session_id: sid,
       agent: 'coder',
@@ -653,59 +721,74 @@ const agent = {
     });
   },
 
+  // Cùng hình dạng với backend/run_log.py
+  addLog(entry) {
+    const all = (db.logs[this.sid] ||= []);
+    const e = { ts: Date.now(), ...entry };
+    if (e.kind === 'step') e.n = all.length - all.map((x) => x.kind).lastIndexOf('run');
+    all.push(e);
+    this.emit({ type: 'log_added', entries: [e] });
+  },
+
   async computerUse(sid, prompt, data, alive) {
+    this.addLog({ kind: 'run', title: prompt });
     const keysOn = db.config.settings.key_roles_enabled;
     const say = (agentKey, agentName, content, extra = {}) =>
-      emit({ type: 'agent_message', session_id: sid, agent: agentKey, agentName, target: extra.target || '', model: extra.model || 'gemini-2.5-flash', indent: Boolean(extra.indent), content, ts: Date.now() });
+      this.emit({ type: 'agent_message', session_id: sid, agent: agentKey, agentName, target: extra.target || '', model: extra.model || 'gemini-2.5-flash', indent: Boolean(extra.indent), content, ts: Date.now() });
 
-    emit({ type: 'status', status: 'running', message: 'Điều phối đang tự lập quy trình...' });
+    this.emit({ type: 'status', status: 'running', message: 'Điều phối đang tự lập quy trình...' });
     await sleep(800);
     if (!alive()) return;
     say('coord', 'Điều phối', `Kế hoạch cho: "${prompt.slice(0, 70)}"\n1. Mở Chrome\n2. Tìm thông tin\n3. Tổng hợp kết quả`, {
       target: keysOn ? 'Sub-Agent (key Gemini phụ)' : 'Sub-Agent',
     });
-    emit({ type: 'plan_created', minimize_to_pill: db.config.settings.auto_minimize_to_pill, steps: 3 });
+    this.emit({ type: 'plan_created', minimize_to_pill: db.config.settings.auto_minimize_to_pill, steps: 3 });
 
     const steps = [
-      { msg: 'Bước 1: Chrome CDP đang đọc DOM...', action: { type: 'cdp_goto', url: 'https://www.google.com' }, desc: 'Mở trang google.com' },
-      { msg: 'Bước 2: Gõ từ khoá tìm kiếm', action: { type: 'cdp_type', element_id: 5, text: prompt.slice(0, 40), press_enter: true }, desc: `Gõ "${prompt.slice(0, 40)}" và Enter` },
-      { msg: 'Bước 3: Vision đang quan sát màn hình...', action: { type: 'cdp_read' }, desc: 'Đọc kết quả trên trang' },
+      { msg: 'Bước 1: Chrome CDP đang đọc DOM...', action: { type: 'cdp_goto', url: 'https://www.google.com' }, desc: 'Mở trang google.com', log: 'Mở trang tìm kiếm trên Chrome', detail: { url: 'https://www.google.com' } },
+      { msg: 'Bước 2: Gõ từ khoá tìm kiếm', action: { type: 'cdp_type', element_id: 5, text: prompt.slice(0, 40), press_enter: true }, desc: `Gõ "${prompt.slice(0, 40)}" và Enter`, log: `Nhập văn bản vào ô #5 (${prompt.slice(0, 40).length} ký tự)`, detail: { element_id: 5 } },
+      { msg: 'Bước 3: Vision đang quan sát màn hình...', action: { type: 'cdp_read' }, desc: 'Đọc kết quả trên trang', log: 'Đọc nội dung trang kết quả', detail: { x: 0.482, y: 0.317 } },
     ];
     let remaining = data.time_limit_sec || 300;
     for (let i = 0; i < steps.length; i += 1) {
       if (!alive()) return;
       const st = steps[i];
-      emit({ type: 'status', status: 'running', phase: i === 2 ? 'vision' : 'cdp', message: st.msg });
+      this.emit({ type: 'status', status: 'running', phase: i === 2 ? 'vision' : 'cdp', message: st.msg });
       remaining -= 4;
-      emit({ type: 'timer_tick', remaining_sec: remaining, status: 'running' });
+      this.emit({ type: 'timer_tick', remaining_sec: remaining, status: 'running' });
       if (i === 1 && /#quota/i.test(prompt)) {
-        this.status = 'paused_quota';
-        emit({ type: 'quota_paused', provider: 'gemini', message: 'Hết quota GEMINI (preview). Bấm Tiếp tục để giả lập đã đổi key.' });
-        await new Promise((r) => (this.quotaResolver = r));
+        await this.pauseFor(this.problem('quota'));
         if (!alive()) return;
-        this.status = 'running';
-        emit({ type: 'status', status: 'running', message: 'Đã tiếp tục phiên với API key mới.' });
       }
       const needApproval = (data.autonomy_mode || db.config.settings.autonomy_mode) === 'approve_each' && i === 1;
       if (needApproval) {
         this.status = 'waiting_approval';
-        emit({ type: 'approval_required', step: i + 1, action: st.action, description: st.desc });
+        this.emit({ type: 'approval_required', step: i + 1, action: st.action, description: st.desc });
         const decision = await new Promise((r) => (this.approvalResolver = r));
         if (!alive()) return;
         this.status = 'running';
         if (decision === 'deny') {
+          this.addLog({ kind: 'step', tier: 'orange', status: 'denied', ms: 0, title: st.log, detail: st.detail });
           say('coord', 'Điều phối', 'Bạn đã từ chối bước này — dừng tác vụ.');
           return;
         }
       }
       await sleep(1100);
       if (!alive()) return;
+      this.addLog({ kind: 'step', tier: needApproval ? 'orange' : 'green', status: 'ok', ms: 1100, title: st.log, detail: st.detail, thought: st.desc, result: 'Trang đã phản hồi.' });
       say('sub', `Sub-Agent ${keysOn ? '· Gemini phụ' : ''}`.trim(), `✓ ${st.desc}`, { indent: true });
     }
     await sleep(500);
     say('coord', 'Điều phối', `Hoàn tất tác vụ (preview). Kết quả: đã tìm thấy 3 nguồn liên quan tới "${prompt.slice(0, 40)}".`, { target: 'Bạn' });
   },
 };
+
+const agents = new Map();
+const agentFor = (sid) => {
+  if (!agents.has(sid)) agents.set(sid, Object.assign(Object.create(agentKind), { sid }));
+  return agents.get(sid);
+};
+const liveAgents = (sid) => [...agents.values()].filter((a) => a.status !== 'idle' && (!sid || a.sid === sid));
 
 // ---------------------------------------------------------------- API cho thanh công cụ preview
 export const previewControls = {
@@ -726,7 +809,8 @@ export const previewControls = {
   },
   phoneVoice() {
     emit({ type: 'mobile_voice', device: 'Pixel 8 (demo)', transcript: 'Mở Chrome và tìm thời tiết Hà Nội', started: { ok: true } });
-    agent.start({ prompt: '[Lệnh giọng nói từ điện thoại] Mở Chrome và tìm thời tiết Hà Nội', chat_mode: 'agent', session_id: db.sessions[0]?.id });
+    const sid = ensureSession(db.sessions[0]?.id).id;
+    agentFor(sid).start({ prompt: '[Lệnh giọng nói từ điện thoại] Mở Chrome và tìm thời tiết Hà Nội', chat_mode: 'agent', session_id: sid });
   },
   resetData() {
     window.location.reload();

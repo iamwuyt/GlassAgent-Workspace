@@ -2,6 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Minimize2, Pause, Play, Plus, Square } from 'lucide-react';
 import Lumi from './Lumi';
 import { LUMI_SUGGESTIONS, useGreeting } from './looks';
+import { sound } from './sound';
+
+/** Chạm vào Lumi: mỗi lần một phản ứng khác nhau. */
+const POKES = [['wink', 'wink_pop', 900], ['smile', 'giggle_trill', 1400], ['happy', 'shy_blush', 1100], ['smile', 'pet_purr', 2000]];
 
 /** Nền của giao diện Lumi: màu trơn, chuyển màu hoặc video. */
 export function LumiBackdrop({ wallpaper, mediaUrls, fallbackVideo }) {
@@ -95,11 +99,17 @@ export function LumiPlusMenu({ groups }) {
   );
 }
 
-export function LumiHome({ name, seed, mode, light, mood, onSuggest }) {
+export function LumiHome({ name, seed, mode, light, mood, onSuggest, onPoke }) {
   const greeting = useGreeting(name, seed);
+  const pokes = useRef(0);
+  function poke() {
+    const [face, tone, ms] = POKES[pokes.current++ % POKES.length];
+    onPoke(face, ms);
+    sound.sfx(tone);
+  }
   return (
     <div className="lumi-home no-drag">
-      <div className="lumi-float"><Lumi size={150} light={light} mood={mood} follow /></div>
+      <button type="button" className="lumi-float" onClick={poke} aria-label="Chạm vào Lumi" data-testid="lumi-poke"><Lumi size={150} light={light} mood={mood} follow /></button>
       <h1 className="lumi-greeting">{greeting}</h1>
       <div className="lumi-suggest">
         {(LUMI_SUGGESTIONS[mode] || LUMI_SUGGESTIONS.chat).map(([label, text]) => (
@@ -111,15 +121,16 @@ export function LumiHome({ name, seed, mode, light, mood, onSuggest }) {
 }
 
 /** Lumi nổi bên phải khi Agent chạy: thanh trạng thái, vòng Lumi và đồng hồ nằm dưới, ngoài vòng. */
-export function LumiDock({ mood, light, label, detail, time, paused, canPause, onPause, onResume, onStop, onMinimize }) {
+export function LumiDock({ mood, light, label, detail, time, paused, held, canPause, onPause, onResume, onStop, onMinimize }) {
   return (
-    <div className="lumi-dock no-drag">
+    <div className={`lumi-dock no-drag ${held ? 'held' : ''}`}>
       <div className="lumi-dock-bar" role="status">
         <div className="lumi-dock-text">
           <strong>{label}</strong>
           {detail && <span title={detail}>{detail}</span>}
         </div>
-        {canPause && (
+        {held && <button type="button" className="go" onClick={onResume}>Tiếp tục</button>}
+        {canPause && !held && (
           <button type="button" onClick={paused ? onResume : onPause} title={paused ? 'Tiếp tục' : 'Tạm dừng'} aria-label={paused ? 'Tiếp tục' : 'Tạm dừng'}>
             {paused ? <Play size={13} /> : <Pause size={13} />}
           </button>

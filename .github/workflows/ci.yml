@@ -39,7 +39,7 @@ jobs:
         env:
           PYTHONUTF8: "1"
         run: |
-          pip install pytest
+          pip install pytest tzdata  # Windows khong co san du lieu mui gio de doi chieu
           python -m pytest -q tests
 
   desktop:

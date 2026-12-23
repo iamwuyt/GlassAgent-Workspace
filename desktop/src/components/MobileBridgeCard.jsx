@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Smartphone, RefreshCw, Copy, Send, Clipboard, KeyRound, Camera, BookOpen } from 'lucide-react';
 import { api } from '../services/api';
 import MobileFilesCard from './MobileFilesCard';
+import LanDoctorCard from './LanDoctorCard';
 
 const rowStyle = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13 };
 const hintStyle = { fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .74)', lineHeight: 1.45 };
@@ -37,7 +38,7 @@ function DeviceSelect({ clients, value, onChange, all }) {
   );
 }
 
-export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
+export default function MobileBridgeCard({ playbooks = [], onConfigChange, lightInk = null }) {
   const [st, setSt] = useState(null);
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
@@ -113,6 +114,16 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
     }
   }
 
+  async function newPin() {
+    try {
+      const pin = await api.mobileNewPin();
+      setSt((prev) => ({ ...prev, pin }));
+      setErr('');
+    } catch (e) {
+      setErr(e.message);
+    }
+  }
+
   async function regenerate() {
     try {
       setSt(await api.regenerateMobileToken());
@@ -182,6 +193,7 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
 
   return (
     <>
+      {st.running && <LanDoctorCard port={st.port} clients={clients} lightInk={lightInk} />}
       <div className="s-card">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 600, fontSize: 13 }}>
@@ -241,6 +253,24 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange }) {
                 Lần đầu bật, Windows có thể hỏi quyền tường lửa cho GlassAgent: chọn <b>Cho phép trên mạng riêng (Private)</b>.
               </div>
             </div>
+          </div>
+        )}
+        {st.running && st.host && st.tls_port !== null && (
+          <div className="pin-row" data-testid="pin-row">
+            {st.pin ? (
+              <>
+                <div>
+                  <span style={hintStyle}>Trên điện thoại, mở Kết nối PC, chọn <b>Nhập địa chỉ</b> rồi gõ:</span>
+                  <div className="pin-values"><b>{st.host}:{st.port}</b><b data-testid="pin-code">{st.pin.code.slice(0, 3)}-{st.pin.code.slice(3)}</b></div>
+                </div>
+                <span style={hintStyle}>Mã dùng một lần, hết hạn lúc {new Date(st.pin.expires_at * 1000).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}.</span>
+              </>
+            ) : (
+              <>
+                <span style={hintStyle}>Camera không quét được mã QR?</span>
+                <button className="mini-btn" onClick={newPin}><KeyRound size={12} /> Tạo mã PIN để nhập tay</button>
+              </>
+            )}
           </div>
         )}
         {st.running && !st.host && (

@@ -21,6 +21,7 @@ import {
   Settings,
   Bot,
   MessageCircle,
+  ListChecks,
   Globe,
   Brain,
   Layout,
@@ -41,11 +42,19 @@ import ThemeBackdrop from './components/ThemeBackdrop';
 import { initGlassMotion } from './utils/glassMotion';
 import { effectiveMaterial } from './utils/system';
 import Lumi from './lumi/Lumi';
+import SendButton from './lumi/SendButton';
 import { LumiBackdrop, LumiDock, LumiHome, LumiModeMenu, LumiPlusMenu } from './lumi/LumiParts';
+import Intro, { nextIntro } from './lumi/Intro';
+import ProblemCard from './lumi/ProblemCard';
+import LogPanel from './lumi/LogPanel';
+import { IDLE, desktopRunId, finished, isLive, reduceRun, sessionMode, syncRuns } from './runs.mjs';
+import Tour from './lumi/Tour';
 import { lumiSettings } from './lumi/looks';
+import { sound, soundOptions } from './lumi/sound';
 import SettingsModal from './components/SettingsModal';
 import FloatingMiniBar from './components/FloatingMiniBar';
-import ChatSidebar from './components/ChatSidebar';
+import LumiMiniBar from './lumi/LumiMiniBar';
+import ChatSidebar, { ago } from './components/ChatSidebar';
 import AtMentionMenu from './components/AtMentionMenu';
 import MarkdownView from './components/MarkdownView';
 import CanvasPanel from './components/CanvasPanel';
@@ -164,11 +173,11 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const [prompt, setPrompt] = useState('');
+  const [voiceState, setVoiceState] = useState(''); // giữ nút gửi để nói: '' | 'listening' | 'writing'
   const [chatMode, setChatMode] = useState('agent');
   const [headlineIdx, setHeadlineIdx] = useState(() => pickRandomHeadlineIdx(-1));
   const [chatSearch, setChatSearch] = useState(false);
   const [chatThinking, setChatThinking] = useState(false);
-  const [activeRunMode, setActiveRunMode] = useState('agent');
   const [activeArtifact, setActiveArtifact] = useState(null);
   const [attachedFile, setAttachedFile] = useState(null);
   const [refImages, setRefImages] = useState([]);
@@ -181,15 +190,16 @@ export default function App() {
   const [timePresetIdx, setTimePresetIdx] = useState(0);
   const [wsConnected, setWsConnected] = useState(false);
 
-  const [agentStatus, setAgentStatus] = useState('idle');
-  const [statusText, setStatusText] = useState('');
-  const [miniSteps, setMiniSteps] = useState([]);
-  const [activePhase, setActivePhase] = useState('');
-  const [phaseStartTs, setPhaseStartTs] = useState(0);
+  // Mỗi phiên một trạng thái chạy riêng, xem runs.mjs. runsRef luôn mới nhất để đọc trong hàm nhận sự kiện.
+  const [runs, setRuns] = useState({});
+  const runsRef = useRef({});
+  const activeIdRef = useRef(null);
+  const sessionsRef = useRef([]);
   const [phaseElapsedSec, setPhaseElapsedSec] = useState(0);
-  const [remainingSec, setRemainingSec] = useState(300);
-  const [pendingApproval, setPendingApproval] = useState(null);
-  const [quotaInfo, setQuotaInfo] = useState(null);
+  const [log, setLog] = useState(null); // nhật ký đang mở: { sid, entries }, entries là null khi đang tải
+  const [trash, setTrash] = useState(null); // phiên vừa bấm xóa, còn hoàn tác được
+  const isLumiRef = useRef(true);
+  const lastSentRef = useRef({});
 
   const [pillMode, setPillMode] = useState(false);
   const [pillTransition, setPillTransition] = useState('');
@@ -201,6 +211,8 @@ export default function App() {
   const [capturingScreen, setCapturingScreen] = useState(false);
   const [themeSwitching, setThemeSwitching] = useState(false);
   const [lumiFlash, setLumiFlash] = useState(null);
+  const [intro, setIntro] = useState(null);
+  const [touring, setTouring] = useState(false);
   const [themeMediaUrls, setThemeMediaUrls] = useState({});
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [galleryImages, setGalleryImages] = useState([]);
@@ -215,25 +227,83 @@ export default function App() {
   const fileInputRef = useRef(null);
   const composerRef = useRef(null);
   const lumiFlashTimerRef = useRef(null);
-  const runBrokenRef = useRef(false); // lượt chạy vừa bị dừng hoặc gặp lỗi
+  const phonesRef = useRef(0);
   const refInputRef = useRef(null);
   const classicVidRef = useRef(null);
   const dragDepthRef = useRef(0);
   const toastTimerRef = useRef(null);
   const pillModeRef = useRef(false);
   const pillAnimTimerRef = useRef(null);
-  const runStartTsRef = useRef(0);
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) || null;
   const messages = activeSession?.messages || [];
   const hasMessages = messages.length > 0;
-  const isRunning = agentStatus === 'running' || agentStatus === 'waiting_approval' || agentStatus === 'paused_quota' || agentStatus === 'paused_user';
+  activeIdRef.current = activeSessionId;
+  sessionsRef.current = sessions;
+
+  // Thanh Mini-Bar nổi luôn nói về việc đang điều khiển máy tính, cửa sổ chính nói về phiên đang mở.
+  const runId = (pillMode && desktopRunId(runs)) || activeSessionId;
+  const run = runs[runId] || IDLE;
+  const { status: agentStatus, mode: activeRunMode, text: statusText, phase: activePhase, phaseTs: phaseStartTs, approval: pendingApproval, quota: quotaInfo, problem } = run;
+  const isRunning = isLive(run);
+
+  function setRun(sid, next) {
+    if (!sid) return;
+    runsRef.current = { ...runsRef.current, [sid]: next };
+    setRuns(runsRef.current);
+  }
+  const patchRun = (sid, patch) => setRun(sid, { ...(runsRef.current[sid] || IDLE), ...patch });
+  /** Sau khi chờ backend: lượt chạy có thể đã xong trong lúc chờ, khi đó giữ nguyên. */
+  const patchLive = (sid, patch) => { if (isLive(runsRef.current[sid])) patchRun(sid, patch); };
+  const titleOf = (sid) => sessionsRef.current.find((s) => s.id === sid)?.title || 'Một phiên khác';
+
+  function openSession(sid) {
+    activeIdRef.current = sid;
+    setActiveSessionId(sid);
+    if (runsRef.current[sid]?.unseen) patchRun(sid, { unseen: false });
+  }
+
+  /** Danh sách từ backend; phiên đang chạy giữ bản trên màn hình vì câu trả lời viết dở chưa được lưu. */
+  function takeSessions(list) {
+    setSessions((prev) => (list || []).map((s) => (isLive(runsRef.current[s.id]) && prev.find((x) => x.id === s.id)) || s));
+  }
+
+  /** Bỏ dấu "đang viết" của những tin còn dở khi lượt chạy đã kết thúc. */
+  function settleMessages(ids) {
+    setSessions((prev) => prev.map((s) => (
+      !ids.includes(s.id) || !(s.messages || []).some((m) => m.streaming) ? s : {
+        ...s,
+        messages: s.messages
+          .filter((m) => !(m.streaming && !String(m.content || '').trim()))
+          .map((m) => (m.streaming ? { ...m, streaming: false } : m)),
+      }
+    )));
+  }
 
   /** Nét mặt thoáng qua của Lumi, ví dụ cười khi xong việc. */
   function flashLumi(mood, ms) {
     setLumiFlash(mood);
     clearTimeout(lumiFlashTimerRef.current);
     lumiFlashTimerRef.current = setTimeout(() => setLumiFlash(null), ms);
+  }
+
+  /** Tiếng báo xong: việc càng dài thì đoạn kết càng dài. */
+  function playFinished(done) {
+    const sec = done.startTs ? (Date.now() - done.startTs) / 1000 : 0;
+    if (done.mode !== 'agent') {
+      sound.sfx('done');
+      return;
+    }
+    sound.stopMusic();
+    if (sec < 60) sound.sfx('done');
+    else if (sec < 300) sound.sfx('celebrate_long');
+    else sound.track('sunset');
+  }
+
+  /** Tiếng của giao diện Lumi; giao diện gốc vẫn dùng tiếng chạm pha lê như trước (bỏ trống `freq` là im lặng). */
+  function cue(id, freq, dur) {
+    if (isLumi) sound.sfx(id);
+    else if (freq) playCrystalSound(glassSound, freq, dur);
   }
 
   function showToast(text) {
@@ -311,6 +381,13 @@ export default function App() {
   useEffect(() => {
     const sock = createAgentSocket(
       (evt) => {
+        const runSid = evt.session_id;
+        const before = runsRef.current[runSid] || IDLE;
+        const here = runSid === activeIdRef.current;
+        if (runSid && !evt.busy) {
+          const next = reduceRun(before, evt, Date.now());
+          if (next !== before) setRun(runSid, next);
+        }
         if (evt.type === 'agent_message') {
           const sid = evt.session_id;
           appendMessageToSession(sid, {
@@ -327,13 +404,12 @@ export default function App() {
             generated_image: evt.generated_image || null,
             ts: evt.ts || Date.now(),
           });
-          if (evt.artifact) {
+          if (evt.artifact && here) {
             setActiveArtifact(evt.artifact);
           }
           if (evt.generated_image) {
             refreshGallery();
           }
-          setStatusText(`${evt.agentName || 'Agent'}: ${(evt.content || '').slice(0, 64)}`);
         } else if (evt.type === 'message_stream_start' && evt.message) {
           const sid = evt.session_id;
           setSessions((prev) =>
@@ -390,116 +466,59 @@ export default function App() {
               };
             })
           );
-          if (evt.message.artifact) {
+          if (evt.message.artifact && here) {
             setActiveArtifact(evt.message.artifact);
           }
-          setStatusText(`${evt.message.agentName || 'Lumi'}: ${(evt.message.content || '').slice(0, 64)}`);
         } else if (evt.type === 'plan_created') {
           if (evt.minimize_to_pill && !pillModeRef.current) {
             togglePillMode(true);
           }
         } else if (evt.type === 'run_started') {
           const runMode = evt.chat_mode || 'agent';
-          setAgentStatus('running');
-          runBrokenRef.current = false;
-          setActiveRunMode(runMode);
+          if (runMode === 'agent') sound.track('cyber');
           if (runMode === 'agent' && evt.auto_minimize_to_pill !== false && !pillModeRef.current) {
             togglePillMode(true);
           }
-          setActivePhase('');
-          const nowTs = Date.now();
-          runStartTsRef.current = nowTs;
-          setPhaseStartTs(nowTs);
-          setPhaseElapsedSec(0);
-          setRemainingSec(evt.time_limit_sec || 300);
-          setPendingApproval(null);
-          setQuotaInfo(null);
-          setStatusText('Agent đang bắt đầu...');
-          setMiniSteps([
-            {
-              id: `step-${nowTs}`,
-              title: 'Bước 1 · Khởi tạo tác vụ',
-              stamp: '00.00',
-              desc: 'Đang phân tích yêu cầu và chuẩn bị công cụ thực thi.',
-              done: false,
-            },
-          ]);
+          if (!sessionsRef.current.some((s) => s.id === runSid)) {
+            // Điện thoại hoặc lịch vừa mở một phiên mới; đang ở màn hình chính thì mở luôn cho thấy tiến độ.
+            api.listSessions().then((r) => {
+              takeSessions(r.sessions);
+              if (!activeIdRef.current) openSession(runSid);
+            }).catch(() => {});
+          }
+        } else if (evt.type === 'log_added') {
+          setLog((cur) => (cur?.sid === runSid && cur.entries ? { ...cur, entries: [...cur.entries, ...evt.entries] } : cur));
         } else if (evt.type === 'timer_tick') {
-          setRemainingSec(evt.remaining_sec ?? 0);
-        } else if (evt.type === 'status') {
-          if (evt.status) setAgentStatus(evt.status);
-          if (evt.message) {
-            setStatusText(evt.message);
-            const elapsedSec = runStartTsRef.current ? Math.max(0, Math.floor((Date.now() - runStartTsRef.current) / 1000)) : 0;
-            const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
-            const ss = String(elapsedSec % 60).padStart(2, '0');
-            const cleanMsg = String(evt.message || '').trim();
-            if (cleanMsg) {
-              setMiniSteps((prev) => {
-                const last = prev[prev.length - 1];
-                if (last && last.desc === cleanMsg) return prev;
-                const nextIdx = prev.length + 1;
-                const phaseLabel = evt.phase ? `Bước ${nextIdx} · ${evt.phase}` : `Bước ${nextIdx} · Đang xử lý`;
-                const marked = prev.map((item) => ({ ...item, done: true }));
-                return [
-                  ...marked.slice(-5),
-                  {
-                    id: `step-${Date.now()}-${nextIdx}`,
-                    title: phaseLabel,
-                    stamp: `${mm}.${ss}`,
-                    desc: cleanMsg.slice(0, 120),
-                    done: false,
-                  },
-                ];
-              });
-            }
-          }
-          if (evt.phase) {
-            setActivePhase(evt.phase);
-            setPhaseStartTs(Date.now());
-            setPhaseElapsedSec(0);
-          }
+          if (evt.remaining_sec > 0 && evt.remaining_sec <= 5) sound.sfx('timer_tick');
+        } else if (evt.type === 'status' && evt.guard) {
+          sound.sfx(evt.guard.kind === 'red' ? 'red' : 'pause');
+          if (!here && !pillModeRef.current) showToast(`“${titleOf(runSid)}”: ${evt.guard.title}.`);
         } else if (evt.type === 'approval_required') {
-          setAgentStatus('waiting_approval');
-          setPendingApproval({
-            step: evt.step,
-            action: evt.action,
-            description: evt.description,
-          });
-          setStatusText(`Xin duyệt: ${evt.description}`);
+          sound.sfx('ask');
+          if (!here && !pillModeRef.current) showToast(`“${titleOf(runSid)}” đang chờ bạn duyệt.`);
         } else if (evt.type === 'quota_paused') {
-          setAgentStatus('paused_quota');
-          setQuotaInfo({ provider: evt.provider, message: evt.message });
-          setStatusText(`Tạm dừng do hết quota ${String(evt.provider || '').toUpperCase()}`);
-          showToast(evt.message || 'Hết quota API — hãy đổi key trong Cài đặt.');
+          if (!before.problem?.retrying) sound.sfx('pause');
+          if (!isLumiRef.current || !evt.problem) showToast(evt.message || 'Hết quota API — hãy đổi key trong Cài đặt.');
+          else if (!here && !before.problem?.retrying) showToast(`“${titleOf(runSid)}”: ${evt.problem.title}.`);
+        } else if (evt.type === 'ai_recovered') {
+          if (here) flashLumi('smile', 1600);
         } else if (evt.type === 'run_finished') {
-          setAgentStatus('idle');
-          if (!runBrokenRef.current && !evt.error) flashLumi('done', 3000);
-          runBrokenRef.current = false;
-          setActivePhase('');
-          setPhaseStartTs(0);
-          setPhaseElapsedSec(0);
-          setPendingApproval(null);
-          setQuotaInfo(null);
-          setStatusText(evt.message || 'Đã hoàn tất.');
-          setMiniSteps((prev) => prev.map((item) => ({ ...item, done: true })));
-          setSessions((prev) =>
-            prev.map((s) =>
-              (s.messages || []).some((m) => m.streaming)
-                ? {
-                    ...s,
-                    messages: (s.messages || [])
-                      .filter((m) => !(m.streaming && !String(m.content || '').trim()))
-                      .map((m) => (m.streaming ? { ...m, streaming: false } : m)),
-                  }
-                : s
-            )
-          );
+          if (!before.broken && !evt.error) {
+            if (here) flashLumi('done', 3000);
+            else {
+              patchRun(runSid, { unseen: true });
+              showToast(`Đã xong: “${titleOf(runSid)}”.`);
+            }
+            playFinished(before);
+          } else if (before.mode === 'agent') {
+            sound.stopMusic();
+          }
+          settleMessages([runSid]);
           const finishedWithIssue = Boolean(evt.error || evt.status === 'error');
-          if (pillModeRef.current && !finishedWithIssue) {
+          if (pillModeRef.current && before.mode === 'agent' && !finishedWithIssue) {
             togglePillMode(false);
           }
-          api.listSessions().then((r) => setSessions(r.sessions || [])).catch(() => {});
+          api.listSessions().then((r) => takeSessions(r.sessions)).catch(() => {});
         } else if (evt.type === 'theme_media_cached' && evt.key && evt.local_path) {
           setThemeMediaUrls((prev) => ({
             ...prev,
@@ -507,41 +526,27 @@ export default function App() {
           }));
         } else if (typeof evt.type === 'string' && evt.type.startsWith('mobile_')) {
           window.dispatchEvent(new CustomEvent('glass-mobile', { detail: evt }));
+          if (evt.type === 'mobile_status') {
+            const phones = (evt.clients || []).length;
+            if (phones > phonesRef.current) sound.sfx('lan_sync');
+            phonesRef.current = phones;
+          }
         } else if (evt.type === 'state_sync' && evt.state) {
           // Kết nối lại với backend (vd. backend vừa khởi động lại): đồng bộ trạng thái để nút Gửi/Dừng không bị kẹt
-          const st = evt.state;
-          if (!st.running) {
-            setAgentStatus((prev) => (prev === 'idle' ? prev : 'idle'));
-            setPendingApproval(null);
-            setSessions((prev) =>
-              prev.map((s) =>
-                (s.messages || []).some((m) => m.streaming)
-                  ? { ...s, messages: (s.messages || []).map((m) => (m.streaming ? { ...m, streaming: false } : m)) }
-                  : s
-              )
-            );
-          } else if (st.status) {
-            setAgentStatus(st.status);
-            if (typeof st.remaining_sec === 'number') setRemainingSec(st.remaining_sec);
-          }
+          const wasLive = Object.keys(runsRef.current).filter((id) => isLive(runsRef.current[id]));
+          runsRef.current = syncRuns(runsRef.current, evt.state.runs);
+          setRuns(runsRef.current);
+          settleMessages(wasLive.filter((id) => !isLive(runsRef.current[id])));
         } else if (evt.type === 'error' && evt.busy) {
           // Bị từ chối vì đang có tác vụ khác chạy: chỉ báo, không đổi trạng thái của tác vụ đang chạy
           showToast(evt.message || 'Agent đang chạy một tác vụ khác.');
         } else if (evt.type === 'error') {
-          runBrokenRef.current = true;
-          setAgentStatus('idle');
-          setActivePhase('');
-          setPhaseStartTs(0);
-          setPhaseElapsedSec(0);
-          setSessions((prev) =>
-            prev.map((s) => ({
-              ...s,
-              messages: (s.messages || [])
-                .filter((m) => !(m.streaming && !String(m.content || '').trim()))
-                .map((m) => (m.streaming ? { ...m, streaming: false } : m)),
-            }))
-          );
-          showToast(evt.message || 'Đã xảy ra lỗi.');
+          if (before.mode === 'agent') sound.stopMusic();
+          sound.sfx('confused_tilt');
+          settleMessages([runSid]);
+          // Tin chưa được trả lời thì trả lại ô nhập để không phải gõ lại.
+          if (evt.problem && here) setPrompt((cur) => cur || lastSentRef.current[runSid] || '');
+          if (!isLumiRef.current || !evt.problem || !here) showToast(evt.message || 'Đã xảy ra lỗi.');
         }
       },
       (connected) => setWsConnected(connected)
@@ -552,9 +557,8 @@ export default function App() {
 
   useEffect(() => {
     const unsubscribe = window.glassElectron?.onGlobalKillSwitch?.(() => {
-      setAgentStatus('idle');
-      setPendingApproval(null);
-      setQuotaInfo(null);
+      runsRef.current = Object.fromEntries(Object.entries(runsRef.current).map(([id, x]) => [id, isLive(x) ? { ...finished(x), broken: true } : x]));
+      setRuns(runsRef.current);
       showToast('Đã kích hoạt dừng khẩn cấp (Ctrl+Alt+K).');
     });
     return () => {
@@ -611,10 +615,9 @@ export default function App() {
   }
 
   async function handleNewChat() {
-    setActiveSessionId(null);
+    cue('wake_tap');
+    openSession(null);
     setHeadlineIdx((prev) => pickRandomHeadlineIdx(prev));
-    setPendingApproval(null);
-    setQuotaInfo(null);
     setPrompt('');
     setAttachedFile(null);
     setSelectedFolder(null);
@@ -690,7 +693,7 @@ export default function App() {
   async function handleTogglePinSession(sessionId, pinned) {
     try {
       const res = await api.updateSession(sessionId, { pinned });
-      if (res?.sessions) setSessions(res.sessions);
+      if (res?.sessions) takeSessions(res.sessions);
       showToast(pinned ? 'Đã ghim cuộc trò chuyện lên đầu.' : 'Đã bỏ ghim cuộc trò chuyện.');
     } catch (err) {
       showToast(`Không thể cập nhật ghim: ${err.message}`);
@@ -700,17 +703,47 @@ export default function App() {
   async function handleRenameSession(sessionId, title) {
     try {
       const res = await api.updateSession(sessionId, { title });
-      if (res?.sessions) setSessions(res.sessions);
+      if (res?.sessions) takeSessions(res.sessions);
       showToast('Đã đổi tên cuộc trò chuyện.');
     } catch (err) {
       showToast(`Không thể đổi tên: ${err.message}`);
     }
   }
 
+  async function openLog(sid = activeSessionId) {
+    setLog({ sid, entries: null });
+    try {
+      const { entries } = await api.getRunLog(sid);
+      setLog((cur) => (cur?.sid === sid ? { sid, entries } : cur));
+    } catch (err) {
+      setLog(null);
+      showToast(err.message);
+    }
+  }
+
+  function exportLog() {
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ title: titleOf(log.sid), entries: log.entries }, null, 2)], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `nhat-ky-agent-${log.sid}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function copyLogSummary(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('Đã sao chép tóm tắt nhật ký.');
+    } catch (_) {
+      showToast('Chưa sao chép được, bạn thử lại nhé.');
+    }
+  }
+
   async function handlePauseAgent() {
     try {
-      await api.pauseAgent();
-      setAgentStatus('paused_user');
+      await api.pauseAgent(runId);
+      patchLive(runId, { status: 'paused_user' });
+      cue('pause');
       showToast('Đã tạm dừng Agent — bấm Tiếp tục khi bạn sẵn sàng.');
     } catch (err) {
       showToast(`Không thể tạm dừng: ${err.message}`);
@@ -719,34 +752,51 @@ export default function App() {
 
   async function handleResumeUserAgent() {
     try {
-      await api.resumeQuota();
-      setAgentStatus('running');
+      await api.resumeRun(runId);
+      patchLive(runId, { status: 'running' });
       flashLumi('resume', 850);
+      cue('resume');
       showToast('Đã tiếp tục chạy Agent.');
     } catch (err) {
       showToast(`Không thể tiếp tục: ${err.message}`);
     }
   }
 
-  async function handleDeleteSession(e, sessionId) {
+  /** Xóa không hỏi lại: phiên ẩn ngay và còn 5 giây để hoàn tác, hết giờ mới xóa thật. */
+  function handleDeleteSession(e, sessionId) {
     e.stopPropagation();
+    if (isLive(runsRef.current[sessionId])) {
+      showToast('Phiên này đang chạy. Hãy dừng trước khi xóa.');
+      return;
+    }
+    if (trash) dropSession(trash);
+    if (activeSessionId === sessionId) openSession(null);
+    const item = { id: sessionId, title: titleOf(sessionId) };
+    item.timer = setTimeout(() => dropSession(item), 5000);
+    setTrash(item);
+  }
+
+  async function dropSession(item) {
+    clearTimeout(item.timer);
     try {
-      const res = await api.deleteSession(sessionId);
-      setSessions(res.sessions || []);
-      if (activeSessionId === sessionId) {
-        setActiveSessionId(null);
-      }
-      showToast('Đã xóa cuộc trò chuyện.');
+      const res = await api.deleteSession(item.id);
+      takeSessions(res.sessions);
     } catch (err) {
       showToast(err.message);
     }
+    setTrash((cur) => (cur?.id === item.id ? null : cur));
+  }
+
+  function undoDelete() {
+    clearTimeout(trash.timer);
+    setTrash(null);
+    openSession(trash.id);
   }
 
   async function handleCycleTime() {
     const nextIdx = (timePresetIdx + 1) % TIME_PRESETS.length;
     setTimePresetIdx(nextIdx);
     const sec = TIME_PRESETS[nextIdx].sec;
-    setRemainingSec(sec);
     if (config) {
       try {
         const res = await api.updateSettings({ default_time_limit_sec: sec });
@@ -761,6 +811,7 @@ export default function App() {
     try {
       const res = await api.updateSettings({ autonomy_mode: nextMode });
       setConfig(res.config);
+      cue(nextMode === 'approve_each' ? 'shield_pulse' : 'blink');
     } catch (err) {
       showToast(err.message);
     }
@@ -771,8 +822,8 @@ export default function App() {
       showToast('Kĩ Năng điện thoại chỉ chạy trên điện thoại.');
       return;
     }
-    if (isRunning) {
-      showToast('Agent đang chạy một tác vụ khác.');
+    if (desktopRunId(runs)) {
+      showToast('Agent đang điều khiển máy tính cho một việc khác.');
       return;
     }
     if (!wsConnected) {
@@ -790,7 +841,7 @@ export default function App() {
       const created = await api.createSession(pb.title.slice(0, 48));
       const sid = created.session.id;
       setSessions((prev) => [created.session, ...prev]);
-      setActiveSessionId(sid);
+      openSession(sid);
       appendMessageToSession(sid, { role: 'user', content: fullPrompt, ts: Date.now() });
 
       const timeLimitSec = TIME_PRESETS[timePresetIdx]?.sec || 300;
@@ -1013,6 +1064,7 @@ export default function App() {
       const realPath = window.glassElectron?.getPathForFile?.(f) || f.path || '';
       if (realPath) {
         setAttachedFile({ name: f.name, path: realPath });
+        cue('file_drop');
         showToast(`Đã đính kèm ảnh: ${f.name}`);
       } else {
         setChatMode('image_gen');
@@ -1024,6 +1076,7 @@ export default function App() {
     const f = files[0];
     const realPath = window.glassElectron?.getPathForFile?.(f) || f.path || '';
     setAttachedFile({ name: f.name, path: realPath });
+    cue('file_drop');
     showToast(`Đã đính kèm tệp: ${f.name}`);
   }
 
@@ -1048,7 +1101,7 @@ export default function App() {
       showToast('Đang nén ngữ cảnh cuộc trò chuyện...');
       try {
         const res = await api.compactSession(activeSessionId);
-        if (res?.sessions) setSessions(res.sessions);
+        if (res?.sessions) takeSessions(res.sessions);
         const r = res?.result || {};
         if (r.compacted) {
           showToast(`Đã nén từ ${r.before_count} xuống còn ${r.after_count} tin nhắn.`);
@@ -1077,19 +1130,26 @@ export default function App() {
       ? `${text}\n\n[Tệp đính kèm: ${attachedFile.name}${attachedFile.path ? ` | ${attachedFile.path}` : ''}]`
       : text;
 
+    if (chatMode === 'agent' && desktopRunId(runs)) {
+      showToast('Agent đang điều khiển máy tính cho một việc khác. Bạn vẫn dùng được Chat, Tạo ảnh và Code Web trong lúc chờ.');
+      return;
+    }
+
     let sid = activeSessionId;
     if (!sid) {
       try {
         const created = await api.createSession(text.slice(0, 48));
         sid = created.session.id;
         setSessions((prev) => [created.session, ...prev]);
-        setActiveSessionId(sid);
+        openSession(sid);
       } catch (err) {
         showToast(err.message);
         return;
       }
     }
 
+    lastSentRef.current[sid] = text;
+    patchRun(sid, { problem: null });
     const sentRefs = chatMode === 'image_gen' ? refImages : [];
     appendMessageToSession(sid, {
       role: 'user',
@@ -1119,7 +1179,7 @@ export default function App() {
       aspect_ratio: imageAspect,
     });
 
-    if (ok) playCrystalSound(glassSound, 1260, 0.11);
+    if (ok) cue('step', 1260, 0.11);
     if (!ok) {
       showToast('Không gửi được lệnh qua WebSocket.');
       return;
@@ -1129,23 +1189,19 @@ export default function App() {
   }
 
   async function handleStop() {
-    runBrokenRef.current = true;
-    window.glassElectron?.triggerKillSwitch?.();
+    if (activeRunMode === 'agent') sound.stopMusic();
+    cue('reject_cancel');
+    patchRun(runId, { ...finished(run), problem: null, broken: true });
     try {
-      await api.stopAgent();
+      await api.stopAgent(runId);
     } catch (_) {}
-    setAgentStatus('idle');
-    setActivePhase('');
-    setPhaseStartTs(0);
-    setPhaseElapsedSec(0);
-    setPendingApproval(null);
-    setQuotaInfo(null);
   }
 
   async function handleApprovalDecision(decision) {
     try {
-      await api.sendApproval(decision);
-      setPendingApproval(null);
+      await api.sendApproval(decision, runId);
+      cue(decision === 'deny' ? 'reject_cancel' : 'approve_ok');
+      patchLive(runId, { approval: null, status: 'running' });
       if (decision === 'allow_always') {
         const fresh = await api.getConfig();
         setConfig(fresh);
@@ -1157,13 +1213,44 @@ export default function App() {
 
   async function handleResumeQuota() {
     try {
-      await api.resumeQuota();
-      setQuotaInfo(null);
-      setAgentStatus('running');
+      await api.resumeRun();
+      patchLive(runId, { quota: null, status: 'running' });
+      cue('resume');
       showToast('Đang tiếp tục phiên làm việc...');
     } catch (err) {
       showToast(err.message);
     }
+  }
+
+  async function handleSwitchSource() {
+    try {
+      const res = await api.updateSettings({ auto_rotate_until_done: true });
+      setConfig(res.config);
+      await handleResumeQuota();
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  /** Dán key ngay trên thẻ báo lỗi: kiểm tra trước, key dùng được mới lưu. Trả về lời báo lỗi, hoặc '' khi xong. */
+  async function handleProblemKey(provider, apiKey) {
+    const check = await api.testConnection(provider, null, apiKey);
+    if (!check?.ok) {
+      if (check?.status_hint === 'busy') return 'Chưa kiểm tra được vì mạng hoặc máy chủ của hãng đang bận. Bạn thử lại sau ít giây.';
+      return check?.status_hint === 'quota_exceeded'
+        ? 'Key này đúng nhưng cũng đã hết lượt dùng.'
+        : 'Key này chưa dùng được. Bạn kiểm tra lại xem đã chép đủ ký tự và chọn đúng hãng chưa.';
+    }
+    await api.addKey(provider, 'Key thêm khi báo lỗi', apiKey);
+    // Phải bật tự đổi nguồn thì key vừa thêm mới được dùng tới.
+    const res = await api.updateSettings({ auto_rotate_until_done: true });
+    setConfig(res.config);
+    if (problem?.paused) await handleResumeQuota();
+    else {
+      patchRun(runId, { problem: null });
+      showToast('Key dùng được. Bạn bấm Gửi để thử lại.');
+    }
+    return '';
   }
 
   function handleComposerMove(e) {
@@ -1204,9 +1291,15 @@ export default function App() {
   })();
   const isFullAuto = config?.settings?.autonomy_mode === 'full_auto';
   const isProMode = config?.settings?.app_mode === 'pro';
-  const themePack = config?.settings?.theme_pack || 'lumi';
+  // Cài đặt nằm ở backend nên đến sau khung hình đầu; nhớ giao diện lần trước để không nháy sai màu.
+  const [lastLook] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('glass.lastLook')) || {}; } catch { return {}; }
+  });
+  const lookSettings = config?.settings || lastLook;
+  const themePack = lookSettings.theme_pack || 'lumi';
   const isLumi = themePack === 'lumi';
-  const lumi = lumiSettings(config?.settings);
+  isLumiRef.current = isLumi;
+  const lumi = lumiSettings(lookSettings);
   // Giao diện Lumi có hình nền riêng nên cửa sổ luôn đặc, không dùng chất liệu kính của bản cũ.
   const glassMaterial = isLumi ? 'video' : effectiveMaterial(config?.settings?.glass_material);
   // below ~70% the whole window (text included) fades into the desktop behind it
@@ -1215,10 +1308,67 @@ export default function App() {
   const glassPrismaticRim = config?.settings?.glass_prismatic_rim !== false;
   const glassAlwaysOnTop = Boolean(config?.settings?.glass_always_on_top);
   const glassSound = config?.settings?.glass_sound !== false;
+  const soundReady = Boolean(config);
+  const soundOpts = JSON.stringify(soundOptions(config?.settings, isLumi));
+
+  useEffect(() => {
+    if (soundReady) sound.configure(JSON.parse(soundOpts));
+  }, [soundReady, soundOpts]);
+
+  useEffect(() => {
+    if (!soundReady || !isLumi) return;
+    const first = nextIntro(config.settings?.intro_on_open !== false);
+    if (first) setIntro(first);
+    else {
+      sound.sfx('boot');
+      setTouring(!config.settings?.tour_done);
+    }
+    // Chỉ xét một lần khi mở app, đổi giao diện hay cài đặt sau đó không chiếu lại.
+  }, [soundReady]);
+
+  // Có việc chạy (ví dụ điện thoại ra lệnh) thì nhường chỗ ngay để thấy tiến độ và yêu cầu duyệt.
+  const anyRunning = Object.values(runs).some(isLive);
+  useEffect(() => {
+    if (!anyRunning) return;
+    setIntro(null);
+    setTouring(false);
+  }, [anyRunning]);
+
+  function closeIntro() {
+    setIntro(null);
+    if (!config?.settings?.tour_done) setTouring(true);
+  }
+
+  async function closeTour() {
+    setTouring(false);
+    flashLumi('smile', 2000);
+    if (config?.settings?.tour_done) return;
+    try {
+      const res = await api.updateSettings({ tour_done: true });
+      if (res?.config) setConfig(res.config);
+    } catch (_) {}
+  }
+
+  // Câu hỏi phải nghĩ lâu thì đệm một đoạn nhạc ngắn, đúng một lần.
+  const thinkingLong = agentStatus === 'running' && activeRunMode !== 'agent';
+  useEffect(() => {
+    if (!thinkingLong) return undefined;
+    const t = setTimeout(() => sound.track('focus'), 6000);
+    return () => clearTimeout(t);
+  }, [thinkingLong]);
 
   useEffect(() => {
     window.glassElectron?.setWindowOpacity?.(glassOpacity / 100);
   }, [glassOpacity]);
+
+  const splashName = String(config?.settings?.user_name || '').trim();
+  useEffect(() => {
+    // Màn chào hiện trước khi giao diện chạy nên màu và tên phải nhớ từ lần trước.
+    if (!config) return;
+    const kept = Object.entries(config.settings || {}).filter(([k]) => k === 'theme_pack' || k.startsWith('lumi_'));
+    try { localStorage.setItem('glass.lastLook', JSON.stringify(Object.fromEntries(kept))); } catch { /* không lưu được thì chỉ nháy màu */ }
+    window.glassElectron?.rememberSplash?.({ lumi: isLumi, look: lumi.look, name: splashName });
+  }, [Boolean(config), isLumi, lumi.look, lumi.wallpaper, splashName]);
 
   useEffect(() => {
     window.glassElectron?.setAlwaysOnTop?.(glassAlwaysOnTop);
@@ -1259,13 +1409,13 @@ export default function App() {
 
   useEffect(() => {
     const unsub = window.glassElectron?.onOpenGlassLens?.(() => {
-      playCrystalSound(glassSound, 1460, 0.12);
+      cue('glass_slide', 1460, 0.12);
       setLensOpen(true);
     });
     return () => {
       if (typeof unsub === 'function') unsub();
     };
-  }, [glassSound]);
+  }, [glassSound, isLumi]);
 
   async function handleTogglePinTop() {
     if (!config) return;
@@ -1273,7 +1423,7 @@ export default function App() {
     try {
       const res = await api.updateSettings({ glass_always_on_top: next });
       setConfig(res.config);
-      playCrystalSound(glassSound, next ? 1380 : 980, 0.1);
+      cue(next ? 'gaze_lock' : 'blink', next ? 1380 : 980, 0.1);
       showToast(next ? 'Đã ghim GlassAgent luôn nổi trên cùng.' : 'Đã tắt ghim nổi.');
     } catch (err) {
       showToast(err.message);
@@ -1292,7 +1442,7 @@ export default function App() {
         showToast(cap?.error || 'Không chụp được màn hình phía sau.');
         return;
       }
-      playCrystalSound(glassSound, 1520, 0.14);
+      cue('file_drop', 1520, 0.14);
       const fileObj = { name: cap.name, path: cap.path };
       const q = (customPrompt || lensPrompt || '').trim() || 'Hãy nhìn ảnh màn hình phía sau này, tóm tắt nội dung chính và hỗ trợ mình xử lý.';
       setLensPrompt('');
@@ -1307,7 +1457,7 @@ export default function App() {
         const created = await api.createSession(q.slice(0, 48));
         sid = created.session.id;
         setSessions((prev) => [created.session, ...prev]);
-        setActiveSessionId(sid);
+        openSession(sid);
       }
       const fullPrompt = `${q}
 
@@ -1344,13 +1494,48 @@ export default function App() {
     }
   }, [isProMode, chatMode]);
 
+  const lumiMood = pendingApproval ? 'ask'
+    : problem ? (problem.retrying ? 'think' : problem.kind === 'auth' ? 'red_lock' : 'ask')
+    : run.guard ? (run.guard.kind === 'red' ? 'red_lock' : 'freeze')
+    : voiceState ? 'voice'
+    : agentStatus === 'paused_user' || agentStatus === 'paused_quota' ? 'pause'
+      : lumiFlash || (isRunning && activeRunMode === 'agent' ? 'agent_timer' : isRunning ? 'think' : null);
+  useEffect(() => {
+    window.glassElectron?.setTrayState?.({
+      text: run.guard ? run.guard.title : pendingApproval ? 'Lumi đang xin duyệt' : agentStatus === 'paused_user' ? 'Lumi đang tạm dừng' : isRunning ? 'Lumi đang xử lý' : 'Lumi đang rảnh',
+      running: isRunning,
+      paused: agentStatus === 'paused_user',
+      canPause: agentStatus === 'running' && activeRunMode === 'agent',
+    });
+  }, [run.guard, pendingApproval, agentStatus, isRunning, activeRunMode]);
+  const leavePill = () => { openSession(runId); togglePillMode(false); };
+
+  if (pillMode && isLumi) {
+    return (
+      <LumiMiniBar
+        run={run}
+        look={lumi.look}
+        light={lumi.lightInk}
+        mood={lumiMood}
+        canPause={activeRunMode === 'agent'}
+        exiting={pillTransition === 'from-pill'}
+        onDecision={handleApprovalDecision}
+        onResumeQuota={handleResumeQuota}
+        onPause={handlePauseAgent}
+        onResume={handleResumeUserAgent}
+        onStop={handleStop}
+        onExpand={leavePill}
+      />
+    );
+  }
+
   if (pillMode) {
     return (
       <FloatingMiniBar
         agentStatus={agentStatus}
         statusText={statusText}
-        remainingSec={remainingSec}
-        steps={miniSteps}
+        remainingSec={run.remaining}
+        steps={run.steps}
         pendingApproval={pendingApproval}
         quotaInfo={quotaInfo}
         defaultDark={false}
@@ -1361,7 +1546,7 @@ export default function App() {
         onResume={handleResumeUserAgent}
         onStop={handleStop}
         exiting={pillTransition === 'from-pill'}
-        onExpand={() => togglePillMode(false)}
+        onExpand={leavePill}
       />
     );
   }
@@ -1375,28 +1560,30 @@ export default function App() {
   function openSettingsTab(tab) {
     setSettingsTab(tab);
     setSettingsOpen(true);
+    cue('glass_slide');
   }
 
   function handleMinimizeToPill() {
-    playCrystalSound(glassSound, 1320, 0.10);
+    cue('sleep_fade', 1320, 0.10);
     togglePillMode(true);
   }
 
   function handleOpenLens() {
-    playCrystalSound(glassSound, 1460, 0.11);
+    cue('glass_slide', 1460, 0.11);
     setLensOpen(true);
   }
 
   function handleToggleGallery() {
     const next = !galleryOpen;
     setGalleryOpen(next);
-    if (next) refreshGallery();
+    if (next) {
+      cue('glass_slide');
+      refreshGallery();
+    }
   }
 
   const agentRunning = isRunning && activeRunMode === 'agent';
-  const lumiMood = pendingApproval ? 'ask'
-    : agentStatus === 'paused_user' || agentStatus === 'paused_quota' ? 'pause'
-      : lumiFlash || (agentRunning ? 'agent_timer' : isRunning ? 'think' : null);
+  const showProblem = isLumi && problem && !pendingApproval;
   const lumiModes = [
     { id: 'chat', label: 'Chat', hint: 'Trò chuyện, tìm kiếm, đọc tệp', icon: MessageCircle },
     { id: 'image_gen', label: 'Tạo ảnh', hint: 'Vẽ ảnh từ mô tả', icon: ImageIcon },
@@ -1485,18 +1672,34 @@ export default function App() {
         if (f) {
           const realPath = window.glassElectron?.getPathForFile?.(f) || f.path || '';
           setAttachedFile({ name: f.name, path: realPath });
+          cue('file_drop');
         }
         e.target.value = '';
       }}
     />
   );
-  const sendButton = (
+  const sendButton = isLumi ? (
+    <SendButton
+      running={isRunning}
+      onSend={handleSend}
+      onState={(state) => {
+        setVoiceState(state);
+        if (state === 'listening') cue('voice');
+        else if (state === 'writing') cue('voice_stop');
+      }}
+      onText={(text) => {
+        setPrompt((p) => (p.trim() ? `${p.trimEnd()} ${text}` : text));
+        composerRef.current?.focus();
+      }}
+      onError={showToast}
+    />
+  ) : (
     <button
       className={`send-btn ${isRunning ? 'stopping' : ''}`}
       onClick={handleSend}
       title={isRunning ? 'Dừng ngay' : 'Gửi lệnh'}
     >
-      {isRunning ? <Square size={11} color="currentColor" fill="currentColor" /> : <ArrowUp size={isLumi ? 17 : 14} color="currentColor" strokeWidth={2.2} />}
+      {isRunning ? <Square size={11} color="currentColor" fill="currentColor" /> : <ArrowUp size={14} color="currentColor" strokeWidth={2.2} />}
     </button>
   );
 
@@ -1533,9 +1736,11 @@ export default function App() {
           sidebarOpen={sidebarOpen}
           onClose={() => setSidebarOpen(false)}
           onNewChat={handleNewChat}
-          sessions={sessions}
+          sessions={trash ? sessions.filter((s) => s.id !== trash.id) : sessions}
           activeSessionId={activeSessionId}
-          onSelectSession={setActiveSessionId}
+          onSelectSession={openSession}
+          runs={runs}
+          lumi={isLumi}
           onDeleteSession={handleDeleteSession}
           onTogglePinSession={handleTogglePinSession}
           onRenameSession={handleRenameSession}
@@ -1546,12 +1751,12 @@ export default function App() {
           <header className="nav lumi-nav drag-region">
             <div className="lumi-nav-side no-drag">
               {!sidebarOpen && (
-                <button className="sb-icon-btn" onClick={() => setSidebarOpen(true)} title="Mở lịch sử cuộc trò chuyện">
+                <button className="sb-icon-btn" onClick={() => { cue('glass_slide'); setSidebarOpen(true); }} title="Mở lịch sử cuộc trò chuyện">
                   <PanelLeft size={17} />
                 </button>
               )}
               {hasMessages && <Lumi size={30} light={lumi.lightInk} mood={lumiMood} className="lumi-pop-in" />}
-              <LumiModeMenu modes={lumiModes} current={chatMode} onPick={setChatMode} />
+              <LumiModeMenu modes={lumiModes} current={chatMode} onPick={(id) => { cue('blink'); setChatMode(id); }} />
             </div>
             <div className="lumi-nav-side no-drag">
               <button className="sb-icon-btn" onClick={handleNewChat} title="Cuộc trò chuyện mới"><Plus size={18} /></button>
@@ -1568,7 +1773,7 @@ export default function App() {
               {!sidebarOpen && (
                 <button
                   className="sb-icon-btn"
-                  onClick={() => setSidebarOpen(true)}
+                  onClick={() => { cue('glass_slide'); setSidebarOpen(true); }}
                   title="Mở lịch sử cuộc trò chuyện"
                 >
                   <PanelLeft size={17} />
@@ -1580,7 +1785,7 @@ export default function App() {
               {isRunning && activeRunMode === 'agent' ? (
                 <>
                   <span className="timer-pill">
-                    <Clock size={12} /> {formatTime(remainingSec)}
+                    <Clock size={12} /> {formatTime(run.remaining)}
                   </span>
                   {(agentStatus === 'running' || agentStatus === 'paused_user') && (
                     <button
@@ -1597,7 +1802,7 @@ export default function App() {
                   <button
                     className="nav-cta"
                     onClick={() => {
-                      playCrystalSound(glassSound, 1320, 0.10);
+                      cue('sleep_fade', 1320, 0.10);
                       togglePillMode(true);
                     }}
                     title="Thu nhỏ sang thanh Mini-Bar nổi"
@@ -1665,7 +1870,7 @@ export default function App() {
                 <button
                   className="win-btn"
                   onClick={() => {
-                    playCrystalSound(glassSound, 1460, 0.11);
+                    cue('glass_slide', 1460, 0.11);
                     setLensOpen(true);
                   }}
                   title="Glass Lens — Nhìn màn hình phía sau (Ctrl+Shift+G)"
@@ -1675,7 +1880,7 @@ export default function App() {
                 <button
                   className="win-btn"
                   onClick={() => {
-                    playCrystalSound(glassSound, 1320, 0.10);
+                    cue('sleep_fade', 1320, 0.10);
                     togglePillMode(true);
                   }}
                   title="Thu gọn thành thanh Mini-Bar nổi"
@@ -1718,13 +1923,14 @@ export default function App() {
           </header>
           )}
 
-          {isLumi && agentRunning && (
+          {isLumi && agentRunning && !(showProblem && !problem.later) && (
             <LumiDock
               mood={lumiMood}
               light={lumi.lightInk}
-              label={pendingApproval ? 'Lumi đang xin duyệt' : agentStatus === 'paused_user' ? 'Lumi đang tạm dừng' : agentStatus === 'paused_quota' ? 'Đang chờ đổi key' : 'Lumi đang xử lý'}
-              detail={statusText}
-              time={formatTime(remainingSec)}
+              label={pendingApproval ? 'Lumi đang xin duyệt' : run.guard ? run.guard.title : agentStatus === 'paused_user' ? 'Lumi đang tạm dừng' : agentStatus === 'paused_quota' ? 'Đang chờ nguồn AI' : 'Lumi đang xử lý'}
+              detail={run.guard ? run.guard.body : statusText}
+              held={Boolean(run.guard)}
+              time={formatTime(run.remaining)}
               paused={agentStatus === 'paused_user'}
               canPause={agentStatus === 'running' || agentStatus === 'paused_user'}
               onPause={handlePauseAgent}
@@ -1743,6 +1949,7 @@ export default function App() {
                 mode={chatMode}
                 light={lumi.lightInk}
                 mood={lumiMood}
+                onPoke={flashLumi}
                 onSuggest={(text) => {
                   setPrompt(text);
                   requestAnimationFrame(() => {
@@ -1764,9 +1971,15 @@ export default function App() {
                 </div>
               )}
 
+              {isLumi && hasMessages && activeSession && (sessionMode(activeSession) === 'agent' || agentRunning) && (
+                <button type="button" className="lumi-log-open no-drag" onClick={() => openLog()}><ListChecks size={14} /> Nhật ký Agent</button>
+              )}
+
               {hasMessages && (
                 <div className="chat-feed no-drag">
                   {messages.map((m, i) => {
+                    // Thẻ của Lumi đang nói đúng nội dung này, không lặp lại ngay phía trên.
+                    if (showProblem && problem.text && i === messages.length - 1 && m.content === problem.text) return null;
                     if (m.role === 'user') {
                       return (
                         <div className="msg user" key={i}>
@@ -1914,10 +2127,23 @@ export default function App() {
                     </div>
                   )}
 
-                  {quotaInfo && (
+                  {showProblem && (
+                    <ProblemCard
+                      key={problem.kind}
+                      problem={problem}
+                      light={lumi.lightInk}
+                      onSwitch={handleSwitchSource}
+                      onRetry={problem.paused ? handleResumeQuota : handleSend}
+                      onCheckKey={handleProblemKey}
+                      onLater={(later) => patchRun(runId, { problem: problem.paused ? { ...problem, later } : null })}
+                    />
+                  )}
+                  {!isLumi && quotaInfo && (
                     <div className="quota-strip">
                       <span>
-                        Hết quota {String(quotaInfo.provider || '').toUpperCase()} — Đổi API key rồi bấm Tiếp tục.
+                        {quotaInfo.kind === 'quota'
+                          ? `Hết quota ${String(quotaInfo.provider || '').toUpperCase()} — Đổi API key rồi bấm Tiếp tục.`
+                          : quotaInfo.message}
                       </span>
                       <div style={{ display: 'flex', gap: 8 }}>
                         <button
@@ -1935,7 +2161,7 @@ export default function App() {
                       </div>
                     </div>
                   )}
-                  {isRunning && !(activePhase === 'answering' && messages.length > 0 && messages[messages.length - 1]?.streaming && (messages[messages.length - 1]?.content?.length || 0) > 0) && (
+                  {isRunning && !showProblem && !(activePhase === 'answering' && messages.length > 0 && messages[messages.length - 1]?.streaming && (messages[messages.length - 1]?.content?.length || 0) > 0) && (
                     <div className={`typing-pill ${activePhase || ''}`}>
                       {activePhase === 'searching' ? (
                         <Globe size={13} className="typing-icon" />
@@ -2010,7 +2236,7 @@ export default function App() {
                   className="ph-input"
                   placeholder={
                     isLumi
-                      ? LUMI_HINTS[chatMode]
+                      ? voiceState === 'listening' ? 'Đang nghe, nói xong thì thả nút...' : voiceState === 'writing' ? 'Đang chép lời nói...' : LUMI_HINTS[chatMode]
                       : chatMode === 'chat'
                       ? 'Nhắn tin bình thường (gõ @ để gắn nhanh tệp/thư mục, /compact để nén ngữ cảnh)...'
                       : chatMode === 'image_gen'
@@ -2287,7 +2513,27 @@ export default function App() {
         onConfigChange={setConfig}
         onMinimizeToPill={() => togglePillMode(true)}
         onRunPlaybook={handleRunPlaybook}
+        logSessions={isLumi && settingsOpen ? sessions.filter((s) => sessionMode(s) === 'agent').map((s) => ({ id: s.id, title: s.title, when: ago(s.updated_at) })) : []}
+        onOpenLog={(id) => { setSettingsOpen(false); openSession(id); openLog(id); }}
+        onReplayTour={() => { setSettingsOpen(false); handleNewChat(); setTouring(true); }}
       />
+
+      {log && isLumi && !pillMode && (
+        <LogPanel
+          title={titleOf(log.sid)}
+          entries={log.entries}
+          run={runs[log.sid] || IDLE}
+          light={lumi.lightInk}
+          onClose={() => setLog(null)}
+          onResume={agentStatus === 'paused_quota' ? handleResumeQuota : handleResumeUserAgent}
+          onStop={handleStop}
+          onDecide={handleApprovalDecision}
+          onExport={exportLog}
+          onCopy={copyLogSummary}
+        />
+      )}
+      {touring && isLumi && <Tour light={lumi.lightInk} onDone={closeTour} />}
+      {intro && isLumi && <Intro intro={intro} onDone={closeIntro} />}
 
       {lensOpen && (
         <div className="lens-overlay no-drag" onClick={() => setLensOpen(false)}>
@@ -2344,7 +2590,13 @@ export default function App() {
         onDownloadImage={handleDownloadGeneratedImage}
       />
 
-      {toast && <div className="toast">{toast}</div>}
+      {trash && (
+        <div className="toast undo-toast" role="status">
+          <span>Đã xóa “{trash.title}”</span>
+          <button type="button" className="no-drag" onClick={undoDelete}>Hoàn tác</button>
+        </div>
+      )}
+      {toast && !trash && <div className="toast">{toast}</div>}
     </div>
   );
 }

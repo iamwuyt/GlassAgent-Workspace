@@ -38,13 +38,19 @@ async function step(name, fn) {
   }
 }
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
 const pageErrors = [];
 page.on('pageerror', (e) => pageErrors.push(e.message));
 page.on('console', (m) => {
   // Lỗi tải ảnh nền từ mạng ngoài không phải lỗi của app
   if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) pageErrors.push(m.text());
+});
+// Đếm số lần phát tiếng để kiểm tra âm thanh mà không cần loa.
+await page.addInitScript(() => {
+  window.__tones = 0;
+  const start = OscillatorNode.prototype.start;
+  OscillatorNode.prototype.start = function counted(...args) { window.__tones += 1; return start.apply(this, args); };
 });
 await page.addInitScript((tok) => {
   // Electron thật trả đường dẫn đầy đủ của tệp; trên trình duyệt thì ghép với thư mục tệp mẫu.
@@ -55,15 +61,28 @@ async function shot(name) {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
 }
 
+// Giao diện Lumi có 6 mục, mỗi mục gồm vài trang; giao diện cổ điển xếp mọi trang thành một cột.
+const NAV = '.lumi-tabs, .settings-nav';
+
 async function openSettings(tabLabel) {
   await page.getByRole('button', { name: 'Cài đặt', exact: true }).click();
-  await page.locator('.settings-nav').waitFor();
-  if (tabLabel) await page.locator('.settings-nav-btn', { hasText: tabLabel }).click();
+  await page.locator(NAV).waitFor();
+  if (!tabLabel) return;
+  const classic = page.locator('.settings-nav-btn', { hasText: tabLabel });
+  if (await classic.count()) return void (await classic.click());
+  const groups = page.locator('.lumi-tab-grid button');
+  for (let i = 0; i < (await groups.count()); i += 1) {
+    await groups.nth(i).click();
+    const sub = page.locator('.lumi-subtabs').getByRole('button', { name: tabLabel, exact: true });
+    if (await sub.count()) return void (await sub.click());
+    if ((await groups.nth(i).innerText()).trim() === tabLabel) return;
+  }
+  throw new Error(`Không thấy trang Cài đặt ${tabLabel}`);
 }
 
 async function closeSettings() {
   await page.getByLabel('Đóng cài đặt').click();
-  await page.locator('.settings-nav').waitFor({ state: 'detached' });
+  await page.locator(NAV).waitFor({ state: 'detached' });
 }
 
 const countReplies = () => page.evaluate(() => document.body.innerText.split('[giả lập').length - 1);
@@ -133,13 +152,61 @@ try {
   await step('Mở app, không có lỗi', async () => {
     await page.goto(UI);
     await page.locator('textarea').first().waitFor();
+    await page.getByTestId('lumi-intro').waitFor();
     await page.waitForTimeout(800);
+    await shot('01-intro');
+  });
+
+  await step('Lần đầu: bỏ qua mở đầu, xem đủ 8 bước, mở lại thì vào thẳng', async () => {
+    const intro = page.getByTestId('lumi-intro');
+    const tour = page.getByTestId('lumi-tour');
+    await intro.getByRole('button', { name: 'Bỏ qua' }).click();
+    await intro.waitFor({ state: 'detached' });
+    for (let i = 1; i <= 8; i += 1) {
+      await tour.getByText(`${i}/8`, { exact: true }).waitFor();
+      await tour.getByRole('button', { name: i < 8 ? 'Tiếp theo' : 'Hoàn tất' }).click();
+    }
+    await tour.waitFor({ state: 'detached' });
+    await page.waitForTimeout(300);
+    assert.equal((await api('/api/config')).settings.tour_done, true);
+
+    await page.reload();
+    await page.locator('textarea').first().waitFor();
+    await page.waitForTimeout(800);
+    assert.equal(await intro.count() + await tour.count(), 0, 'đã xem rồi thì không chiếu lại');
     await shot('01-home');
+
+    await openSettings('Giao diện');
+    await page.getByText('Xem lại hướng dẫn 8 bước').click();
+    await tour.waitFor();
+    await page.keyboard.press('Escape');
+    await tour.waitFor({ state: 'detached' });
   });
 
   await step('Mặc định là giao diện Lumi: nền trắng, có lời chào', async () => {
     const { settings } = await api('/api/config');
     assert.deepEqual([settings.theme_pack, settings.lumi_look, settings.lumi_wallpaper], ['lumi', 'light', 'white']);
+
+    // Âm thanh: chạm vào Lumi thì có tiếng, tắt công tắc thì im.
+    const tones = () => page.evaluate(() => window.__tones);
+    await newChat();
+    await page.waitForTimeout(400);
+    let before = await tones();
+    await page.getByTestId('lumi-poke').click({ force: true });
+    assert.ok((await tones()) > before, 'chạm vào Lumi phải có tiếng');
+    await openSettings('Giao diện');
+    const soundSwitch = page.getByTestId('lumi-sound').locator('input[type=checkbox]');
+    await soundSwitch.click();
+    await page.getByTestId('sound-volume').waitFor({ state: 'detached' });
+    await closeSettings();
+    before = await tones();
+    await page.getByTestId('lumi-poke').click({ force: true });
+    await page.waitForTimeout(150);
+    assert.equal(await tones(), before, 'đã tắt âm thanh thì phải im');
+    await openSettings('Giao diện');
+    await soundSwitch.click();
+    await page.getByTestId('sound-volume').waitFor();
+    await closeSettings();
     await page.locator('.stage.theme-pack-lumi.lumi-light .lumi-greeting').waitFor();
   });
 
@@ -153,13 +220,20 @@ try {
 
   await step('Mở mọi tab Cài đặt không lỗi', async () => {
     await openSettings();
-    const tabs = page.locator('.settings-nav-btn');
-    const n = await tabs.count();
-    assert.ok(n >= 11, `chỉ có ${n} tab`);
-    for (let i = 0; i < n; i += 1) {
-      await tabs.nth(i).click();
-      await page.waitForTimeout(150);
+    const groups = page.locator('.lumi-tab-grid button');
+    assert.equal(await groups.count(), 6);
+    let pages = 0;
+    for (let i = 0; i < 6; i += 1) {
+      await groups.nth(i).click();
+      const subs = page.locator('.lumi-subtabs button');
+      for (let k = 0; k < (await subs.count()); k += 1) {
+        await subs.nth(k).click();
+        await page.waitForTimeout(100);
+      }
+      pages += Math.max(1, await subs.count());
+      await shot(`02-cai-dat-${i + 1}`);
     }
+    assert.equal(pages, 14, 'đủ 13 trang cũ và trang nhật ký');
     await closeSettings();
   });
 
@@ -176,7 +250,7 @@ try {
     await shot('02a-quy-trinh-hoi-them');
     await row.locator('input').fill('máy in HP 107w');
     await row.getByRole('button', { name: 'Chạy' }).click();
-    await page.locator('.settings-nav').waitFor({ state: 'detached' });
+    await page.locator(NAV).waitFor({ state: 'detached' });
     await page.waitForFunction(() => document.body.innerText.includes('Chạy thẳng quy trình đã lưu: So sánh giá sản phẩm'), null, { timeout: 20000 });
     // Chờ lượt chạy kết thúc trước bước tiếp theo.
     await page.getByTitle('Gửi lệnh').waitFor({ timeout: 20000 });
@@ -275,9 +349,9 @@ try {
   await step('Lịch sử: mở, tìm, đổi chủ đề', async () => {
     const toggle = page.getByTitle('Mở lịch sử cuộc trò chuyện');
     if (await toggle.count()) await toggle.click();
-    await page.getByPlaceholder('Tìm lịch sử chat...').fill('Agent');
+    await page.getByPlaceholder('Tìm tên phiên hoặc nội dung...').fill('Agent');
     await page.waitForTimeout(300);
-    await page.getByPlaceholder('Tìm lịch sử chat...').fill('');
+    await page.getByPlaceholder('Tìm tên phiên hoặc nội dung...').fill('');
     await shot('05-history');
   });
 
@@ -408,6 +482,204 @@ try {
     await page.locator('.mode-choice-card', { hasText: 'trợ lý Lumi' }).click();
     await page.locator('.stage.theme-pack-lumi').waitFor();
     await closeSettings();
+  });
+
+  await step('Hết lượt, sai key: Lumi báo dễ hiểu, giữ cuộc trò chuyện, xử lý xong thì trả lời tiếp', async () => {
+    const card = page.getByTestId('problem-card');
+    const only = (patch) => api('/api/settings', { method: 'PUT', body: JSON.stringify({ auto_rotate_until_done: false, ...patch }) });
+    const ask = async (text) => {
+      await page.locator('textarea').first().fill(text);
+      await page.getByTitle('Gửi lệnh').click();
+      await card.waitFor();
+      assert.ok(!/[{}]|invalid_api_key|Rate limit/.test(await card.innerText()), 'không được lộ lỗi thô');
+    };
+    const answered = (n) => page.waitForFunction((was) => document.body.innerText.split('[giả lập').length - 1 > was, n);
+    await newChat();
+    await setMode('Trò chuyện');
+
+    await only();
+    let before = await countReplies();
+    await ask('Kể tên ba loại trà #het-luot');
+    await card.getByText(/^02:1[34]:\d\d$/).waitFor();
+    await page.waitForTimeout(400);
+    await shot('10-het-luot');
+    await card.getByRole('button', { name: 'Để sau' }).click();
+    await page.getByTestId('problem-strip').getByRole('button', { name: 'Xử lý ngay' }).click();
+    await card.getByRole('button', { name: 'Chuyển sang Gemini ngay' }).click();
+    await answered(before);
+    await card.waitFor({ state: 'detached' });
+
+    await newChat(); // lịch sử của cuộc trước còn chữ #het-luot
+    await only();
+    before = await countReplies();
+    await ask('Kể tên ba loại bánh #sai-key');
+    await card.getByLabel('API Key mới').fill('sai');
+    await card.getByRole('button', { name: 'Kiểm tra và dùng key này' }).click();
+    await card.getByText('Key này chưa dùng được').waitFor();
+    await shot('11-sai-key');
+    await card.getByLabel('Hãng của key').selectOption('groq');
+    await card.getByLabel('API Key mới').fill('gsk_e2e_moi');
+    await card.getByRole('button', { name: 'Kiểm tra và dùng key này' }).click();
+    await answered(before);
+    await card.waitFor({ state: 'detached' });
+    await page.getByTitle('Gửi lệnh').waitFor(); // xong rồi thì nút Dừng phải trở lại nút Gửi
+    assert.equal((await api('/api/config')).settings.auto_rotate_until_done, true);
+  });
+
+  await step('Hai phiên cùng chạy: danh sách báo từng phiên, xong thì báo, xóa thì hoàn tác được', async () => {
+    const send = async (text) => {
+      await page.locator('textarea').first().fill(text);
+      await page.getByTitle('Gửi lệnh').click();
+    };
+    const row = (name) => page.locator('.left-sidebar:not(.collapsed) .sb-item', { hasText: name });
+    await api('/api/settings', { method: 'PUT', body: JSON.stringify({ auto_minimize_to_pill: false }) });
+    await newChat();
+    await setMode('Agent');
+    await send('Việc máy tính #cham');
+    await row('Việc máy tính').locator('.sb-run.live').waitFor();
+    await newChat();
+    await setMode('Agent');
+    await send('Việc máy tính thứ hai');
+    await page.getByText('Agent đang điều khiển máy tính cho một việc khác').waitFor(); // chuột chỉ có một
+    await setMode('Trò chuyện');
+    await send('Trò chuyện song song');
+    await page.getByText(/giả lập.*Trò chuyện song song/).waitFor({ timeout: 3500 });
+    assert.equal(await row('Việc máy tính').locator('.sb-run.live').count(), 1, 'việc máy tính vẫn đang chạy');
+    await shot('12-hai-phien');
+    await page.getByText(/^Đã xong: “Việc máy tính/).waitFor({ timeout: 15000 });
+    await page.getByRole('group', { name: 'Lọc theo chế độ' }).getByRole('button', { name: 'Agent', exact: true }).click();
+    assert.equal(await row('Trò chuyện song song').count(), 0);
+    await row('Việc máy tính').click();
+    await page.getByText('Điều phối trả lời: Việc máy tính').first().waitFor();
+    assert.equal(await row('Việc máy tính').locator('.sb-run').count(), 0, 'mở ra xem rồi thì bỏ dòng báo xong');
+
+    const saved = async () => (await api('/api/sessions')).sessions.some((s) => s.title.startsWith('Việc máy tính'));
+    const remove = async () => {
+      await row('Việc máy tính').hover();
+      await row('Việc máy tính').getByTitle('Xóa cuộc trò chuyện').click();
+      await row('Việc máy tính').waitFor({ state: 'detached' });
+    };
+    await remove();
+    await page.getByRole('button', { name: 'Hoàn tác' }).click();
+    await row('Việc máy tính').waitFor();
+    assert.ok(await saved(), 'hoàn tác thì phiên còn nguyên');
+    await remove();
+    await page.getByRole('button', { name: 'Hoàn tác' }).waitFor({ state: 'detached', timeout: 8000 });
+    assert.equal(await saved(), false);
+    await page.getByRole('group', { name: 'Lọc theo chế độ' }).getByRole('button', { name: 'Tất cả' }).click();
+  });
+
+  await step('Nhật ký Agent: xem từng bước, duyệt ngay trong nhật ký, lọc và xuất tệp', async () => {
+    await newChat();
+    await setMode('Agent');
+    await page.locator('textarea').first().fill('Quét thư mục #buoc');
+    await page.getByTitle('Gửi lệnh').click();
+    await page.getByRole('button', { name: 'Nhật ký Agent' }).click();
+    const panel = page.getByRole('dialog', { name: 'Nhật ký Agent' });
+    await panel.getByText('Đang tạm dừng tại bước 2 (Chờ bạn duyệt)').waitFor();
+    await panel.getByRole('button', { name: 'Cho phép' }).click();
+    await panel.getByText('Lượt chạy đã xong').waitFor();
+    await panel.getByRole('button', { name: 'Tầng Cam (1)' }).click();
+    const row = panel.locator('.lumi-log-step');
+    assert.equal(await row.count(), 1);
+    await row.getByRole('button').click();
+    await row.getByText('Đường dẫn').waitFor();
+    await shot('13-nhat-ky');
+    const [file] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: 'Xuất .JSON' }).click()]);
+    const saved = JSON.parse(readFileSync(await file.path(), 'utf8'));
+    assert.deepEqual(saved.entries.map((e) => e.kind), ['run', 'step', 'step', 'end']);
+    await page.keyboard.press('Escape');
+    await panel.waitFor({ state: 'detached' });
+  });
+
+  await step('Mini-Bar Lumi: cửa sổ co theo nội dung, xin duyệt, thu về ORB, xem lại nhật ký trong Cài đặt', async () => {
+    await api('/api/settings', { method: 'PUT', body: JSON.stringify({ auto_minimize_to_pill: true }) });
+    await page.evaluate(() => { window.glassElectron.resizePill = (h, w) => { window.__pill = [w, h]; }; });
+    const size = () => page.evaluate(() => window.__pill);
+    await newChat();
+    await setMode('Agent');
+    await page.locator('textarea').first().fill('Dọn thư mục #buoc');
+    await page.getByTitle('Gửi lệnh').click();
+    const mini = page.getByTestId('lumi-mini');
+    const allow = mini.getByRole('button', { name: 'Cho phép', exact: true });
+    await allow.waitFor();
+    await page.waitForTimeout(400);
+    const asking = await size();
+    await shot('14-mini-xin-duyet');
+    await mini.getByRole('button', { name: 'Nét mặt Lumi' }).click();
+    assert.match(await mini.locator('.lumi-mini-ring button').innerText(), /^\d\d:\d\d$/);
+    await mini.getByRole('button', { name: 'Nét mặt Lumi' }).click();
+    await allow.click();
+    await mini.waitFor({ state: 'detached', timeout: 15000 });
+
+    // Thu nhỏ bằng tay khi không có việc: thẻ thấp hơn, ORB nhỏ hẳn.
+    await openSettings('Chế độ và An toàn');
+    await page.getByRole('button', { name: 'Thu gọn ngay' }).click();
+    await mini.waitFor();
+    await page.waitForTimeout(300);
+    assert.ok((await size())[1] < asking[1], 'không còn câu hỏi thì thẻ thấp lại');
+    await mini.getByRole('button', { name: 'Thu nhỏ còn Lumi' }).click();
+    await page.waitForTimeout(400);
+    const orb = await size();
+    assert.ok(orb[0] <= 140 && orb[1] <= 160, `ORB ${orb}`);
+    await shot('15-orb');
+    await mini.getByRole('button', { name: 'Mở thẻ chi tiết' }).click();
+    await mini.getByRole('button', { name: 'Mở lại cửa sổ GlassAgent' }).click();
+    await mini.waitFor({ state: 'detached' });
+
+    await page.waitForTimeout(900);
+    await openSettings('Việc đã chạy');
+    await shot('16-viec-da-chay');
+    await page.locator('.lumi-loglist button', { hasText: 'Dọn thư mục' }).click();
+    await page.getByRole('dialog', { name: 'Nhật ký Agent' }).getByText('Lượt chạy đã xong').waitFor();
+    await page.keyboard.press('Escape');
+  });
+
+  await step('Tầng Đỏ khóa cứng, làm tay xong thì chạy tiếp; công tắc Smart Stop được lưu', async () => {
+    await api('/api/settings', { method: 'PUT', body: JSON.stringify({ auto_minimize_to_pill: false }) });
+    await page.waitForTimeout(700);
+    await newChat();
+    await setMode('Agent');
+    await page.locator('textarea').first().fill('Trả tiền đơn hàng #khoa-do');
+    await page.getByTitle('Gửi lệnh').click();
+    const dock = page.locator('.lumi-dock.held');
+    await dock.getByText('Lumi không tự làm bước này').waitFor();
+    await page.waitForTimeout(500);
+    await shot('17-khoa-do');
+    await page.getByTitle('Thu nhỏ sang thanh Mini-Bar nổi').click();
+    const guard = page.getByTestId('lumi-guard');
+    await guard.waitFor();
+    await page.waitForTimeout(500);
+    await shot('18-mini-khoa-do');
+    await guard.getByRole('button', { name: 'Tiếp tục' }).click();
+    await page.getByTestId('lumi-mini').waitFor({ state: 'detached', timeout: 15000 });
+    await page.getByText('Bạn đã nhập thẻ, mình làm nốt').first().waitFor();
+
+    await page.waitForTimeout(900);
+    await openSettings('Chế độ và An toàn');
+    const card = page.getByTestId('safety-card');
+    await card.scrollIntoViewIfNeeded();
+    await card.getByLabel('Đủ số bước tối đa').click(); // ô tích đổi sau khi backend lưu xong
+    await page.waitForTimeout(400);
+    await shot('19-an-toan');
+    assert.equal((await api('/api/config')).settings.smart_stop_target, true);
+    await page.keyboard.press('Escape');
+  });
+
+  await step('Giữ nút gửi để nói: lời nói vào ô nhập, chưa tự gửi', async () => {
+    await newChat();
+    const box = page.locator('textarea').first();
+    await box.fill('');
+    await page.getByTestId('lumi-send').hover();
+    await page.mouse.down();
+    await page.locator('.send-btn.listening').waitFor();
+    await page.waitForTimeout(1200);
+    await shot('20-dang-nghe');
+    await page.mouse.up();
+    await page.waitForFunction(() => document.querySelector('textarea').value === 'Mở lịch hôm nay');
+    assert.equal(await page.locator('.send-btn.stopping').count(), 0);
+    await page.getByTitle('Gửi lệnh').click();
+    await page.getByText('Mở lịch hôm nay').first().waitFor();
   });
 
   await step('Không có lỗi JavaScript trong suốt phiên', async () => {

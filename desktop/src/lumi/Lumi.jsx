@@ -23,10 +23,10 @@ const speedOf = (mood, near) => {
  * Lumi. Không truyền `mood` thì Lumi tự đổi nét mặt khi rảnh; `follow` cho mắt nhìn theo chuột khi chuột ở gần.
  * Mỗi lần đổi nét mặt đều chớp mắt để hai nét không nhảy cóc.
  */
-export default function Lumi({ size = 126, mood = null, light = true, follow = false, symbols = true, className = '', ...rest }) {
+export default function Lumi({ size = 126, mood = null, light = true, follow = false, symbols = true, eyes = 1, className = '', ...rest }) {
   const canvasRef = useRef(null);
   const propsRef = useRef({});
-  propsRef.current = { mood, light, follow, symbols };
+  propsRef.current = { mood, light, follow, symbols, eyes };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -67,6 +67,7 @@ export default function Lumi({ size = 126, mood = null, light = true, follow = f
         gaze: p.follow ? gaze : [0, 0],
         blink,
         symbols: p.symbols && !small,
+        eyes: p.eyes,
       });
     };
 
@@ -136,7 +137,7 @@ export default function Lumi({ size = 126, mood = null, light = true, follow = f
     };
   }, [size]);
 
-  useEffect(() => { canvasRef.current?.lumiRepaint?.(); }, [mood, light]);
+  useEffect(() => { canvasRef.current?.lumiRepaint?.(); }, [mood, light, eyes]);
 
   return <canvas ref={canvasRef} className={`lumi-canvas ${className}`} style={{ width: size, height: size }} aria-hidden="true" {...rest} />;
 }

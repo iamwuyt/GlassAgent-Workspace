@@ -186,7 +186,7 @@ def test_agent_time_limit_stops_counting_while_waiting(monkeypatch):
     engine._pause_event = asyncio.Event()
     engine._paused_at, engine._hold_count, engine._deadline = 0.0, 0, 5300.0
     engine._time_limit_sec, engine._active_session_id, engine._active_chat_mode = 300, "s", "agent"
-    engine.status = "running"
+    engine.status, engine._problem, engine._log, engine._guard = "running", None, None, None
     msgs = []
 
     async def emit(e):

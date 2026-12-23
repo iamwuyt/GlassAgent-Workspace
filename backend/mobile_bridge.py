@@ -6,7 +6,7 @@ App Android (bridge/PcLanWebSocketClient.kt) quét mã QR chứa
 Mọi gói tin là JSON {"type": ..., "payload": {...}}.
 
 Android -> PC: auth_hello, ping, pong, clipboard_sync, remote_voice_cmd,
-               remote_camera_frame, skill_sync, key_sync_request, key_sync
+               remote_camera_frame, skill_sync, key_sync_request, key_sync, cmd_control
 PC -> Android: auth_ok, auth_error, ping, pong, clipboard_sync, skill_sync,
                agent_dispatch, file_push, file_cancel, key_sync_request, key_sync
 
@@ -37,12 +37,13 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from file_transfer import FileTransfers
-from mobile_hub import ALL, KNOWN_CAPS, PC_ID, Hub, cmd_id
+from mobile_hub import ALL, CMD_ACTIONS, CONTROL_ERRORS, FINAL_STATES, KNOWN_CAPS, PC_ID, Hub, cmd_id
 from mobile_tls import TlsIdentity, ensure_identity
 
 EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
-StatusFn = Callable[[str, str], Awaitable[None]]  # (state, message) của cmd_status
+StatusFn = Callable[..., Awaitable[None]]  # (state, message, **tiến độ) của cmd_status, xem CMD_EXTRA trong mobile_hub.py
 StartAgentFn = Callable[[str, Optional[StatusFn]], Awaitable[Dict[str, Any]]]
+ControlAgentFn = Callable[[str, str], Awaitable[bool]]  # (session_id, action) -> còn việc để điều khiển hay không
 PlaybookPromptFn = Callable[[str], Optional[str]]
 SkillHandlerFn = Callable[[Dict[str, Any]], Any]
 HelloFramesFn = Callable[[], List[Dict[str, Any]]]
@@ -57,6 +58,8 @@ MAX_CLIPBOARD_CHARS = 100_000
 MAX_CAMERA_B64 = 4 * 1024 * 1024
 KEY_SYNC_TIMEOUT_SEC = 15.0
 SEND_TIMEOUT_SEC = 8.0
+PIN_TTL_SEC = 600.0
+PIN_MAX_TRIES = 5
 CLOSE_REPLACED = 4409
 INSECURE_KEYS = "Kết nối này chưa mã hóa nên không gửi API key. Hãy cập nhật app GlassAgent trên điện thoại rồi kết nối lại."
 
@@ -267,6 +270,7 @@ class MobileBridge:
         key_export: Optional[KeyExportFn] = None,
         key_import: Optional[KeyImportFn] = None,
         playbook_prompt: Optional[PlaybookPromptFn] = None,
+        control_agent: Optional[ControlAgentFn] = None,
     ) -> None:
         self.data_dir = Path(data_dir)
         self.emit = emit
@@ -276,6 +280,9 @@ class MobileBridge:
         self.key_export = key_export
         self.key_import = key_import
         self.playbook_prompt = playbook_prompt
+        self.control_agent = control_agent
+        # Lệnh PC đang chạy hộ điện thoại: (id điện thoại, cmdId) -> phiên và câu hỏi duyệt đang chờ.
+        self._commands: Dict[Tuple[str, str], Dict[str, str]] = {}
         # Yêu cầu lấy key đang chờ điện thoại trả lời (theo id điện thoại).
         self._key_waiters: Dict[str, asyncio.Future] = {}
         self.settings_file = self.data_dir / "mobile_bridge.json"
@@ -298,6 +305,7 @@ class MobileBridge:
         self.tls_error = ""
         self._tls_server = None
         self._tls_task: Optional[asyncio.Task] = None
+        self.pin: Optional[Dict[str, Any]] = None  # mã PIN nhập tay đang hiện trên màn hình PC
         self.hub = Hub(self)
         self.files = FileTransfers(self)
         self.app = self._build_app()
@@ -355,6 +363,39 @@ class MobileBridge:
         qr_json = json.dumps(qr, ensure_ascii=False, separators=(",", ":"))
         return {"hosts": hosts, "host": host, "qr": qr, "qr_json": qr_json, "qr_svg": make_qr_svg(qr_json) if host else ""}
 
+    # ---------- ghép nối bằng địa chỉ và mã PIN, khi không quét được QR ----------
+    def new_pin(self) -> Dict[str, Any]:
+        self.pin = {"code": f"{secrets.randbelow(1_000_000):06d}", "expires_at": time.time() + PIN_TTL_SEC, "tries": 0}
+        return {"code": self.pin["code"], "expires_at": self.pin["expires_at"]}
+
+    def live_pin(self) -> Optional[Dict[str, Any]]:
+        if self.pin and time.time() >= self.pin["expires_at"]:
+            self.pin = None
+        return {"code": self.pin["code"], "expires_at": self.pin["expires_at"]} if self.pin else None
+
+    async def _pair_by_pin(self, ws: WebSocket, code: str, device: str) -> None:
+        """Đổi mã PIN lấy mã ghép nối đầy đủ. Mỗi PIN dùng một lần, sai 5 lần thì bỏ, chỉ nhận qua kết nối mã hóa."""
+        async def refuse(text: str) -> None:
+            await ws.send_text(_frame("auth_error", {"message": text}))
+            await ws.close(code=4401)
+
+        with contextlib.suppress(Exception):
+            if ws.url.scheme != "wss":
+                return await refuse("Mã PIN chỉ dùng được qua kết nối mã hóa. Hãy cập nhật app trên điện thoại.")
+            if not self.live_pin():
+                return await refuse("Mã PIN đã hết hạn. Bấm Tạo mã PIN trên PC để lấy mã mới.")
+            if not secrets.compare_digest(re.sub(r"\D", "", code), self.pin["code"]):
+                self.pin["tries"] += 1
+                if self.pin["tries"] >= PIN_MAX_TRIES:
+                    self.pin = None
+                    return await refuse("Sai mã PIN quá nhiều lần. Bấm Tạo mã PIN trên PC để lấy mã mới.")
+                return await refuse("Sai mã PIN. Hãy xem lại 6 số đang hiện trên PC.")
+            self.pin = None
+            await ws.send_text(_frame("pin_ok", self.pairing()["qr"]))
+            await ws.close(code=1000)
+            await self._emit_log(f"{device or 'Điện thoại'} đã ghép nối bằng mã PIN")
+            await self._emit_status()
+
     def tls_info(self) -> Dict[str, Any]:
         return {"tlsPort": self.tls_port, "fp": self.tls.fingerprint} if self.tls and self.tls_port else {}
 
@@ -369,6 +410,7 @@ class MobileBridge:
             "tls_error": self.tls_error,
             "pc_name": self.pc_name(),
             "settings": pub,
+            "pin": self.live_pin(),
             "clients": [c.public() for c in self.clients.values()],
             "camera": {"ts": self.latest_camera["ts"], "device_id": self.latest_camera["device_id"]} if self.latest_camera else None,
             **self.pairing(),
@@ -615,6 +657,9 @@ class MobileBridge:
             return
         payload = msg.get("payload") if isinstance(msg, dict) else None
         payload = payload if isinstance(payload, dict) else {}
+        if isinstance(msg, dict) and msg.get("type") == "pin_hello":
+            await self._pair_by_pin(ws, str(payload.get("pin") or ""), str(payload.get("deviceName") or "")[:80])
+            return
         tok = str(payload.get("token") or "")
         if msg.get("type") != "auth_hello" or not tok or not secrets.compare_digest(tok, self.token):
             with contextlib.suppress(Exception):
@@ -751,6 +796,8 @@ class MobileBridge:
                 await self._run_command(client, prompt, p)
             else:
                 await self.hub.send_status(client.id, {**p, "state": "rejected", "message": "Lệnh trống."})
+        elif msg_type == "cmd_control":
+            await self._control_command(client, p)
         elif msg_type == "cmd_status":
             # Kết quả lệnh do chính PC gửi xuống điện thoại.
             await self.emit({
@@ -805,14 +852,42 @@ class MobileBridge:
         """Chạy Agent PC theo lệnh từ điện thoại; có cmdId thì báo lại tiến độ và câu trả lời cuối."""
         on_status: Optional[StatusFn] = None
         cid, requester = cmd_id(p), client.id
+        run = {"session": "", "ask": ""}
         if cid:
-            async def on_status(state: str, message: str = "") -> None:
-                await self.hub.send_status(requester, {"cmdId": cid, "state": state, "message": message})
+            self._commands[(requester, cid)] = run
+
+            async def on_status(state: str, message: str = "", **extra: Any) -> None:
+                run["ask"] = str(extra.get("ask") or "")
+                if state in FINAL_STATES:
+                    self._commands.pop((requester, cid), None)
+                elif self.control_agent and client.secure:
+                    extra["control"] = True
+                await self.hub.send_status(requester, {**extra, "cmdId": cid, "state": state, "message": message})
 
         started: Dict[str, Any] = {"ok": False, "reason": "PC đang tắt nhận lệnh từ điện thoại"}
         if self.settings.get("accept_voice_agent") and self.start_agent:
             started = await self.start_agent(prompt, on_status)
+            run["session"] = str(started.get("session_id") or "")
         if on_status and not started.get("ok"):
             await on_status("rejected", str(started.get("reason") or "PC không nhận lệnh"))
         await self.emit({"type": "mobile_voice", "device": client.device_name, "transcript": prompt, "started": started})
+
+    async def _control_command(self, client: MobileClient, p: Dict[str, Any]) -> None:
+        """Điện thoại tạm dừng, dừng hẳn hoặc duyệt lệnh do chính nó gửi. Chỉ qua kết nối mã hóa."""
+        action, run = str(p.get("action") or ""), self._commands.get((client.id, cmd_id(p)))
+        code = ""
+        if not client.secure:
+            code = "insecure"
+        elif action not in CMD_ACTIONS or not self.control_agent:
+            code = "unsupported"
+        elif not run or not run["session"]:
+            code = "gone"
+        elif action in ("allow", "deny") and (not run["ask"] or str(p.get("ask") or "") != run["ask"]):
+            code = "gone"  # câu hỏi đã được trả lời trên PC, hoặc PC đang hỏi việc khác
+        elif not await self.control_agent(run["session"], action):
+            code = "gone"
+        if code:
+            await client.send("route_error", {"to": PC_ID, "type": "cmd_control", "cmdId": cmd_id(p), "code": code, "message": CONTROL_ERRORS[code]})
+        elif action in ("allow", "deny"):
+            run["ask"] = ""  # mỗi câu hỏi chỉ được trả lời một lần
 

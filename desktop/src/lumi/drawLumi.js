@@ -36,14 +36,30 @@ export function toneOf(mood) {
   return 'prism';
 }
 
-function drawRing(ctx, size, t, { baseR, tone, light, speed, glow }) {
+function drawRing(ctx, size, t, { baseR, tone, light, speed, glow, wobble, arc, pulse, sparkles }) {
   const c = size / 2;
   const sc = size / 260;
   const R = baseR * sc;
   const frozen = tone === 'frozen';
   const spd = frozen ? 0 : speed;
-  const wob = (frozen ? 1.2 : 4.8) * sc;
+  const wob = (frozen ? 1.2 : wobble) * sc;
   const thick = 1.04 * sc;
+
+  // Quầng sáng loang ra ngoài vòng, mềm và không có viền cứng.
+  if (pulse > 0.001 && pulse < 0.999) {
+    const fade = Math.sin(pulse * Math.PI) * (1 - pulse * 0.45);
+    const wave = R * (0.94 + pulse * 0.48);
+    const band = 18 * sc;
+    const g = ctx.createRadialGradient(c, c, Math.max(1, wave - band), c, c, wave + band);
+    g.addColorStop(0, 'rgba(249,115,22,0)');
+    g.addColorStop(0.5, `rgba(249,115,22,${0.16 * fade})`);
+    g.addColorStop(0.75, `rgba(56,189,248,${0.1 * fade})`);
+    g.addColorStop(1, 'rgba(56,189,248,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(c, c, wave + band, 0, TAU);
+    ctx.fill();
+  }
 
   const [rgb, alpha] = HALO[tone === 'prism' ? (light ? 'light' : 'dark') : tone];
   const halo = ctx.createRadialGradient(c, c, R - 14 * sc, c, c, R + 28 * sc);
@@ -57,16 +73,18 @@ function drawRing(ctx, size, t, { baseR, tone, light, speed, glow }) {
 
   const path = (po, ro, k) => {
     ctx.beginPath();
-    for (let i = 0; i < SEGMENTS; i += 1) {
-      const a = (i / SEGMENTS) * TAU;
+    const last = arc >= 0.999 ? SEGMENTS - 1 : Math.max(3, Math.round(SEGMENTS * arc));
+    for (let i = 0; i <= last; i += 1) {
+      const a = -Math.PI / 2 + (i / SEGMENTS) * TAU;
       const r = R + ro * sc
         + Math.sin(a * 3 + t * 1.45 * spd + po) * wob * k
         + Math.cos(a * 5 - t * 1.1 * spd + po * 1.7) * wob * 0.55 * k
         + Math.sin(a * 7 + t * 0.8 * spd) * wob * 0.24 * k;
       ctx.lineTo(c + Math.cos(a) * r, c + Math.sin(a) * r);
     }
-    ctx.closePath();
+    if (arc >= 0.999) ctx.closePath();
   };
+  ctx.lineCap = 'round';
 
   path(0, 0, 1);
   ctx.lineWidth = 22 * thick;
@@ -93,6 +111,17 @@ function drawRing(ctx, size, t, { baseR, tone, light, speed, glow }) {
   ctx.lineWidth = 3 * thick;
   ctx.strokeStyle = 'rgba(255,255,255,0.82)';
   ctx.stroke();
+
+  if (sparkles) {
+    for (let k = 0; k < 5; k += 1) {
+      const a = t * 1.4 + (k * TAU) / 5;
+      const r = R + (20 + Math.sin(t * 3 + k) * 7) * sc;
+      ctx.fillStyle = k % 2 ? 'rgba(125,211,252,0.85)' : 'rgba(251,146,60,0.85)';
+      ctx.beginPath();
+      ctx.arc(c + Math.cos(a) * r, c + Math.sin(a) * r, (2.6 + Math.sin(t * 5 + k) * 1.1) * sc, 0, TAU);
+      ctx.fill();
+    }
+  }
 }
 
 function pill(ctx, x, y, w, h) {
@@ -134,16 +163,19 @@ function drawInfinity(ctx, t, light) {
 /**
  * @param {CanvasRenderingContext2D} ctx  Canvas vuông, đã đặt kích thước theo điểm ảnh thật.
  * @param {number} t  Thời gian tính bằng giây.
- * @param {object} o  mood, light, speed, glow, gaze [x, y] trong -1..1, blink 0..1, baseR, symbols
+ * @param {object} o  mood, light, speed, glow, gaze [x, y] trong -1..1, blink 0..1, baseR, symbols.
+ *   Riêng màn hình mở đầu: eyes (độ rõ của mắt), arc (phần vòng đã vẽ), wobble, pulse, sparkles.
  */
 export function drawLumi(ctx, t, {
   mood = 'happy', light = true, speed = 0.65, glow = 1, gaze = [0, 0], blink = 0, baseR = 88, symbols = true,
+  eyes = 1, arc = 1, wobble = 4.8, pulse = 0, sparkles = false,
 } = {}) {
   const size = ctx.canvas.width;
   const s = size / 260;
   const tone = toneOf(mood);
   ctx.clearRect(0, 0, size, size);
-  drawRing(ctx, size, t, { baseR, tone, light, speed, glow });
+  drawRing(ctx, size, t, { baseR, tone, light, speed, glow, wobble, arc, pulse, sparkles });
+  if (eyes <= 0.02) return;
 
   const ink = tone === 'frozen' ? (light ? '#0284c7' : '#bae6fd') : light ? '#0b0f19' : '#ffffff';
   const autoBlink = Math.sin(t * 1.5) > 0.968 ? 0.16 : 1;
@@ -151,6 +183,7 @@ export function drawLumi(ctx, t, {
   const sx = 1 + blink * 0.14;
 
   ctx.save();
+  ctx.globalAlpha = eyes;
   ctx.translate(size / 2 + gaze[0] * 14 * s, size / 2 + Math.sin(t * 2.2) * 2.8 * s + gaze[1] * 10 * s);
   ctx.scale(s, s);
   if (mood === 'curious') ctx.rotate(gaze[0] * 0.1);
@@ -178,6 +211,15 @@ export function drawLumi(ctx, t, {
     case 'done':
     case 'smile':
       arcs(ctx, 4, 9, true);
+      break;
+    case 'cute':
+      arcs(ctx, 4, 9, true);
+      ctx.fillStyle = 'rgba(251,146,60,0.72)';
+      [-32, 32].forEach((x) => {
+        ctx.beginPath();
+        ctx.arc(x, 10, 5, 0, TAU);
+        ctx.fill();
+      });
       break;
     case 'zen':
       arcs(ctx, -1, 8.5, false);

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, globalShortcut, screen, dialog, shell, nativeTheme, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, globalShortcut, screen, dialog, shell, nativeTheme, Notification, Tray, Menu, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -34,6 +34,8 @@ function applyBackgroundMaterial(material) {
 }
 
 let mainWindow = null;
+let splashWindow = null;
+let splashShownAt = 0;
 let backendProcess = null;
 let isPillMode = false;
 let savedFullBounds = { width: 1260, height: 820 };
@@ -224,12 +226,12 @@ function stopSpawnedBackend() {
   backendProcess = null;
 }
 
-function triggerBackendKillSwitch() {
+function postBackend(route) {
   const req = http.request(
     {
       hostname: BACKEND_HOST,
       port: BACKEND_PORT,
-      path: '/api/agent/stop',
+      path: route,
       method: 'POST',
       headers: backendAuthToken ? { 'X-Glass-Token': backendAuthToken } : {},
       timeout: 2000,
@@ -238,6 +240,83 @@ function triggerBackendKillSwitch() {
   );
   req.on('error', () => {});
   req.end();
+}
+
+const triggerBackendKillSwitch = () => postBackend('/api/agent/stop');
+
+// ---------- Icon ở khay hệ thống ----------
+let tray = null; // giữ tham chiếu, nếu không icon biến mất khi dọn bộ nhớ
+let trayState = { text: 'Lumi đang rảnh', running: false, paused: false, canPause: false };
+
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function refreshTray() {
+  if (!tray) return;
+  const { text, running, paused, canPause } = trayState;
+  tray.setToolTip(`GlassAgent · ${text}`);
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: text, enabled: false },
+    { type: 'separator' },
+    { label: 'Mở GlassAgent', click: showMainWindow },
+    { label: 'Ẩn xuống khay', click: () => mainWindow?.hide() },
+    { type: 'separator' },
+    { label: paused ? 'Tiếp tục' : 'Tạm dừng', enabled: paused || canPause, click: () => postBackend(paused ? '/api/agent/resume' : '/api/agent/pause') },
+    { label: 'Dừng ngay', enabled: running, click: triggerBackendKillSwitch },
+    { type: 'separator' },
+    { label: 'Thoát', click: () => app.quit() },
+  ]));
+}
+
+function createTray() {
+  const icon = nativeImage.createFromPath(path.join(__dirname, process.platform === 'win32' ? 'icon.ico' : 'icon.png'));
+  try {
+    tray = new Tray(process.platform === 'win32' ? icon : icon.resize({ width: 22, height: 22 }));
+  } catch (_) {
+    return; // máy không có khay hệ thống thì bỏ qua
+  }
+  tray.on('click', showMainWindow);
+  refreshTray();
+}
+
+// ---------- Cửa sổ chào của giao diện Lumi ----------
+const splashFile = () => path.join(app.getPath('userData'), 'splash.json');
+
+function openSplash() {
+  let saved = {};
+  try { saved = JSON.parse(fs.readFileSync(splashFile(), 'utf-8')); } catch (_) {} // lần đầu mở app thì chưa có tệp
+  if (saved.lumi === false) return; // giao diện cổ điển mở thẳng như trước
+  splashWindow = new BrowserWindow({
+    width: 360, height: 264, frame: false, transparent: true, resizable: false, skipTaskbar: true, show: false,
+    icon: path.join(__dirname, 'icon.ico'),
+    webPreferences: { contextIsolation: true, nodeIntegration: false },
+  });
+  const query = { look: String(saved.look || 'light'), name: String(saved.name || '') };
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) splashWindow.loadURL(`${new URL('splash.html', devUrl)}?${new URLSearchParams(query)}`);
+  else splashWindow.loadFile(path.join(__dirname, '..', 'dist', 'splash.html'), { query });
+  splashWindow.once('ready-to-show', () => {
+    splashShownAt = Date.now();
+    splashWindow?.show();
+  });
+  splashWindow.on('closed', () => { splashWindow = null; });
+}
+
+/** Mở cửa sổ chính, chờ màn chào chạy đủ 4 nhịp (600 ms) nếu nó vừa hiện. */
+function revealMainWindow() {
+  const wait = splashWindow && splashShownAt ? Math.max(0, 900 - (Date.now() - splashShownAt)) : 0;
+  setTimeout(() => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.center();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+    splashWindow?.destroy();
+  }, wait);
 }
 
 function createWindow() {
@@ -255,6 +334,7 @@ function createWindow() {
     backgroundColor: '#00000000',
     hasShadow: true,
     resizable: true,
+    show: !splashWindow, // có màn chào thì đợi giao diện vẽ xong mới hiện
     icon: windowIcon,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -268,7 +348,7 @@ function createWindow() {
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url && (url.startsWith('http://') || url.startsWith('https://'))) {
+    if (url && (url.startsWith('http://') || url.startsWith('https://') || url === 'ms-settings:network-status')) {
       shell.openExternal(url);
     }
     return { action: 'deny' };
@@ -286,13 +366,12 @@ function createWindow() {
   mainWindow.once('ready-to-show', () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     try { mainWindow.setOpacity(1); } catch (_) {}
-    mainWindow.center();
-    mainWindow.show();
-    mainWindow.focus();
+    revealMainWindow();
   });
 
   mainWindow.webContents.on('did-fail-load', (_evt, code, desc) => {
     console.error('[GlassAgent] did-fail-load:', code, desc);
+    if (splashWindow) revealMainWindow();
   });
 
   if (devUrl) {
@@ -328,7 +407,9 @@ function setPillMode(enabled, expandedHeight = 494) {
       try { mainWindow.setBackgroundMaterial('none'); } catch (_) {}
     }
     mainWindow.setAlwaysOnTop(true, 'screen-saver');
+    if (!mainWindow.isVisible()) mainWindow.showInactive(); // đang ẩn ở khay mà có việc chạy thì phải thấy Mini-Bar
     mainWindow.setResizable(false);
+    mainWindow.setMinimumSize(100, 84); // ORB của Lumi nhỏ hơn cửa sổ thường
     mainWindow.setBounds(
       {
         x: Math.max(workArea.x + 16, workArea.x + workArea.width - pillW - 20),
@@ -346,6 +427,7 @@ function setPillMode(enabled, expandedHeight = 494) {
     applyBackgroundMaterial(currentMaterial);
     try { mainWindow.setAlwaysOnTop(userAlwaysOnTop, userAlwaysOnTop ? 'floating' : 'normal'); } catch (_) {}
     mainWindow.setResizable(true);
+    mainWindow.setMinimumSize(220, 84);
     const w = savedFullBounds.width || 1260;
     const h = savedFullBounds.height || 820;
     const x =
@@ -459,8 +541,18 @@ app.whenReady().then(async () => {
     };
   });
 
+  ipcMain.on('remember-splash', (_evt, info) => {
+    try { fs.writeFileSync(splashFile(), JSON.stringify(info)); } catch (_) {}
+  });
+
+  openSplash();
   const backendOk = await ensureBackendRunning();
   createWindow();
+  createTray();
+  ipcMain.on('tray-state', (_evt, state) => {
+    trayState = { ...trayState, ...state, text: String(state?.text || trayState.text).slice(0, 60) };
+    refreshTray();
+  });
   if (!backendOk) {
     dialog.showMessageBox(mainWindow, {
       type: 'warning',
@@ -501,9 +593,16 @@ app.whenReady().then(async () => {
     setPillMode(enabled, height);
   });
 
-  ipcMain.on('resize-pill', (_evt, height) => {
+  ipcMain.on('resize-pill', (_evt, height, width) => {
     if (!mainWindow || !isPillMode) return;
     const b = mainWindow.getBounds();
+    if (width) {
+      // Mini-Bar của Lumi báo cả bề ngang: giữ yên mép phải và mép trên khi co lại.
+      const w = Math.max(100, Math.min(420, Number(width) || b.width));
+      const h = Math.max(100, Math.min(640, Number(height) || b.height));
+      mainWindow.setBounds({ x: b.x + b.width - w, y: b.y, width: w, height: h }, false);
+      return;
+    }
     const safeH = Math.max(200, Math.min(640, Number(height) || 494));
     mainWindow.setBounds({ x: b.x, y: b.y, width: b.width, height: safeH }, true);
   });
