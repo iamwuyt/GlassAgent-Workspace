@@ -112,6 +112,7 @@
     ]},
     {"id": "182", "group": 19, "name": "Chỉnh loa máy tính từ xa", "tier": "green", "on": ["android", "ios"], "lan": true, "rules": [
       {"op": "set", "re": "(?:chỉnh|đặt|để|cho|vặn|tăng|giảm|hạ|nâng)(?: mức)? {loa}{tm}(?: (?:lên|xuống|về|ở|còn|tới|đến|mức|khoảng|thành))+ (?<n>{so}) ?(?:%|phần trăm)?"},
+      {"op": "set", "re": "(?:chỉnh|đặt|để|cho|vặn)(?: mức)? {loa}{tm} (?<n>{so}) ?(?:%|phần trăm)?"},
       {"op": "up", "re": "(?:tăng|nâng|vặn to|mở to) {loa}{tm}(?: thêm)? (?<n>{so}) ?(?:%|phần trăm)?"},
       {"op": "down", "re": "(?:giảm|hạ|vặn nhỏ) {loa}{tm}(?: bớt)? (?<n>{so}) ?(?:%|phần trăm)?"},
       {"op": "up", "re": "(?:tăng|nâng|vặn to|mở to) {loa}{tm}{chut}"},
@@ -574,7 +575,7 @@
       {"op": "csv", "re": "(?:đổi|chuyển|chuyển đổi)(?: nhanh)?{tep}(?: bảng tính)? (?:excel|xlsx){nay}{sangdang} csv"}
     ]},
     {"id": "106", "group": 11, "name": "Lọc dòng trùng", "tier": "green", "on": ["pc", "android"], "rules": [
-      {"op": "file", "re": "(?:xóa|bỏ|lọc|loại)(?: (?:sạch|hết|bỏ|các|những|mấy))* dòng(?: bị)? (?:trùng lặp|trùng nhau|trùng|lặp lại|lặp|giống nhau)(?: (?:trong|của|ở))+(?: (?:bảng|tệp|file|văn bản|txt|csv|này|đang chọn))+"},
+      {"op": "file", "re": "(?:xóa|bỏ|lọc|loại)(?: (?:sạch|hết|bỏ|các|những|mấy))*(?: dòng(?: bị)?)? (?:trùng lặp|trùng nhau|trùng|lặp lại|lặp|giống nhau)(?: (?:trong|của|ở))+(?: (?:bảng|tệp|file|văn bản|txt|csv|này|đang chọn))+"},
       {"op": "clip", "re": "(?:xóa|bỏ|lọc|loại)(?: (?:sạch|hết|bỏ|các|những|mấy))* dòng(?: bị)? (?:trùng lặp|trùng nhau|trùng|lặp lại|lặp|giống nhau)(?:(?: (?:trong|của|ở))? {doan})?{copy}"}
     ]},
     {"id": "107", "group": 11, "name": "Sắp xếp dòng A đến Z", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
@@ -759,7 +760,7 @@
       {"op": "show", "re": "(?:hiện|bật)(?: lại)?(?: (?:hết|toàn bộ|tất cả|các|mọi))* (?:biểu tượng|icon)(?: (?:ngoài|trên|ở))* (?:desktop|màn hình nền|màn hình)"}
     ]},
     {"id": "160", "group": 16, "name": "Đồng hồ toàn màn hình", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
-      {"re": "(?:mở|bật|hiện|xem)(?: nhanh)? (?:đồng hồ (?:tập trung|toàn màn hình|để bàn|tối giản|standby)(?: toàn màn hình)?|standby|focus clock)"}
+      {"re": "(?:mở|bật|hiện|xem)(?: nhanh)? (?:đồng hồ (?:tập trung|toàn màn hình|để bàn|tối giản|standby)(?: toàn màn hình)?|standby|focus clock)|đồng hồ (?:toàn màn hình|để bàn)"}
     ]},
     {"id": "161", "group": 17, "name": "Đếm cốc nước", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
       {"op": "add", "re": "(?:{toi} )?(?:vừa |đã |mới )?uống(?: (?:thêm|xong|một|1))+ (?:cốc|ly)(?: nước)?(?: rồi)?|(?:cộng|ghi|thêm)(?: (?:thêm|một|1))* (?:cốc|ly) nước"},
@@ -780,14 +781,14 @@
       {"set": {"work": "40", "rest": "20", "n": "6"}, "re": "(?:bật|bắt đầu|mở|chạy)(?: (?:đồng hồ|bài))* (?:tập theo hiệp|tập hiit|hiit|tabata|tập thể dục theo hiệp|tập thể dục)"},
       {"re": "(?:(?:bật|bắt đầu|mở|chạy|đồng hồ|bài|theo hiệp|hiit) )*tập (?<work>{so}) ?(?:giây|s)(?: (?:và|rồi|[·-]))? nghỉ (?<rest>{so}) ?(?:giây|s)(?: (?:trong|x|[·-]))? (?<n>{so}) hiệp"},
       {"re": "(?:(?:bật|bắt đầu|mở|chạy|đồng hồ|bài|tập|theo hiệp|hiit|thể dục) )*(?<work>{so}) ?(?:giây|s) tập(?: (?:và|rồi|[·-]))? (?<rest>{so}) ?(?:giây|s) nghỉ(?: (?:trong|x|[·-]))? (?<n>{so}) hiệp"},
-      {"op": "off", "re": "{tat}(?: đồng hồ)? tập(?: (?:theo hiệp|hiit|thể dục))?"}
+      {"op": "off", "re": "{tat}(?: đồng hồ)?(?: bài)? tập(?: (?:theo hiệp|hiit|thể dục))?"}
     ]},
     {"id": "165", "group": 17, "name": "Hộp nháp", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
       {"op": "view", "re": "(?:mở|xem)(?: lại)? (?:hộp nháp|bản nháp|hộp ý tưởng|các ý tưởng)"},
       {"op": "add", "re": "(?:ghi nháp|lưu nháp|ghi ý tưởng|lưu ý tưởng|ghi nhanh ý tưởng|thêm vào hộp nháp|ghi vào hộp nháp)(?: là)? (?<text>.+)"}
     ]},
     {"id": "166", "group": 17, "name": "Số phút tập trung hôm nay", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
-      {"re": "(?:hôm nay )?(?:{toi} )?(?:đã )?tập trung(?: được)? (?:bao nhiêu|mấy)(?: (?:phút|giờ|tiếng|lâu))?(?: (?:rồi|hôm nay))*|(?:xem )?(?:tổng )?(?:số phút|thời gian|số giờ) tập trung(?: hôm nay)?"}
+      {"re": "(?:hôm nay )?(?:{toi} )?(?:đã )?tập trung(?: được)? (?:bao nhiêu|mấy|bao lâu)(?: (?:phút|giờ|tiếng|lâu))?(?: (?:rồi|hôm nay))*|(?:xem )?(?:tổng )?(?:số phút|thời gian|số giờ) tập trung(?: hôm nay)?"}
     ]},
     {"id": "167", "group": 17, "name": "Danh sách cần mua", "tier": "green", "on": ["pc", "android", "ios"], "rules": [
       {"op": "view", "re": "(?:(?:xem|mở|đọc)(?: lại)? )?{mua}|cần mua(?: những)? gì"},
