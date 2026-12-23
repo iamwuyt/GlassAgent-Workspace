@@ -4,6 +4,7 @@
 """
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -17,12 +18,20 @@ fake_llm.install()
 import uvicorn  # noqa: E402
 
 import main  # noqa: E402
+from local_actions import windows  # noqa: E402
 import voice_input  # noqa: E402
 
 from fake_github import FakeGitHub  # noqa: E402
 
 main.bug_reports._transport = FakeGitHub()
 voice_input.transcribe = fake_llm.fake_transcribe
+
+# Việc dọn tệp tại máy chỉ được đụng vào thư mục tạm này, không bao giờ vào thư mục thật của người chạy thử
+HOME = Path(tempfile.mkdtemp(prefix="glass-e2e-"))
+for _guid, plain in windows.FOLDERS.values():
+    (HOME / plain).mkdir()
+(HOME / "Downloads" / "a.pdf").write_text("a")
+windows.folder = lambda name: HOME / windows.FOLDERS[name][1]
 
 if __name__ == "__main__":
     uvicorn.run(main.app, host="127.0.0.1", port=int(os.environ.get("GLASS_PORT", "8765")), log_level="warning")
