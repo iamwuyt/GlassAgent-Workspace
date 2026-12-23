@@ -1,4 +1,4 @@
-// Vẽ icon của cả ba app từ đúng công thức vòng Lumi (vòng tĩnh, không mắt).
+// Vẽ icon của cả ba app đúng như ô "Icon Android / PC / iOS" trong maket: ô 64 bo góc 18, viền 1, vòng nằm trong khung 48.
 // Chạy trong desktop/: node scripts/render-icons.cjs [thư mục repo glassagent-android]. Cần trình duyệt của Playwright.
 const { chromium } = require('playwright');
 const fs = require('fs');
@@ -35,37 +35,114 @@ function toIco(images) {
   await page.addScriptTag({ type: 'module', content: `${source}\nwindow.drawLumi = drawLumi;` });
   await page.waitForFunction(() => window.drawLumi);
 
-  /** tile: 'round' bo góc, 'full' phủ kín (hệ điều hành tự cắt), null nền trong. ring: tỉ lệ vòng so với ô. */
-  const render = async (size, { tile = 'round', ring = 0.95, mono = false, eyes = 0 } = {}) => {
-    const url = await page.evaluate(([n, kind, k, white, eyes]) => {
+  /**
+   * tile: 'round' ô bo góc có viền như maket, 'full' phủ kín (hệ điều hành tự cắt góc), null nền trong.
+   * box: tỉ lệ khung vòng so với ảnh, maket là 48/64.
+   */
+  const render = async (size, { tile = 'round', box = 48 / 64, mono = false, dark = false } = {}) => {
+    const url = await page.evaluate(([n, tile, box, mono, dark]) => {
       const canvas = (w) => Object.assign(document.createElement('canvas'), { width: w, height: w });
-      const out = canvas(n);
-      const ctx = out.getContext('2d');
-      if (kind) {
-        ctx.beginPath();
-        if (kind === 'round') ctx.roundRect(0, 0, n, n, n * 0.23);
-        else ctx.rect(0, 0, n, n);
-        const g = ctx.createLinearGradient(0, 0, n, n);
-        g.addColorStop(0, '#ffffff');
-        g.addColorStop(0.55, '#f1f5f9');
-        g.addColorStop(1, '#fff7ed');
+      const N = Math.max(1024, n); // vẽ to rồi thu nhỏ cho nét mảnh không bị vỡ
+      const big = canvas(N);
+      const ctx = big.getContext('2d');
+      if (tile) {
+        const line = N / 64;
+        const shape = (inset) => {
+          ctx.beginPath();
+          if (tile === 'round') ctx.roundRect(inset, inset, N - 2 * inset, N - 2 * inset, (N * 18) / 64 - inset);
+          else ctx.rect(0, 0, N, N);
+        };
+        const g = ctx.createLinearGradient(0, 0, N, N);
+        (dark ? ['#090d16', '#111827', '#2e1509'] : ['#ffffff', '#f1f5f9', '#fff7ed']).forEach((c, i) => g.addColorStop(i / 2, c));
+        shape(0);
         ctx.fillStyle = g;
         ctx.fill();
+        if (tile === 'round') {
+          shape(line / 2);
+          ctx.lineWidth = line;
+          ctx.strokeStyle = dark ? 'rgba(255,255,255,0.2)' : 'rgba(203,213,225,0.8)';
+          ctx.stroke();
+        }
       }
-      const big = canvas(Math.max(1024, Math.round(n * k))); // vẽ to rồi thu nhỏ cho nét mảnh không bị vỡ
-      window.drawLumi(big.getContext('2d'), eyes ? 0.4 : 0.9, { // 0.4 giây là lúc mắt đang mở
-         eyes, glow: white ? 0 : 0.7 });
-      if (white) {
-        const c = big.getContext('2d');
+
+      // Vòng tĩnh của maket: drawRing(t = 1.2, baseR 82, thick 1.15), khung thiết kế 260 đơn vị.
+      const ring = canvas(Math.round(N * box));
+      const c = ring.getContext('2d');
+      const u = ring.width / 260;
+      const mid = ring.width / 2;
+      const [t, R, wob, thick] = [1.2, 82 * u, 4.8 * u, 1.15 * u];
+      if (!mono) {
+        const halo = c.createRadialGradient(mid, mid, R - 14 * u, mid, mid, R + 28 * u);
+        const rgb = dark ? '139,92,246' : '56,189,248';
+        halo.addColorStop(0, 'rgba(0,0,0,0)'); // maket cho quầng tan về đen trong suốt nên mép ngoài hơi xám
+        halo.addColorStop(0.55, `rgba(${rgb},${dark ? 0.26 : 0.22})`);
+        halo.addColorStop(1, 'rgba(0,0,0,0)');
+        c.fillStyle = halo;
+        c.fillRect(0, 0, ring.width, ring.width);
+      }
+      const stroke = (po, ro, k, width, style) => {
+        c.beginPath();
+        for (let i = 0; i < 416; i += 1) {
+          const a = (i / 416) * Math.PI * 2;
+          const r = R + ro * u + Math.sin(a * 3 + t * 1.45 + po) * wob * k
+            + Math.cos(a * 5 - t * 1.1 + po * 1.7) * wob * 0.55 * k + Math.sin(a * 7 + t * 0.8) * wob * 0.24 * k;
+          c.lineTo(mid + Math.cos(a) * r, mid + Math.sin(a) * r);
+        }
+        c.closePath();
+        c.lineWidth = width * thick;
+        c.strokeStyle = style;
+        c.stroke();
+      };
+      stroke(0, 0, 1, 22, dark ? 'rgba(220,232,255,0.18)' : 'rgba(203,213,225,0.7)');
+      c.globalCompositeOperation = dark ? 'screen' : 'source-over';
+      [
+        [0, -4.5, 9.5, 'rgba(56,189,248,0.84)', 'rgba(244,114,182,0.76)'],
+        [1.5, 3.5, 8.5, 'rgba(167,139,250,0.78)', 'rgba(251,146,60,0.74)'],
+        [3, 0, 6.5, 'rgba(255,255,255,0.92)', 'rgba(253,224,71,0.58)'],
+      ].forEach(([po, ro, w, c1, c2], i) => {
+        const a = t * 0.45 + i * 1.1;
+        const [x, y] = [Math.cos(a) * R, Math.sin(a) * R];
+        const g = c.createLinearGradient(mid + x, mid + y, mid - x, mid - y);
+        g.addColorStop(0, c1);
+        g.addColorStop(1, c2);
+        stroke(po, ro, 1.04, w, g);
+      });
+      c.globalCompositeOperation = 'source-over';
+      stroke(-0.4, 8, 1, 3, 'rgba(255,255,255,0.8)');
+      if (mono) {
         c.globalCompositeOperation = 'source-in';
         c.fillStyle = '#fff';
-        c.fillRect(0, 0, big.width, big.width);
+        c.fillRect(0, 0, ring.width, ring.width);
       }
-      ctx.imageSmoothingQuality = 'high';
-      const d = n * k;
-      ctx.drawImage(big, (n - d) / 2, (n - d) / 2, d, d);
+      ctx.drawImage(ring, (N - ring.width) / 2, (N - ring.width) / 2);
+
+      // Thu nhỏ từng nửa một, vì giảm một lần xuống 16 hay 24 điểm ảnh sẽ mất nét.
+      let from = big;
+      while (from.width / 2 >= n) {
+        const half = canvas(from.width / 2);
+        half.getContext('2d').drawImage(from, 0, 0, half.width, half.width);
+        from = half;
+      }
+      const out = canvas(n);
+      const o = out.getContext('2d');
+      o.imageSmoothingQuality = 'high';
+      o.drawImage(from, 0, 0, n, n);
       return out.toDataURL('image/png');
-    }, [size, tile, ring, mono, eyes]);
+    }, [size, tile, box, mono, dark]);
+    return Buffer.from(url.split(',')[1], 'base64');
+  };
+
+  /** Hình chờ của widget: Lumi có mắt, vẽ bằng công thức trong app. */
+  const lumi = async (size) => {
+    const url = await page.evaluate((n) => {
+      const out = Object.assign(document.createElement('canvas'), { width: n, height: n });
+      const big = Object.assign(document.createElement('canvas'), { width: 1024, height: 1024 });
+      window.drawLumi(big.getContext('2d'), 0.4, { eyes: 1, glow: 0.7 }); // 0.4 giây là lúc mắt đang mở
+      const ctx = out.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(big, 0, 0, n, n);
+      return out.toDataURL('image/png');
+    }, size);
     return Buffer.from(url.split(',')[1], 'base64');
   };
 
@@ -78,21 +155,26 @@ function toIco(images) {
 
   save(ROOT, 'electron/icon.png', await render(512));
   save(ROOT, 'public/icon.png', await render(256));
+  save(ROOT, 'src/assets/logo-glass-agent.png', await render(256));
   const sizes = [];
-  // Cỡ nhỏ thì vòng chiếm gần hết ô để còn nhìn ra trên thanh tác vụ.
-  for (const size of [16, 24, 32, 48, 64, 128, 256]) sizes.push({ size, png: await render(size, { ring: size <= 32 ? 1.2 : size <= 64 ? 1.08 : 0.95 }) });
+  for (const size of [16, 24, 32, 48, 64, 128, 256]) sizes.push({ size, png: await render(size) });
   save(ROOT, 'electron/icon.ico', toIco(sizes));
 
   const phone = process.argv[2];
   if (phone) {
+    // Android chỉ hiện 72 trong 108 đơn vị ở giữa lớp vẽ, nên khung vòng thu lại theo tỉ lệ đó.
     const res = 'app/src/main/res/drawable-nodpi/';
-    save(phone, `${res}ic_launcher_ring.png`, await render(432, { tile: null, ring: 0.76 }));
-    save(phone, `${res}ic_launcher_mono.png`, await render(432, { tile: null, ring: 0.76, mono: true }));
-    save(phone, `${res}widget_lumi.png`, await render(320, { tile: null, ring: 1, eyes: 1 })); // hình chờ và hình xem trước của widget
+    const layer = { tile: null, box: (48 / 64) * (72 / 108) };
+    save(phone, `${res}ic_launcher_ring.png`, await render(432, layer));
+    save(phone, `${res}ic_launcher_mono.png`, await render(432, { ...layer, mono: true }));
+    save(phone, `${res}widget_lumi.png`, await lumi(320));
     // iPhone không nhận icon có kênh trong suốt; ảnh chụp trang thì không có kênh đó.
     const flat = await browser.newPage({ viewport: { width: 1024, height: 1024 } });
-    await flat.setContent(`<body style="margin:0"><img src="data:image/png;base64,${(await render(1024, { tile: 'full', ring: 0.92 })).toString('base64')}">`);
-    save(phone, 'ios/App/Assets.xcassets/AppIcon.appiconset/icon.png', await flat.screenshot());
+    for (const [file, dark] of [['icon.png', false], ['icon-dark.png', true]]) {
+      const png = (await render(1024, { tile: 'full', dark })).toString('base64');
+      await flat.setContent(`<body style="margin:0"><img src="data:image/png;base64,${png}">`);
+      save(phone, `ios/App/Assets.xcassets/AppIcon.appiconset/${file}`, await flat.screenshot());
+    }
   }
   await browser.close();
 })();
