@@ -368,8 +368,9 @@ class FileTransfers:
                 size = 0
             if not _ID.match(tid):
                 return fail(400, "Mã tệp không hợp lệ.")
-            if not media_type(name):
-                return fail(415, "Chỉ nhận ảnh và video.")
+            # Bản quét giấy tờ là PDF: chỉ máy tính nhận, điện thoại không có chỗ chứa PDF trong thư viện ảnh.
+            if not media_type(name) and not (name.lower().endswith(".pdf") and for_pc and not targets):
+                return fail(415, "Chỉ nhận ảnh, video và bản quét PDF.")
             old = self.items.get(tid)
             if old and (old.active or old.direction != "in"):
                 return fail(409, "Tệp này đang được gửi.")

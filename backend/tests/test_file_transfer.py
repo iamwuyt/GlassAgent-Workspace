@@ -135,12 +135,13 @@ def test_upload_rejected(run, tmp_path):
 
         assert await up(headers={"X-Glass-Token": "sai"}) == 401
         assert await up(name="virus.exe") == 415
+        assert await up(name="ban quet.pdf") == 200  # bản quét giấy tờ gửi thẳng cho PC
         assert await up(size=10**18) == 507
         assert await up(size=2) == 500  # dài hơn đã báo
         assert await up(size=9) == 500  # thiếu byte
         bridge.settings["receive_files"] = False
         assert await up() == 403
-        assert list((tmp_path / "nhan").iterdir()) == []  # không để lại tệp dở dang
+        assert [p.name for p in (tmp_path / "nhan").iterdir()] == ["ban quet.pdf"]  # không để lại tệp dở dang
 
     run(scenario)
 

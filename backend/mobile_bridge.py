@@ -125,6 +125,23 @@ def list_lan_ipv4() -> List[str]:
     return out
 
 
+def card_address(ips: Optional[List[str]] = None) -> str:
+    """Địa chỉ MAC của card đang nối mạng nhà, để điện thoại đánh thức máy từ xa. Chuỗi rỗng nếu không đọc được."""
+    try:
+        import psutil  # type: ignore
+
+        cards = psutil.net_if_addrs().values()
+    except Exception:
+        return ""
+    for ip in (list_lan_ipv4() if ips is None else ips):
+        for addrs in cards:
+            if any(a.address == ip for a in addrs):
+                mac = next((a.address for a in addrs if a.family == psutil.AF_LINK), "").replace("-", ":").upper()
+                if re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", mac) and mac != "00:00:00:00:00:00":
+                    return mac
+    return ""
+
+
 def make_qr_svg(text: str) -> str:
     """Trả về SVG của mã QR, hoặc chuỗi rỗng nếu chưa cài thư viện qrcode."""
     try:
@@ -785,7 +802,7 @@ class MobileBridge:
     def _auth_ok(self, client: MobileClient) -> Dict[str, Any]:
         return {
             "pcName": self.pc_name(), "deviceId": client.id, "serverTime": int(time.time() * 1000),
-            "proto": 2, "secure": client.secure, **self.tls_info(),
+            "proto": 2, "secure": client.secure, "mac": card_address(), **self.tls_info(),
         }
 
     @staticmethod

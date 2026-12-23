@@ -207,7 +207,7 @@ Android (PR A#4) chỉ báo "Đã kết nối", bắt đầu gửi `ping` và b�
 ### 4.2. `auth_ok` — PC → Android
 
 ```json
-{"type":"auth_ok","payload":{"pcName":"DESKTOP-QUYT","deviceId":"3f9a1c2b7e","serverTime":1766030000123}}
+{"type":"auth_ok","payload":{"pcName":"DESKTOP-QUYT","deviceId":"3f9a1c2b7e","serverTime":1766030000123,"mac":"3C:7C:3F:12:34:56"}}
 ```
 
 | Trường | Kiểu | Ý nghĩa |
@@ -215,6 +215,7 @@ Android (PR A#4) chỉ báo "Đã kết nối", bắt đầu gửi `ping` và b�
 | `pcName` | string | tên PC hiện tại (có thể khác `pcName` trong QR nếu người dùng đổi tên) |
 | `deviceId` | string | id PC gán cho điện thoại này trong phiên; đổi mỗi lần kết nối |
 | `serverTime` | int | đồng hồ PC, dùng để ước lượng lệch giờ; vắng mặt nếu là phản hồi `auth_hello` lặp |
+| `mac` | string | địa chỉ card mạng đang nối mạng nhà, rỗng nếu không đọc được; điện thoại nhớ lại để gửi gói Wake-on-LAN (tác vụ 389) |
 
 Android (PR A#4) dùng `pcName` này thay tên trong QR. `deviceId` và `serverTime` chưa dùng.
 
@@ -439,7 +440,7 @@ Mọi yêu cầu HTTP có header `X-Glass-Token` (token trong QR, bắt buộc) 
 | `404` | không có tệp này; không kèm `error` nghĩa là PC bản cũ |
 | `409` | tệp trùng id đang gửi, hoặc PC đã hủy nhận |
 | `410` | PC đã hủy gửi, hoặc tệp nguồn đã đổi/xóa |
-| `415` | không phải ảnh/video |
+| `415` | không phải ảnh/video (riêng PC nhận thêm `.pdf` của bản quét giấy tờ) |
 | `507` | ổ đĩa PC không đủ chỗ |
 
 Mỗi lần chọn tối đa **500 tệp** ở cả hai chiều (`MAX_BATCH` trên PC, `PcFiles.MAX_SEND` trên Android).
