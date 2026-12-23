@@ -393,7 +393,8 @@ def shell(desk, monkeypatch):
 
     def fake(command, timeout=20):
         desk.ran.append(command)
-        return desk.answers.get(command[0], (0, ""))
+        found = desk.answers.get(command[0], (0, ""))
+        return found(command) if callable(found) else found
     monkeypatch.setattr(windows, "run", fake)
     monkeypatch.setattr(windows, "start", lambda command, folder=None, window=False: desk.ran.append([*command, folder]))
     monkeypatch.setattr(windows, "write_secret", lambda code: desk.clip.__setitem__(0, code))
@@ -532,7 +533,7 @@ def test_vscode_terminal_and_git(shell, projects):
     said(shell, "mở terminal tại thư mục này")
     assert shell.ran[-1][-1] == str(projects) and str(projects) not in shell.ran[-1][:-1]
     git = shutil.which("git")
-    shell.answers[git] = (0, "## main...origin/main [ahead 1]\n M a.py\n?? b.py\n")
+    shell.answers[git] = lambda command: (0, str(projects) if "rev-parse" in command else "## main...origin/main [ahead 1]\n M a.py\n?? b.py\n")
     answer = said(shell, "git status")
     assert answer == "Cửa hàng, nhánh main: 2 tệp thay đổi.\n M a.py\n?? b.py"
     assert "core.fsmonitor=false" in shell.ran[-1]

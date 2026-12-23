@@ -127,6 +127,26 @@ function loopNoise(ctx, out, kind, volume) {
   return source;
 }
 
+const BAR = 4;
+
+/** Máy đếm nhịp: một ô nhịp 4 phách lặp mãi, phách đầu cao hơn. Lặp bằng chính bộ phát âm nên không trễ dần như đếm bằng setInterval. */
+function loopBeat(ctx, out, bpm, volume) {
+  const gap = Math.round((ctx.sampleRate * 60) / bpm);
+  const buffer = ctx.createBuffer(1, gap * BAR, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  const length = Math.min(gap, Math.floor(ctx.sampleRate * 0.06));
+  for (let b = 0; b < BAR; b++) {
+    const freq = b ? 1100 : 1650;
+    for (let i = 0; i < length; i++) data[b * gap + i] = Math.sin((i / ctx.sampleRate) * Math.PI * 2 * freq) * Math.exp(-i / (ctx.sampleRate * 0.012)) * volume;
+  }
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.loop = true;
+  source.connect(out);
+  source.start();
+  return source;
+}
+
 /** Lên lịch một công thức vào `ctx`, trả về các nguồn âm. Dùng được cả với OfflineAudioContext. */
 export function schedule(ctx, out, play, options, t0 = ctx.currentTime) {
   return play.flatMap(([kind, ...args]) => VOICES[kind](ctx, out, t0, options, args));
@@ -138,6 +158,7 @@ export function createSound(data, makeContext) {
   const lastAt = new Map();
   let ctx = null;
   let ambient = null;
+  let beating = null;
 
   /** `asked`: chính người dùng vừa bảo phát, nên vẫn kêu dù tiếng của app đang tắt. */
   function start(kind, play, volume, asked = false) {
@@ -196,6 +217,21 @@ export function createSound(data, makeContext) {
         if (!ctx) return false;
         if (ctx.state === 'suspended') ctx.resume();
         ambient = loopNoise(ctx, ctx.destination, kind, options.musicVolume || 0.62);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    },
+    /** Bật máy đếm nhịp; không có `bpm` là tắt. Trả về true khi đang đếm. */
+    beat(bpm) {
+      try { beating?.stop(); } catch (_) {}
+      beating = null;
+      if (!bpm) return false;
+      try {
+        ctx = ctx || makeContext();
+        if (!ctx) return false;
+        if (ctx.state === 'suspended') ctx.resume();
+        beating = loopBeat(ctx, ctx.destination, bpm, options.volume || 0.75);
         return true;
       } catch (_) {
         return false;

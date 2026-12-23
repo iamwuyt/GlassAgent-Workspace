@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { BREATH_ROUNDS, breathAt, workoutAt } from './calm.mjs';
+import { BREATH_ROUNDS, breathAt, stretchAt, workoutAt } from './calm.mjs';
 import { sound } from './sound';
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -138,6 +138,7 @@ export default function CalmScreen({ view, light, onClose }) {
       {view.what === 'clock' && <Clock />}
       {view.what === 'breathe' && <Paced at={breathAt} total={BREATH_ROUNDS} unit="Vòng" onDone={finish} />}
       {view.what === 'workout' && <Paced at={(s) => workoutAt(s, view)} total={view.rounds} unit="Hiệp" onDone={finish} />}
+      {view.what === 'stretch' && <Paced at={(s) => stretchAt(s, view)} total={view.moves.length} unit="Động tác" onDone={finish} />}
       {view.what === 'devices' && <Devices />}
       <button type="button" onClick={onClose} aria-label="Đóng"><X size={18} /></button>
     </div>

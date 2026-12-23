@@ -20,7 +20,7 @@ from run_pool import RunPool
 
 DATA = json.loads((Path(__file__).with_name("local_phrases.json")).read_text(encoding="utf-8"))
 PLATFORMS = ("pc", "android", "ios")
-WRITTEN = [f"{n:02d}" for n in range(1, 351)]
+WRITTEN = [f"{n:02d}" for n in range(1, 501)]
 
 
 # ---------- nhận câu ----------
@@ -91,7 +91,8 @@ def test_registry_is_complete():
     tiers = {a["id"]: a["tier"] for a in router.RULES["actions"]}
     assert set(tiers.values()) <= {"green", "orange"}
     assert {i for i, t in tiers.items() if t == "orange"} == {
-        "19", "22", "23", "27", "28", "79", "84", "86", "109", "139", "184", "201", "203", "205", "208", "234", "236", "237", "238", "270"}
+        "19", "22", "23", "27", "28", "79", "84", "86", "109", "139", "184", "201", "203", "205", "208", "234", "236", "237", "238", "270",
+        "395", "416", "420", "430", "433", "434", "440", "465", "470", "471", "500"}
     # Việc Cam nào cũng phải nói rõ sắp làm gì trước khi hỏi.
     assert set(registry.PLANS) == {a["id"] for a in registry.catalog("pc") if a["tier"] == "orange"}
 

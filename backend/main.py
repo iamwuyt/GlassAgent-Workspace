@@ -23,7 +23,7 @@ from pydantic import BaseModel
 from agent_engine import AgentEngine
 from run_pool import RunPool
 from bug_report import BugReportError, BugReports
-from local_actions import registry as local_registry
+from local_actions import files, registry as local_registry, windows
 from local_actions.common import run_later
 from local_actions.runner import LocalRunner
 from local_actions.timers import TimerCenter
@@ -72,6 +72,7 @@ local_runner = LocalRunner(store, timers, lambda: mobile_bridge)
 engine = RunPool(lambda: AgentEngine(store, llm, mcp_manager), local_runner)
 local_runner.ctx.runs, local_runner.ctx.emit = engine, broadcast
 timers.on_then = lambda phrase: run_later(phrase, local_runner.ctx)
+MAX_PICTURE = 8 * 1024 * 1024
 
 THEME_MEDIA_MANIFEST: Dict[str, Dict[str, str]] = {
     "classic": {
@@ -156,8 +157,14 @@ async def _cache_theme_media_bg() -> None:
                 pass
 
 
+def _drop_temp_sessions() -> None:
+    for session_id in store.drop_temp_sessions():
+        run_log.delete(session_id)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    _drop_temp_sessions()  # lần trước app bị tắt ngang thì phiên tạm vẫn còn
     global scheduler, _media_cache_task
     scheduler = AgentScheduler(store, engine, broadcast)
     scheduler.start()
@@ -194,6 +201,7 @@ async def lifespan(_app: FastAPI):
     bug_reports.stop()
     local_runner.ctx.clips.stop()
     await engine.stop("Backend đang tắt.")
+    _drop_temp_sessions()
     await mcp_manager.shutdown_all()
 
 
@@ -314,7 +322,9 @@ class SettingsBody(BaseModel):
     lumi_wallpaper: Optional[str] = None
     lumi_wallpaper_auto: Optional[str] = None
     lumi_eyes: Optional[str] = None
+    lumi_gaze: Optional[bool] = None
     lumi_saver: Optional[bool] = None
+    shot_format: Optional[str] = None
     home_address: Optional[str] = None
     work_address: Optional[str] = None
     mini_note: Optional[str] = None
@@ -391,6 +401,7 @@ class FolderExportBody(BaseModel):
 
 class CreateSessionBody(BaseModel):
     title: str = "Phiên mới"
+    temp: bool = False
 
 
 @app.get("/api/health")
@@ -880,6 +891,36 @@ async def list_local_actions() -> Dict[str, Any]:
     return {"actions": local_registry.catalog(), "chips": local_registry.RULES["chips"][local_registry.PLATFORM]}
 
 
+@app.post("/api/unlock")
+async def unlock_app() -> Dict[str, Any]:
+    """Mở màn khóa của app. Máy đã gỡ Windows Hello thì cho qua, vì muốn gỡ cũng phải có mật khẩu Windows."""
+    def ask() -> bool:
+        return not windows.hello_ready() or windows.hello("Mở khóa GlassAgent")
+    try:
+        return {"ok": await asyncio.to_thread(ask)}
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(status_code=502, detail=f"Chưa gọi được Windows Hello: {str(exc)[:160]}")
+
+
+@app.post("/api/lumi-picture")
+async def save_lumi_picture(request: Request) -> Dict[str, Any]:
+    """Cất ảnh Lumi do giao diện vẽ vào thư mục Ảnh. Thân yêu cầu là tệp PNG."""
+    png = await request.body()
+    if len(png) > MAX_PICTURE or not png.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise HTTPException(status_code=400, detail="Ảnh Lumi không đọc được.")
+
+    def save() -> str:
+        folder = windows.folder("pictures") / "GlassAgent"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = files.free_name(folder / "Lumi 1000.png")
+        path.write_bytes(png)
+        return str(path)
+    try:
+        return {"path": await asyncio.to_thread(save)}
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"Chưa lưu được ảnh: {exc}")
+
+
 @app.delete("/api/timers/{timer_id}")
 async def cancel_timer(timer_id: str) -> Dict[str, Any]:
     """Bỏ một hẹn giờ hoặc tắt chuông của nó. `stopwatch` là đồng hồ bấm giờ."""
@@ -990,7 +1031,7 @@ async def list_sessions() -> Dict[str, Any]:
 
 @app.post("/api/sessions")
 async def create_session(body: CreateSessionBody) -> Dict[str, Any]:
-    session = store.create_session(body.title)
+    session = store.create_session(body.title, body.temp)
     return {"session": session}
 
 
@@ -1287,6 +1328,7 @@ class MobileSettingsBody(BaseModel):
     accept_voice_agent: Optional[bool] = None
     receive_files: Optional[bool] = None
     receive_dir: Optional[str] = None
+    phone_notices: Optional[bool] = None
     allow_relay: Optional[bool] = None
 
 

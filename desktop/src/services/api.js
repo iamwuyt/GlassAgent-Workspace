@@ -64,6 +64,8 @@ export const api = {
   disconnectBugReport: () => request('/api/bug-report/account', { method: 'DELETE' }),
   retryBugReports: () => request('/api/bug-report/retry', { method: 'POST' }),
   discardBugReport: (id) => request(`/api/bug-report/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  unlockApp: () => request('/api/unlock', { method: 'POST' }),
+  saveLumiPicture: (png) => request('/api/lumi-picture', { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: png }),
   cancelTimer: (id) => request(`/api/timers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   getThemeMedia: () => request('/api/media/themes'),
   listGalleryImages: () => request('/api/gallery/images'),
@@ -167,10 +169,10 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   listSessions: () => request('/api/sessions'),
-  createSession: (title = 'Phiên làm việc mới') =>
+  createSession: (title = 'Phiên làm việc mới', temp = false) =>
     request('/api/sessions', {
       method: 'POST',
-      body: JSON.stringify({ title }),
+      body: JSON.stringify({ title, temp }),
     }),
   updateSession: (sessionId, patch) =>
     request(`/api/sessions/${sessionId}`, {

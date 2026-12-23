@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import time
-from typing import Optional
+from pathlib import Path
+from typing import Any, Optional
 
-from . import windows
+from . import files, windows
 from .registry import Context, LocalError, action
 from .router import Match
 
@@ -84,22 +85,28 @@ def look(m: Match, ctx: Context) -> str:
     return f"Đã chuyển sang giao diện {LOOKS[m.op]}."
 
 
+def keep_shot(ctx: Context, shot: Any, name: str) -> Path:
+    """Lưu một ảnh mss vừa chụp vào Ảnh/GlassAgent, theo định dạng người dùng đã chọn."""
+    from PIL import Image
+
+    folder = windows.folder("pictures") / "GlassAgent"
+    folder.mkdir(parents=True, exist_ok=True)
+    kind = "jpg" if ctx.store.config["settings"].get("shot_format") == "jpg" else "png"
+    path = files.free_name(folder / time.strftime(f"{name} %Y-%m-%d %H%M%S.{kind}"))
+    Image.frombytes("RGB", shot.size, shot.rgb).save(path, **({"quality": 92} if kind == "jpg" else {}))
+    ctx.on_undo("Chụp màn hình", lambda: files.discard(path))
+    return path
+
+
 @action("09")
 def screenshot(_m: Match, ctx: Context) -> str:
     import mss
-    import mss.tools
 
-    folder = windows.folder("pictures") / "GlassAgent"
     try:
-        folder.mkdir(parents=True, exist_ok=True)
-        path = folder / time.strftime("Màn hình %Y-%m-%d %H%M%S.png")
         with mss.mss() as screen:
-            shot = screen.grab(screen.monitors[0])
-            mss.tools.to_png(shot.rgb, shot.size, output=str(path))
+            return f"Đã lưu ảnh màn hình vào {keep_shot(ctx, screen.grab(screen.monitors[0]), 'Màn hình')}"
     except Exception as exc:
         raise LocalError(f"Không chụp được màn hình: {exc}")
-    ctx.on_undo("Chụp màn hình", path.unlink)
-    return f"Đã lưu ảnh màn hình vào {path}"
 
 
 @action("10")

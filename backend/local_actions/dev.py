@@ -14,13 +14,12 @@ from pathlib import Path
 from typing import Any, List, Optional
 from urllib.parse import unquote, urlsplit
 
-from . import calc, clock, files, text, windows
+from . import clock, files, text, windows
 from .clipboard import _swap
 from .registry import Context, LocalError, action, slow, stopped
 from .router import Match
 
 DEV_PORTS = (3000, 4200, 5000, 5173, 8000, 8080)
-MAX_LINES = 15
 
 
 @action("141")
@@ -182,26 +181,3 @@ def last_project(_m: Match, _ctx: Context) -> str:
         raise LocalError("VS Code chưa ghi lại dự án nào mở gần đây.")
     windows.start([exe, str(found[0])])
     return f"Đã mở lại {found[0].name} trong VS Code."
-
-
-@action("150")
-def git_status(_m: Match, _ctx: Context) -> str:
-    git = shutil.which("git")
-    if not git:
-        raise LocalError("Máy chưa cài Git.")
-    try:
-        places = [files.explorer()[0]]
-    except LocalError:
-        places = []
-    places += [p if p.is_dir() else p.parent for p in recent_projects()[:1]]
-    for folder in places:
-        # Không để cấu hình trong kho mã lạ tự chạy chương trình của nó.
-        code, said = windows.run([git, "-c", "core.fsmonitor=false", "-C", str(folder), "status", "--short", "--branch"])
-        if code == 0:
-            branch, *changes = said.strip().splitlines()
-            head = f"{folder.name}, nhánh {re.sub(r'[.]{3}.*', '', branch.removeprefix('## '))}: "
-            if not changes:
-                return head + "không có thay đổi nào."
-            more = f"\nvà {len(changes) - MAX_LINES} tệp nữa" if len(changes) > MAX_LINES else ""
-            return head + f"{calc.pretty(len(changes))} tệp thay đổi.\n" + "\n".join(changes[:MAX_LINES]) + more
-    raise LocalError("Thư mục đang mở không phải dự án Git. Bạn mở dự án trong File Explorer hoặc VS Code rồi thử lại nhé.")

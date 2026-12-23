@@ -676,7 +676,7 @@ def test_steps_and_delayed_steps(desk, monkeypatch):
             data = router.split(entry, rule, "pc")[0]
             for phrase in [*data.get("do", "").split(";"), data.get("then", "")]:
                 if phrase.strip() and "pc" in rule.get("on", entry["on"]):
-                    common.step(phrase.strip())
+                    common.step(phrase.strip().replace("{len}", "20 phút").replace("{time}", "06:30"))
 
 
 def test_clean_name():

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import colorsys
+import datetime as dt
 import math
 import re
 from typing import Dict, List, Optional
@@ -107,3 +108,92 @@ def group_of(what: str, groups: Dict[str, List[str]]) -> str:
     low = " " + re.sub(r"[^\w]+", " ", what.lower()).strip() + " "
     hits = [(len(word), -order, name) for order, (name, words) in enumerate(groups.items()) for word in words if f" {word} " in low]
     return max(hits)[2] if hits else "Khác"
+
+
+def travel(km: float, speed: float) -> int:
+    """Số phút đi hết quãng đường, làm tròn lên."""
+    return math.ceil(round(km / speed * 60, 6))
+
+
+def bmi(meters: float, kilos: float) -> str:
+    """Chỉ số khối cơ thể, theo ngưỡng cho người châu Á."""
+    value = math.floor(kilos / meters ** 2 * 10 + 0.5) / 10
+    name = "hơi gầy" if value < 18.5 else "cân đối" if value < 23 else "thừa cân" if value < 25 else "béo phì"
+    low, high = (_tenth(edge * meters ** 2) for edge in (18.5, 22.9))
+    return f"BMI {pretty(value)}, mức {name} theo ngưỡng cho người châu Á. Cao {pretty(meters)} m thì cân nặng hợp lý khoảng {low} đến {high} kg."
+
+
+def water_need(kilos: float) -> str:
+    """Lượng nước mỗi ngày, 30 đến 35 ml cho mỗi kg."""
+    low, high = kilos * 0.03, kilos * 0.035
+    return f"Người {pretty(kilos)} kg nên uống khoảng {_tenth(low)} đến {_tenth(high)} lít nước mỗi ngày, cỡ {math.floor(low * 4 + 0.5)} đến {math.floor(high * 4 + 0.5)} cốc 250 ml. Trời nóng hoặc tập nặng thì uống thêm."
+
+
+SLEEP_CYCLE, FALL_ASLEEP = 90, 15
+
+
+def cycles(minute: int, wake: bool) -> str:
+    """Các mốc ngủ đủ 6, 5, 4 chu kỳ. `wake`: `minute` là giờ thức dậy, tính ngược về giờ đi ngủ."""
+    found = []
+    for count in (6, 5, 4) if wake else (4, 5, 6):
+        length = count * SLEEP_CYCLE + FALL_ASLEEP
+        at = (minute - length if wake else minute + length) % 1440
+        found.append(f"{at // 60:02d}:{at % 60:02d} ({pretty(count * 1.5)} tiếng)")
+    return ", ".join(found[:-1]) + f" hoặc {found[-1]}"
+
+
+def streak(days: List[str], today: str) -> int:
+    """Số ngày liền nhau tính tới hôm nay. Hôm nay chưa điểm danh thì chuỗi tính tới hôm qua vẫn còn."""
+    done = {dt.date.fromisoformat(d) for d in days}
+    at = dt.date.fromisoformat(today)
+    if at not in done:
+        at -= dt.timedelta(days=1)
+    count = 0
+    while at in done:
+        count, at = count + 1, at - dt.timedelta(days=1)
+    return count
+
+
+def _light(rgb: List[int]) -> float:
+    red, green, blue = (v / 255 / 12.92 if v / 255 <= 0.04045 else ((v / 255 + 0.055) / 1.055) ** 2.4 for v in rgb)
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def contrast(first: List[int], second: List[int]) -> str:
+    """Độ tương phản WCAG 2 của hai màu và chỗ dùng được."""
+    low, high = sorted((_light(first), _light(second)))
+    ratio = math.floor((high + 0.05) / (low + 0.05) * 100) / 100  # cắt bớt chứ không làm tròn, để 4,499 không thành đạt
+    grade = ("đạt AAA, đọc tốt ở mọi cỡ chữ" if ratio >= 7 else "đạt AA, đọc được ở cỡ chữ thường" if ratio >= 4.5
+             else "chỉ đạt cho chữ lớn từ 24px hoặc biểu tượng" if ratio >= 3 else "chưa đạt, chữ sẽ khó đọc")
+    return f"{color(*first)[0]} và {color(*second)[0]} tương phản {pretty(ratio)}:1, {grade}."
+
+
+MAX_CREDIT = 30
+LETTERS = {"A+": 4.0, "A": 4.0, "A-": 3.7, "B+": 3.5, "B": 3.0, "B-": 2.7, "C+": 2.5, "C": 2.0, "C-": 1.7, "D+": 1.5, "D": 1.0, "F": 0.0}
+
+
+def gpa(text: str) -> Optional[str]:
+    """Điểm trung bình theo tín chỉ. Mỗi dòng một môn, cuối dòng là tín chỉ và điểm (số hoặc A, B+...), cột nào trước cũng được."""
+    rows: List[List[str]] = []
+    for line in text.splitlines():
+        found: List[str] = []
+        for part in reversed(re.split(r"[\s|;:]+", line.strip().strip("|;"))):
+            part = part.upper().replace(",", ".")
+            if len(found) == 2 or not (part in LETTERS and not set(found) & set(LETTERS) or re.fullmatch(r"[0-9]{1,2}(?:\.[0-9]{1,2})?", part)):
+                break
+            found.insert(0, part)
+        rows.append(found)
+    lettered = any(set(row) & set(LETTERS) for row in rows)
+    if lettered:
+        rows = [sorted(row, key=lambda part: part in LETTERS) for row in rows if set(row) & set(LETTERS)]
+    elif any(len(row) == 2 for row in rows):
+        rows = [row for row in rows if len(row) == 2]
+        if any("." in row[0] for row in rows) and not any("." in row[1] for row in rows):  # điểm đứng trước tín chỉ
+            rows = [row[::-1] for row in rows]
+    marks = [(float(row[0]) if len(row) == 2 else 1.0, LETTERS[row[-1]] if lettered else float(row[-1])) for row in rows if row]
+    if not marks or any(mark > 10 or not 0 < credit <= MAX_CREDIT or credit % 1 for credit, mark in marks):
+        return None
+    credits = sum(credit for credit, _ in marks)
+    average = pretty(math.floor(sum(credit * mark for credit, mark in marks) / credits * 100 + 0.5) / 100)
+    counted = f"{len(marks)} môn, {pretty(credits)} tín chỉ" if any(len(row) == 2 for row in rows) else f"{len(marks)} môn, tính các môn như nhau"
+    return f"Điểm trung bình {average}{' hệ 4' if lettered else ''} ({counted})."

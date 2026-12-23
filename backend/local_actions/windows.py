@@ -17,7 +17,7 @@ NOT_WINDOWS = "Tác vụ này chỉ chạy trên Windows."
 VK = {
     "play": 0xB3, "next": 0xB0, "prev": 0xB1, "ctrl": 0x11, "shift": 0x10, "win": 0x5B, "esc": 0x1B, "left": 0x25, "right": 0x27,
     "+": 0xBB, "0": 0x30, "p": 0x50, "c": 0x43, "d": 0x44, "l": 0x4C, "r": 0x52, "t": 0x54,
-    "b": 0x42, "o": 0x4F, "9": 0x39, "f5": 0x74, "space": 0x20, "down": 0x28,
+    "b": 0x42, "o": 0x4F, "9": 0x39, "f5": 0x74, "f11": 0x7A, "k": 0x4B, "space": 0x20, "down": 0x28,
 }
 EXTENDED = {"play", "next", "prev", "win", "left", "right", "down"}
 
@@ -556,11 +556,15 @@ def screen_off() -> None:
     ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x112, 0xF170, 2, 2, 1000, None)  # type: ignore[attr-defined]
 
 
-def restart_explorer() -> None:
+def restart_explorer(between: Callable[[], None] = lambda: None) -> None:
+    """`between`: việc cần làm lúc Explorer đang tắt."""
     need_windows()
     subprocess.run(["taskkill", "/f", "/im", "explorer.exe"], capture_output=True, timeout=15, creationflags=0x08000000)
     time.sleep(1)
-    subprocess.Popen(["explorer.exe"])
+    try:
+        between()
+    finally:
+        subprocess.Popen(["explorer.exe"])
 
 
 def owner(window: Window) -> Tuple[int, str]:
@@ -694,14 +698,25 @@ def play_wav(data: bytes) -> None:
     winsound.PlaySound(data, winsound.SND_MEMORY)  # type: ignore[attr-defined]
 
 
+# Phần mở đầu để PowerShell chờ được các hàm bất đồng bộ của WinRT: W <việc> <kiểu kết quả> [<chờ tối đa, ms>].
+WINRT = (
+    "Add-Type -AssemblyName System.Runtime.WindowsRuntime;"
+    "$as=([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 "
+    "-and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0];"
+    "function W($job,$type,$ms=4000){$t=$as.MakeGenericMethod($type).Invoke($null,@($job));$t.Wait($ms) | Out-Null;$t.Result};"
+)
+
+
+def _quoted(text: Any) -> str:
+    """Một chuỗi đặt an toàn vào lệnh PowerShell."""
+    return "'" + str(text).replace("'", "''") + "'"
+
+
 def seek(seconds: int) -> str:
     """Tua bài đang phát. Trả về tên bài, OSError nếu phần mềm nhạc không cho tua."""
     return powershell(
-        "Add-Type -AssemblyName System.Runtime.WindowsRuntime;"
-        "$as=([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 "
-        "-and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0];"
-        "function W($job,$type){$t=$as.MakeGenericMethod($type).Invoke($null,@($job));$t.Wait(4000) | Out-Null;$t.Result};"
-        "$k=[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime];"
+        WINRT
+        + "$k=[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime];"
         "$s=(W ($k::RequestAsync()) $k).GetCurrentSession();if(-not $s){throw 'Không có bài nào đang phát.'};"
         f"$p=$s.GetTimelineProperties().Position.Ticks+({seconds}*10000000);if($p -lt 0){{$p=0}};"
         "if(-not (W ($s.TryChangePlaybackPositionAsync($p)) ([bool]))){throw 'Phần mềm nhạc này không cho tua.'};"
@@ -711,12 +726,11 @@ def seek(seconds: int) -> str:
 
 def heic_to_jpg(source: Path, target: Path) -> None:
     """Đổi ảnh HEIC bằng bộ giải mã của Windows."""
-    quote = lambda p: "'" + str(p).replace("'", "''") + "'"  # noqa: E731
     powershell(
         "Add-Type -AssemblyName PresentationCore;"
-        f"$in=[IO.File]::OpenRead({quote(source)});try{{$f=[Windows.Media.Imaging.BitmapDecoder]::Create($in,'PreservePixelFormat','OnLoad').Frames[0]}}finally{{$in.Close()}};"
+        f"$in=[IO.File]::OpenRead({_quoted(source)});try{{$f=[Windows.Media.Imaging.BitmapDecoder]::Create($in,'PreservePixelFormat','OnLoad').Frames[0]}}finally{{$in.Close()}};"
         "$e=New-Object Windows.Media.Imaging.JpegBitmapEncoder;$e.QualityLevel=92;$e.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($f));"
-        f"$out=[IO.File]::Create({quote(target)});try{{$e.Save($out)}}finally{{$out.Close()}}", timeout=60)
+        f"$out=[IO.File]::Create({_quoted(target)});try{{$e.Save($out)}}finally{{$out.Close()}}", timeout=60)
 
 
 # ---------- thư mục, thùng rác, clipboard ----------
@@ -912,3 +926,122 @@ def color_filter() -> Tuple[bool, bool]:
         except OSError:
             return default
     return bool(value("Active", 0)), bool(value("HotkeyEnabled", 0)) and value("FilterType", 0) == 0
+
+
+def registry_number(path: str, name: str, value: Optional[int] = None) -> Optional[int]:
+    """Đọc một số trong HKEY_CURRENT_USER, có `value` thì ghi. None: chưa có mục này."""
+    need_windows()
+    import winreg
+
+    if value is not None:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, path) as key:  # type: ignore[attr-defined]
+            winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, value)  # type: ignore[attr-defined]
+        return value
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:  # type: ignore[attr-defined]
+            return int(winreg.QueryValueEx(key, name)[0])  # type: ignore[attr-defined]
+    except OSError:
+        return None
+
+
+# ---------- thiết bị, phần cứng ----------
+def bluetooth_batteries() -> Dict[str, int]:
+    """Phần trăm pin của thiết bị Bluetooth có báo pin cho Windows."""
+    said = powershell(
+        "Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like 'BTH*' } | ForEach-Object {"
+        "$p=Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2' -ErrorAction SilentlyContinue;"
+        "if($p.Type -eq 'Byte'){$_.FriendlyName+'|'+$p.Data} }", timeout=60)
+    pairs = (line.rpartition("|") for line in said.splitlines())
+    return {name.strip(): int(level) for name, _, level in pairs if name and level.strip().isdecimal()}
+
+
+def eject(drive: Path) -> None:
+    letter = str(drive)[:2]
+    powershell(f"(New-Object -ComObject Shell.Application).Namespace(17).ParseName({_quoted(letter)}).InvokeVerb('Eject');Start-Sleep -Milliseconds 2500")
+
+
+def printers() -> List[Dict[str, Any]]:
+    """[{name, offline, default}]"""
+    raw = powershell("ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Printer | ForEach-Object {"
+                     "@{name=$_.Name;offline=[bool]$_.WorkOffline;default=[bool]$_.Default} })", timeout=30)
+    return json.loads(raw or "[]")
+
+
+def hardware() -> Dict[str, Any]:
+    return json.loads(powershell(
+        "$c=Get-CimInstance Win32_Processor | Select-Object -First 1;$s=Get-CimInstance Win32_ComputerSystem;$o=Get-CimInstance Win32_OperatingSystem;"
+        "ConvertTo-Json -Compress -InputObject @{cpu=$c.Name;cores=$c.NumberOfCores;threads=$c.NumberOfLogicalProcessors;ram=[double]$s.TotalPhysicalMemory;"
+        "model=($s.Manufacturer+' '+$s.Model);os=$o.Caption;build=$o.BuildNumber;gpu=@(Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name })}", timeout=40))
+
+
+def camera_users() -> Dict[str, List[str]]:
+    """Ứng dụng đang giữ camera và micro, theo sổ quyền riêng tư của Windows. Mốc dừng bằng 0 nghĩa là đang dùng."""
+    need_windows()
+    import winreg
+
+    def names(root: str) -> List[str]:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, root) as key:  # type: ignore[attr-defined]
+                return [winreg.EnumKey(key, i) for i in range(winreg.QueryInfoKey(key)[0])]  # type: ignore[attr-defined]
+        except OSError:
+            return []
+
+    def busy(path: str) -> bool:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:  # type: ignore[attr-defined]
+                return bool(winreg.QueryValueEx(key, "LastUsedTimeStart")[0]) and not winreg.QueryValueEx(key, "LastUsedTimeStop")[0]  # type: ignore[attr-defined]
+        except OSError:
+            return False
+    out = {}
+    for device in ("webcam", "microphone"):
+        root = rf"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\{device}"
+        desktop = root + r"\NonPackaged"
+        out[device] = [name.split("_")[0] for name in names(root) if name != "NonPackaged" and busy(rf"{root}\{name}")]
+        out[device] += [name.split("#")[-1] for name in names(desktop) if busy(rf"{desktop}\{name}")]
+    return out
+
+
+# ---------- Windows Hello, đọc chữ ----------
+_HELLO = "$k=[Windows.Security.Credentials.UI.UserConsentVerifier,Windows.Security.Credentials.UI,ContentType=WindowsRuntime];"
+
+
+def hello_ready() -> bool:
+    """Máy đã cài Windows Hello (vân tay, khuôn mặt hoặc mã PIN)."""
+    kind = "[Windows.Security.Credentials.UI.UserConsentVerifierAvailability,Windows.Security.Credentials.UI,ContentType=WindowsRuntime]"
+    return powershell(f"{WINRT}{_HELLO}(W ($k::CheckAvailabilityAsync()) ({kind})).ToString()") == "Available"
+
+
+def hello(reason: str) -> bool:
+    """Hỏi vân tay, khuôn mặt hoặc mã PIN bằng khung của Windows."""
+    kind = "[Windows.Security.Credentials.UI.UserConsentVerificationResult,Windows.Security.Credentials.UI,ContentType=WindowsRuntime]"
+    return powershell(f"{WINRT}{_HELLO}(W ($k::RequestVerificationAsync({_quoted(reason)})) ({kind}) 90000).ToString()", timeout=100) == "Verified"
+
+
+def read_picture(path: Path) -> List[List[Dict[str, Any]]]:
+    """Chữ trong ảnh theo từng dòng, mỗi chữ có {t, x, y, w, h} tính bằng điểm ảnh. Dùng bộ OCR sẵn trong Windows."""
+    raw = powershell(
+        WINRT
+        + "$null=[Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime];$null=[Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime];"
+        "$null=[Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics,ContentType=WindowsRuntime];$null=[Windows.Globalization.Language,Windows.Globalization,ContentType=WindowsRuntime];"
+        "$l=New-Object Windows.Globalization.Language 'vi';"
+        "$e=if([Windows.Media.Ocr.OcrEngine]::IsLanguageSupported($l)){[Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($l)}else{[Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()};"
+        "if(-not $e){throw 'Windows chưa cài bộ đọc chữ trong ảnh cho ngôn ngữ nào.'};"
+        f"$f=W ([Windows.Storage.StorageFile]::GetFileFromPathAsync({_quoted(path)})) ([Windows.Storage.StorageFile]);"
+        "$s=W ($f.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream,Windows.Storage.Streams,ContentType=WindowsRuntime]);"
+        "$d=W ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($s)) ([Windows.Graphics.Imaging.BitmapDecoder]);"
+        "$b=W ($d.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap,Windows.Graphics.Imaging,ContentType=WindowsRuntime]) 15000;"
+        "$r=W ($e.RecognizeAsync($b)) ([Windows.Media.Ocr.OcrResult,Windows.Foundation,ContentType=WindowsRuntime]) 30000;$s.Dispose();"
+        "ConvertTo-Json -Compress -Depth 4 -InputObject @($r.Lines | ForEach-Object { ,@($_.Words | ForEach-Object {"
+        "@{t=$_.Text;x=$_.BoundingRect.X;y=$_.BoundingRect.Y;w=$_.BoundingRect.Width;h=$_.BoundingRect.Height} }) })", timeout=60)
+    return [line for line in json.loads(raw or "[]") if line]
+
+
+def bounds(window: Window) -> Tuple[int, int, int, int]:
+    """Khung nhìn thấy của cửa sổ: trái, trên, rộng, cao. Không tính phần bóng đổ trong suốt."""
+    from ctypes import wintypes
+
+    need_windows()
+    rect = wintypes.RECT()
+    if ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(window.handle), 9, ctypes.byref(rect), ctypes.sizeof(rect)):  # type: ignore[attr-defined]
+        raise OSError("Windows không cho biết vị trí cửa sổ này.")
+    return rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top

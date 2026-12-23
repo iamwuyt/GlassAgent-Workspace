@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlarmClock, BellRing, CloudRain, Repeat, X, Zap } from 'lucide-react';
+import { AlarmClock, BellRing, CloudRain, Music2, Repeat, X, Zap } from 'lucide-react';
 import { miniClock, timerRows } from './timers.mjs';
 
 /** Giờ hiện tại, mỗi giây một nhịp, chỉ chạy khi có thứ cần đếm. */
@@ -22,10 +22,10 @@ export function useMiniClock(timers) {
 }
 
 /** Hẹn giờ, báo thức, lời nhắc và đồng hồ bấm giờ, nằm ngay trên ô nhập. */
-export function TimerStrip({ timers, onCancel, noise, onNoiseOff }) {
+export function TimerStrip({ timers, onCancel, noise, onNoiseOff, bpm, onBeatOff }) {
   const now = useNow(busy(timers));
   const rows = timerRows(timers, now);
-  if (!rows.length && !noise) return null;
+  if (!rows.length && !noise && !bpm) return null;
   return (
     <div className="lumi-timers no-drag" data-testid="lumi-timers">
       {noise && (
@@ -33,6 +33,14 @@ export function TimerStrip({ timers, onCancel, noise, onNoiseOff }) {
           <CloudRain size={13} />
           <span>{noise}</span>
           <button type="button" onClick={onNoiseOff} aria-label={`Tắt ${noise}`}><X size={12} /></button>
+        </div>
+      )}
+      {bpm > 0 && (
+        <div>
+          <Music2 size={13} />
+          <span>Máy đếm nhịp</span>
+          <b>{bpm}</b>
+          <button type="button" onClick={onBeatOff} aria-label="Tắt máy đếm nhịp"><X size={12} /></button>
         </div>
       )}
       {rows.map((r) => (

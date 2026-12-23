@@ -20,7 +20,7 @@ def _length(m: Match) -> str:
 
 
 def _fill(template: str, m: Match, ctx: Context, coded: bool) -> str:
-    """Điền {text}, {q}, {len}, {clip}. Chữ nằm trong ngoặc nhọn mà không phải tên thông số là chữ cần mã hóa cho link."""
+    """Điền {text}, {q}, {time}, {len}, {clip}. Chữ nằm trong ngoặc nhọn mà không phải tên thông số là chữ cần mã hóa cho link."""
     def one(found: "re.Match[str]") -> str:
         name = found[1]
         value = _length(m) if name == "len" else ctx.clips.read().strip()[:1500] if name == "clip" else m.args.get(name, None if coded else found[0])
@@ -51,7 +51,7 @@ def step(phrase: str) -> Callable[[Context], Any]:
 @action("do")
 def do(m: Match, ctx: Context) -> Reply:
     """`do`: các câu lệnh làm ngay, cách nhau bằng dấu chấm phẩy. `then`: câu lệnh chạy sau `sec` giây."""
-    steps = [step(p.strip()) for p in m.data.get("do", "").split(";") if p.strip()]
+    steps = [step(_fill(p.strip(), m, ctx, False)) for p in m.data.get("do", "").split(";") if p.strip()]
     lines = [_fill(m.data["say"], m, ctx, False)] if "say" in m.data else []
     out = Reply("")
     if len(steps) == 1:

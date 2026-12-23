@@ -41,6 +41,14 @@ class History:
             self._items.appendleft(copied)
         return True
 
+    def forget(self, copied: Optional[str] = None) -> None:
+        """Quên một đoạn, hoặc quên hết."""
+        with self._lock:
+            if copied is None:
+                self._items.clear()
+            elif copied in self._items:
+                self._items.remove(copied)
+
     def read(self) -> str:
         copied = windows.read_clipboard()
         if not copied.strip():

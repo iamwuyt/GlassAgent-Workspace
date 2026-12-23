@@ -326,6 +326,15 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange, light
           </span>
           <input type="checkbox" checked={Boolean(settings.allow_relay)} onChange={(e) => patch({ allow_relay: e.target.checked })} />
         </label>
+        <label style={rowStyle}>
+          <span>
+            Hiện thông báo của điện thoại Android trên PC này
+            <span style={{ display: 'block', ...hintStyle, marginTop: 2 }}>
+              Trên điện thoại bạn nói "đưa thông báo lên máy tính" để cấp quyền. Tin có mã xác minh không được gửi.
+            </span>
+          </span>
+          <input type="checkbox" checked={Boolean(settings.phone_notices)} onChange={(e) => patch({ phone_notices: e.target.checked })} />
+        </label>
         {err && <div style={{ fontSize: 12, color: 'var(--p-fb7185, #fb7185)' }}>{err}</div>}
         {msg && <div style={{ fontSize: 12, color: 'var(--p-7dd3fc, #7dd3fc)' }}>{msg}</div>}
       </div>

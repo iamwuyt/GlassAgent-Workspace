@@ -30,6 +30,14 @@ export function workoutAt(sec, { work, rest, rounds }) {
     : { label: 'Nghỉ', kind: 'rest', left: Math.ceil(work + rest - inside), round: round + 1, part: (inside - work) / rest };
 }
 
+/** Bài giãn cơ: hết động tác này sang động tác kế, không nghỉ giữa. `part` là phần đã qua của động tác. */
+export function stretchAt(at, { moves, sec }) {
+  const step = Math.floor(at / sec);
+  if (step >= moves.length) return null;
+  const inside = at - step * sec;
+  return { label: moves[step], kind: 'work', left: Math.ceil(sec - inside), round: step + 1, part: inside / sec };
+}
+
 /** Chuông pha lê: ba nốt ngân dài, cùng dạng công thức với sounds.json. */
 export const CHIME = [
   ['tone', 1046.5, 0, 3.4, 0.16], ['tone', 1568, 0.05, 2.8, 0.09], ['tone', 2093, 0.1, 2.2, 0.05], ['tone', 2637, 0.16, 1.6, 0.03],

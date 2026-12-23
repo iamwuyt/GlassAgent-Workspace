@@ -17,7 +17,7 @@ from .clipboard import History
 log = logging.getLogger(__name__)
 LABEL = "Cục bộ · 0 token"
 EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
-CHANGES_SETTINGS = ("08", "10", "80", "91", "96", "97", "100", "158", "193", "194", "330")
+CHANGES_SETTINGS = ("08", "10", "80", "91", "96", "97", "100", "158", "193", "194", "330", "415", "460", "494", "495", "499", "500")
 
 
 class LocalAsk:

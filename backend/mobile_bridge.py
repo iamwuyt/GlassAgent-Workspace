@@ -6,7 +6,7 @@ App Android (bridge/PcLanWebSocketClient.kt) quét mã QR chứa
 Mọi gói tin là JSON {"type": ..., "payload": {...}}.
 
 Android -> PC: auth_hello, ping, pong, clipboard_sync, remote_voice_cmd,
-               remote_camera_frame, skill_sync, key_sync_request, key_sync, cmd_control
+               remote_camera_frame, skill_sync, key_sync_request, key_sync, cmd_control, notice
 PC -> Android: auth_ok, auth_error, ping, pong, clipboard_sync, skill_sync,
                agent_dispatch, file_push, file_cancel, key_sync_request, key_sync
 
@@ -60,6 +60,7 @@ MAX_CLIPBOARD_CHARS = 100_000
 MAX_CAMERA_B64 = 4 * 1024 * 1024
 KEY_SYNC_TIMEOUT_SEC = 15.0
 SEND_TIMEOUT_SEC = 8.0
+SPEED_PART, SPEED_PARTS = 256 * 1024, 16  # gói thử băng thông, đủ nhỏ để iPhone nhận được
 PIN_TTL_SEC = 600.0
 PIN_MAX_TRIES = 5
 CLOSE_REPLACED = 4409
@@ -77,6 +78,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "accept_voice_agent": True,
     "receive_files": True,
     "receive_dir": "",  # nơi lưu ảnh/video từ điện thoại; để trống = Downloads/GlassAgent
+    "phone_notices": False,  # hiện thông báo của điện thoại lên góc màn hình PC
     "allow_relay": True,  # các điện thoại ra lệnh, gửi tệp, clipboard, key cho nhau qua PC
 }
 
@@ -291,6 +293,9 @@ class MobileBridge:
         self._commands: Dict[Tuple[str, str], Dict[str, str]] = {}
         # Yêu cầu lấy key đang chờ điện thoại trả lời (theo id điện thoại).
         self._key_waiters: Dict[str, asyncio.Future] = {}
+        self._answers: Dict[str, asyncio.Future] = {}  # mã lệnh -> câu trả lời đang chờ
+        self._pongs: Dict[int, asyncio.Future] = {}  # mốc của gói đo băng thông
+        self.quiet_until = 0.0  # tạm không hiện thông báo của điện thoại tới lúc này
         self.settings_file = self.data_dir / "mobile_bridge.json"
         self.settings: Dict[str, Any] = dict(DEFAULT_SETTINGS)
         self.token = ""
@@ -552,6 +557,45 @@ class MobileBridge:
             targets = [c for c in targets if not need or c.proto < 2 or need in c.caps]
         return sum(await asyncio.gather(*(c.send(msg_type, payload) for c in targets)))
 
+    async def ask(self, prompt: str, timeout: float = 8.0) -> Dict[str, str]:
+        """Nhờ các điện thoại chạy một lệnh tại chỗ rồi chờ câu trả lời: {tên máy: câu trả lời}. Máy trả lời chậm thì bỏ qua."""
+        async def one(client: MobileClient) -> Optional[Tuple[str, str]]:
+            code = uuid.uuid4().hex
+            answer = self._answers[code] = asyncio.get_running_loop().create_future()
+            try:
+                if not await client.send("agent_dispatch", {"prompt": prompt, "local": True, "cmdId": code}):
+                    return None
+                return client.device_name, await asyncio.wait_for(answer, timeout)
+            except asyncio.TimeoutError:
+                return None
+            finally:
+                self._answers.pop(code, None)
+        found = await asyncio.gather(*(one(c) for c in list(self.clients.values()) if "local" in c.caps))
+        return dict(pair for pair in found if pair)
+
+    async def speed(self, client: MobileClient, timeout: float = 25.0) -> Optional[float]:
+        """Đo số byte mỗi giây tới một điện thoại bằng các gói ping có độn thêm chữ. None nếu máy không trả lời."""
+        async def trip(parts: int, size: int) -> float:
+            first = int(time.time() * 1000) * 1000  # khác mốc của ping thường nên không lẫn vào độ trễ
+            waits = {first + i: asyncio.get_running_loop().create_future() for i in range(parts)}
+            self._pongs.update(waits)
+            started = time.perf_counter()
+            try:
+                for ts in waits:
+                    if not await client.send("ping", {"ts": ts, "pad": "x" * size}):
+                        raise asyncio.TimeoutError
+                await asyncio.wait_for(asyncio.gather(*waits.values()), timeout)
+                return time.perf_counter() - started
+            finally:
+                for ts in waits:
+                    self._pongs.pop(ts, None)
+        try:
+            empty = await trip(1, 0)
+            full = await trip(SPEED_PARTS, SPEED_PART)
+        except asyncio.TimeoutError:
+            return None
+        return SPEED_PART * SPEED_PARTS / max(full - empty, 0.001)
+
     # ---------- đồng bộ API key ----------
     async def request_keys(self, device_id: Optional[str] = None, timeout: float = KEY_SYNC_TIMEOUT_SEC) -> Dict[str, Any]:
         """PC bấm đồng bộ: lấy key của điện thoại, chỉ thêm key chưa có."""
@@ -775,7 +819,11 @@ class MobileBridge:
                 ts = int(p.get("ts") or 0)
             except Exception:
                 ts = 0
-            if ts > 0:
+            waiting = self._pongs.get(ts)
+            if waiting:
+                if not waiting.done():
+                    waiting.set_result(None)
+            elif ts > 0:
                 before, client.latency_ms = client.latency_ms, max(1, int(time.time() * 1000) - ts)
                 if before is None or abs(before - client.latency_ms) >= 5:  # số nhích vài ms thì không cần báo lại
                     await self._emit_status()
@@ -812,11 +860,21 @@ class MobileBridge:
         elif msg_type == "cmd_control":
             await self._control_command(client, p)
         elif msg_type == "cmd_status":
+            answer = self._answers.get(cmd_id(p))
+            if answer:
+                if p.get("state") in FINAL_STATES and not answer.done():
+                    answer.set_result(str(p.get("message") or "")[:2000])
+                return
             # Kết quả lệnh do chính PC gửi xuống điện thoại.
             await self.emit({
                 "type": "mobile_cmd_status", "device": client.device_name, "device_id": client.id,
                 "cmd_id": cmd_id(p), "state": str(p.get("state") or ""), "message": str(p.get("message") or "")[:2000],
             })
+        elif msg_type == "notice":
+            if self.settings.get("phone_notices") and time.time() >= self.quiet_until:
+                box = {key: str(p.get(key) or "").strip()[:limit] for key, limit in (("app", 60), ("title", 120), ("text", 400))}
+                if box["title"] or box["text"]:
+                    await self.emit({"type": "phone_notice", "device": client.device_name, **box})
         elif msg_type == "remote_camera_frame":
             b64 = str(p.get("jpegBase64") or "")
             if not b64 or len(b64) > MAX_CAMERA_B64:

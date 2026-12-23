@@ -14,6 +14,7 @@ from . import windows
 
 Broadcast = Callable[[Dict[str, Any]], Awaitable[None]]
 MONTH = "month"  # mục lặp hằng tháng ghi ngày trong khóa này
+DAY = 86400
 LATE = 60  # trễ hơn một phút là do máy tắt hoặc ngủ
 MAX_ITEMS = 50
 
@@ -155,7 +156,9 @@ class TimerCenter:
                 if item["at"] <= now and item.get(MONTH):
                     keep.append({**item, "at": monthly(item[MONTH], item["at"], now)})
                 elif item["at"] <= now and item["every"]:
-                    keep.append({**item, "at": now + item["every"]})
+                    # Lời nhắc hằng ngày giữ đúng giờ đã đặt, lời nhắc cách quãng đếm lại từ lúc reo.
+                    rounds = int((now - item["at"]) // item["every"]) + 1
+                    keep.append({**item, "at": item["at"] + rounds * item["every"] if item["every"] >= DAY else now + item["every"]})
             self._items = keep
             # Lỡ giờ lúc máy tắt thì chỉ báo bằng chữ, không reo chuông.
             self._ringing = [r for r in self._ringing if r["id"] not in {f["id"] for f in fired}] + [f for f in fired if not f["late"] and not f.get("then")]

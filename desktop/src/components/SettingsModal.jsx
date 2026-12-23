@@ -119,6 +119,7 @@ export default function SettingsModal({
   onMinimizeToPill,
   onRunPlaybook,
   onReplayTour,
+  browseSounds = false,
   logSessions = [],
   onOpenLog,
 }) {
@@ -1787,6 +1788,10 @@ export default function SettingsModal({
                 </div>
                 <LookChoice title="Tự đổi hình nền" items={WALLPAPER_AUTO} value={lumi.auto} onPick={(id) => handleSettingPatch({ lumi_wallpaper_auto: id })} />
                 <LookChoice title="Màu mắt Lumi" items={LUMI_EYES} value={lumi.eyes} onPick={(id) => { sound.sfx('blink'); handleSettingPatch({ lumi_eyes: id }); }} />
+                <label className="lumi-gaze">
+                  <span>Mắt nhìn theo con trỏ chuột</span>
+                  <input type="checkbox" checked={config.settings?.lumi_gaze !== false} onChange={(e) => handleSettingPatch({ lumi_gaze: e.target.checked })} />
+                </label>
               </div>
 
               <div className="role-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -1845,7 +1850,7 @@ export default function SettingsModal({
                 </label>
               </div>
 
-              <SoundCard settings={config.settings} onPatch={handleSettingPatch} />
+              <SoundCard settings={config.settings} onPatch={handleSettingPatch} browse={browseSounds} />
 
               <div className="role-card lumi-sound">
                 <label className="lumi-sound-head">

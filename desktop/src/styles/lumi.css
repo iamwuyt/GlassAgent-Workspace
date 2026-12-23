@@ -164,6 +164,17 @@
 .lumi-timers .ringing { border-color: var(--accent); }
 .lumi-timers .ringing button { padding: 3px 9px; color: #fff; background: #d4470c; white-space: nowrap; }
 
+/* ---------- Màn che và màn khóa ---------- */
+.lumi-veil {
+  position: fixed; inset: 0; z-index: 500; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; outline: 0;
+  color: #0f172a; background: #ffffff; border-radius: inherit; text-align: center;
+}
+.lumi-veil.dark { color: #f8fafc; background: #05070c; }
+.lumi-veil h2 { margin: 14px 0 0; font-size: 20px; font-weight: 600; }
+.lumi-veil p { margin: 0 24px; font-size: 14px; opacity: 0.72; }
+.lumi-veil button { margin-top: 14px; padding: 9px 22px; font: inherit; font-weight: 600; font-size: 14px; color: #fff; background: #d4470c; border: 0; border-radius: 999px; cursor: pointer; }
+.lumi-veil button:disabled { opacity: 0.6; cursor: default; }
+
 /* ---------- Màn hình yên tĩnh: đồng hồ, nhịp thở, bài tập ---------- */
 .lumi-calm {
   position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; outline: 0;
@@ -343,6 +354,7 @@
 /* ---------- Âm thanh ---------- */
 .lumi-sound { display: flex; flex-direction: column; gap: 12px; }
 .lumi-sound-head, .lumi-volume span { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lumi-gaze { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; font-weight: 600; font-size: 13.5px; cursor: pointer; }
 .lumi-sound-head { font-weight: 600; font-size: 13.5px; cursor: pointer; }
 .lumi-volume { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
 .lumi-volume input { width: 100%; }

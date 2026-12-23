@@ -60,10 +60,10 @@ class Context:
         self.undos.append((label, back))
         del self.undos[:-MAX_UNDO]
 
-    def wait(self, coro: Any) -> Any:
+    def wait(self, coro: Any, seconds: float = 20) -> Any:
         """Chờ một việc bất đồng bộ của backend từ luồng đang chạy tác vụ."""
         assert self.loop
-        return asyncio.run_coroutine_threadsafe(coro, self.loop).result(20)
+        return asyncio.run_coroutine_threadsafe(coro, self.loop).result(seconds)
 
 
 Handler = Callable[[Match, Context], Union[str, Reply]]
@@ -136,6 +136,6 @@ def run(match: Match, ctx: Context) -> Reply:
 
 
 from . import (  # noqa: E402,F401  nạp các nhóm để chúng tự đăng ký
-    admin, apps, browser, clipboard, clips, clocks, comfort, common, daily, desktop, dev, docs, files, folders, images, lan, lines, macros, media, meetings, network, notes, pages,
-    pictures, places, purse, remote, screens, system, tools, video,
+    admin, apps, browser, capture, clipboard, clips, clocks, comfort, common, daily, desktop, dev, docs, files, folders, gear, habits, images, lan, lines, macros, media, meetings,
+    network, notes, pages, peers, pictures, places, privacy, purse, remote, repo, screens, study, system, tools, tuning, video, webdev,
 )
