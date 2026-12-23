@@ -5,14 +5,14 @@ import { LAN_H, LAN_W, lanScene } from './lanScene.mjs';
 const TAU = Math.PI * 2;
 /** Cắt bớt phần trống quanh khung maket để chữ trong thẻ nhỏ vẫn đọc được. */
 const LEFT = 85;
-const TOP = 80;
 const WIDTH = LAN_W - LEFT * 2;
-const HEIGHT = 370;
+/** Vòng tròn ba máy trở lên cao hơn cảnh hai máy: [mép trên, chiều cao]. */
+const frameOf = (count) => (count > 2 ? [50, 475] : [80, 370]);
 
 function label(ctx, x, y, text, light, strong) {
   ctx.font = `600 ${strong ? 25 : 22}px 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif`;
   let shown = text;
-  while (shown.length > 4 && ctx.measureText(shown).width > 230) shown = `${shown.slice(0, -2).trimEnd()}…`;
+  while (shown.length > 4 && ctx.measureText(shown).width > (strong ? 270 : 230)) shown = `${shown.slice(0, -2).trimEnd()}…`;
   const w = ctx.measureText(shown).width + 30;
   const h = strong ? 42 : 36;
   ctx.beginPath();
@@ -78,6 +78,7 @@ function beam(ctx, t, x1, x2, y, alpha) {
 /** Cảnh ghép máy. `names` gồm máy này và các máy đang nối; `latency` là độ trễ đo được, chưa có thì chỉ ghi LAN. */
 export default function LanScene({ names, latency = null, light = true, width = 300 }) {
   const ref = useRef(null);
+  const [top, height] = frameOf(names.length);
   const live = useRef({});
   live.current = { names, latency, light };
 
@@ -86,7 +87,7 @@ export default function LanScene({ names, latency = null, light = true, width = 
     const ctx = cv.getContext('2d');
     const k = (width * Math.min(2, Math.max(1.5, window.devicePixelRatio || 1))) / WIDTH;
     cv.width = Math.round(WIDTH * k);
-    cv.height = Math.round(HEIGHT * k);
+    cv.height = Math.round(height * k);
     const stamp = document.createElement('canvas');
     stamp.width = Math.round(190 * k);
     stamp.height = stamp.width;
@@ -101,14 +102,14 @@ export default function LanScene({ names, latency = null, light = true, width = 
       const scene = lanScene(who.length, t);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, cv.width, cv.height);
-      ctx.setTransform(k, 0, 0, k, -LEFT * k, -TOP * k);
+      ctx.setTransform(k, 0, 0, k, -LEFT * k, -top * k);
       const lan = ms ? `LAN · ${ms} ms` : 'LAN đã nối';
       if (scene.beam > 0.01) {
         const [a, b] = scene.lumis;
         beam(ctx, t, a.x, b.x, scene.beamY, scene.beam);
         label(ctx, LAN_W / 2, scene.beamY - 72, scene.linked ? lan : 'Đang nối LAN', day, true);
       } else if (who.length > 2) {
-        label(ctx, LAN_W / 2, LAN_H / 2, `${who.length} thiết bị · ${ms ? lan : 'LAN'}`, day, true);
+        label(ctx, LAN_W / 2, LAN_H / 2, `${who.length} thiết bị · ${ms ? `${ms} ms` : 'LAN'}`, day, true);
       }
       // Lumi ở phía sau vẽ trước để Lumi phía trước che lên.
       scene.lumis.map((l, i) => ({ ...l, i })).sort((a, b) => a.y - b.y).forEach((l) => {
@@ -127,5 +128,5 @@ export default function LanScene({ names, latency = null, light = true, width = 
     return () => cancelAnimationFrame(raf);
   }, [width, names.length, light]);
 
-  return <canvas ref={ref} style={{ width, height: (width * HEIGHT) / WIDTH, display: 'block' }} role="img" aria-label={`Đã kết nối: ${names.join(', ')}`} />;
+  return <canvas ref={ref} style={{ width, height: (width * height) / WIDTH, display: 'block' }} role="img" aria-label={`Đã kết nối: ${names.join(', ')}`} />;
 }

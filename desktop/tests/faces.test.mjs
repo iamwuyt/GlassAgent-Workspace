@@ -1,5 +1,5 @@
 // Kiểm thử 30 nét mặt và chuyển động của Lumi, đồng thời giữ faces.json khớp công thức cho Android và iPhone đối chiếu.
-// Sửa công thức thì chạy: UPDATE_FACES=1 node --test tests/faces.test.mjs rồi chép faces.json sang repo glassagent-android/lumi/.
+// Sửa công thức thì chạy: UPDATE_FACES=1 node --test tests/faces.test.mjs rồi chép faces.json sang repo glassagent-android/lumi-doi-chieu/.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';

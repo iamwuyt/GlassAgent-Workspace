@@ -1,5 +1,5 @@
 // Cảnh ghép máy. lanScene.json là bảng đối chiếu cho Android và iPhone:
-// UPDATE_FACES=1 node --test tests/lanScene.test.mjs rồi chép sang repo glassagent-android/lumi/.
+// UPDATE_FACES=1 node --test tests/lanScene.test.mjs rồi chép sang repo glassagent-android/lumi-doi-chieu/.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
