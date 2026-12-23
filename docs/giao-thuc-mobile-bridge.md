@@ -652,7 +652,7 @@ Một gói lệnh dùng chung cho mọi máy nhận:
 - `message` tối đa 4000 ký tự. Bỏ qua `state` lạ.
 - **Máy ra lệnh mất kết nối giữa chừng** (iPhone ra nền): PC giữ trạng thái **mới nhất** của từng lệnh trong 30 phút và gửi lại ngay sau `peer_list` khi máy đó nối lại. Có thể nhận trùng một trạng thái.
 
-**Tiến độ kèm theo (chỉ khi lệnh chạy trên PC, đều có thể vắng mặt):** `step` số bước đã làm, `action` tên bước vừa làm, `remaining` và `limit` số giây còn lại và số giây cho phép, `ask` mã câu hỏi khi `state` là `approval`, `control: true` nếu điều khiển từ xa được. PC gửi lại khi xong một bước hoặc đổi trạng thái, không gửi mỗi giây; máy nhận tự đếm lùi.
+**Tiến độ kèm theo (chỉ khi lệnh chạy trên PC, đều có thể vắng mặt):** `step` số bước đã làm, `action` tên bước vừa làm, `remaining` và `limit` số giây còn lại và số giây cho phép, `ask` mã câu hỏi khi `state` là `approval`, `control: true` nếu điều khiển từ xa được, `guard` khi `state` là `paused` vì PC tự dừng: `red` (Tầng Đỏ) hoặc `smart_stop`. PC gửi lại khi xong một bước hoặc đổi trạng thái, không gửi mỗi giây; máy nhận tự đếm lùi.
 
 ### 7.5b. Điều khiển lệnh đang chạy trên PC: `cmd_control`
 

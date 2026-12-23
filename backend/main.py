@@ -1074,7 +1074,7 @@ def _report_run(session_id: str, on_status: StatusFn) -> Callable[[Dict[str, Any
     async def emit(evt: Dict[str, Any]) -> None:
         nonlocal state, answer, failed
         await broadcast(evt)
-        kind, report, ask = evt.get("type"), None, ""
+        kind, report, ask, guard = evt.get("type"), None, "", ""
         if kind == "agent_message":
             answer = str(evt.get("content") or "") or answer
         elif kind == "message_stream_end":
@@ -1097,7 +1097,7 @@ def _report_run(session_id: str, on_status: StatusFn) -> Callable[[Dict[str, Any
             if now and (first or now != state):
                 report = (now, "")
         elif kind == "status" and evt.get("guard"):
-            report = ("paused", str(evt.get("message") or ""))
+            report, guard = ("paused", str(evt.get("message") or "")), str(evt["guard"].get("kind") or "")
         elif kind == "status" and evt.get("status") == "running" and state != "running":
             report = ("running", "")
         elif kind == "run_finished":
@@ -1108,7 +1108,7 @@ def _report_run(session_id: str, on_status: StatusFn) -> Callable[[Dict[str, Any
         if report:
             state = report[0]
             try:
-                await on_status(*report, **({} if report[0] in FINAL_STATES else {**progress, "ask": ask}))
+                await on_status(*report, **({} if report[0] in FINAL_STATES else {**progress, "ask": ask, "guard": guard}))
             except Exception:
                 pass
 
