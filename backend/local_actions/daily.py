@@ -29,7 +29,7 @@ def _path(ctx: Context) -> Path:
 
 
 def read_book(ctx: Context) -> Dict[str, Any]:
-    book: Dict[str, Any] = {"water": {}, "buy": [], "todo": []}
+    book: Dict[str, Any] = {"water": {}, "buy": [], "todo": [], "trip": [], "kept": {}}
     try:
         saved = json.loads(_path(ctx).read_text(encoding="utf-8"))
         book.update({k: v for k, v in saved.items() if k in book and isinstance(v, type(book[k]))})

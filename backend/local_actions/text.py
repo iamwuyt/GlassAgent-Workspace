@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import base64
+import html
 import json
 import re
 import unicodedata
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import quote, unquote
+
+from . import calc
 
 URL = re.compile(r"https?://[^\s<>\"']+", re.I)
 TRACKERS = {
@@ -201,3 +204,108 @@ def unix_seconds(text: str) -> Optional[float]:
     """Mốc Unix trong đoạn chữ, nhận cả giây lẫn mili giây."""
     m = re.fullmatch(r"\s*([0-9]{9,10}|[0-9]{12,13})(?:\.[0-9]+)?\s*", text)
     return None if not m else int(m[1]) / (1000 if len(m[1]) > 10 else 1)
+
+
+# ---------- lọc và xếp dòng ----------
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+PHONE = re.compile(r"(?<![0-9])(?:\+?84|0)(?:[ .()-]{0,2}[0-9]){9,10}(?![0-9])")
+NUMBER = re.compile(r"(?<![\w.,/])(-?)([0-9][0-9.,]*)(?![0-9.,]) ?(k|tr|triệu|đ|vnđ|vnd|%)?(?![\w/])", re.I)
+SCALE = {"k": 1000, "tr": 10 ** 6, "triệu": 10 ** 6}
+
+
+def _once(items: List[str]) -> str:
+    return "\n".join(dict.fromkeys(items))
+
+
+def emails(text: str) -> str:
+    return _once([m.rstrip(".-").lower() for m in EMAIL.findall(text)])
+
+
+def phones(text: str) -> str:
+    """Số điện thoại Việt Nam, viết lại dạng 0901234567."""
+    found = [re.sub(r"[^0-9]", "", m[0]) for m in PHONE.finditer(text)]
+    return _once([n for n in ("0" + d[2:] if d.startswith("84") else d for d in found) if len(n) in (10, 11)])
+
+
+def all_links(text: str) -> str:
+    return _once(links(text))
+
+
+def no_tone(text: str) -> str:
+    """Bỏ dấu tiếng Việt, giữ chữ hoa, chữ thường."""
+    parts = unicodedata.normalize("NFD", text.replace("đ", "d").replace("Đ", "D"))
+    return unicodedata.normalize("NFC", re.sub("[\u0300-\u036f]", "", parts))
+
+
+def slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", no_tone(text).lower()).strip("-")
+
+
+def _full(text: str) -> List[str]:
+    return [line.strip() for line in _lines(text) if line.strip()]
+
+
+def one_line(text: str) -> str:
+    return ", ".join(line.rstrip(",;") for line in _full(text))
+
+
+def number_lines(text: str) -> str:
+    """Đánh số các dòng có chữ. Dòng đã có số ở đầu thì đánh lại."""
+    return "\n".join(f"{i}. {re.sub(r'^[0-9]+[.)] +', '', line)}" for i, line in enumerate(_full(text), 1))
+
+
+def around_lines(text: str, words: str, end: bool) -> str:
+    return "\n".join((f"{line} {words}" if end else f"{words} {line}") if line.strip() else line for line in _lines(text))
+
+
+def no_html(text: str) -> str:
+    """Chữ trong một đoạn HTML, mỗi khối một dòng."""
+    text = re.sub(r"<!--.*?-->|<(script|style)\b.*?</\1\s*>", "", text, flags=re.S | re.I)
+    text = re.sub(r"\s+", " ", text)
+    text = re.sub(r"<br\b[^>]*>|</(?:p|div|li|tr|h[1-6]|ul|ol|table|section|article)\s*>", "\n", text, flags=re.I)
+    return tidy(html.unescape(re.sub(r"</?[a-z][^>]*>", "", text, flags=re.I)))
+
+
+def numbers(text: str) -> List[float]:
+    """Các số đứng riêng trong đoạn, hiểu cả 1.250.000đ, 1.250,5 và 45k."""
+    out = []
+    for m in NUMBER.finditer(text):
+        n = calc.written(m[2].rstrip(".,"))
+        if n is not None:
+            out.append((-n if m[1] else n) * SCALE.get((m[3] or "").lower(), 1))
+    return out
+
+
+# ---------- đọc số ----------
+_WORDS = ("không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín")
+
+
+def _three(n: int, full: bool) -> List[str]:
+    """Đọc số dưới 1000. `full`: đứng sau một nhóm lớn hơn nên phải đọc cả "không trăm"."""
+    hundred, ten, one = n // 100, n // 10 % 10, n % 10
+    out = [_WORDS[hundred], "trăm"] if hundred or full else []
+    if ten:
+        out += ["mười"] if ten == 1 else [_WORDS[ten], "mươi"]
+    elif one and out:
+        out.append("linh")
+    if one:
+        out.append("mốt" if one == 1 and ten > 1 else "lăm" if one == 5 and ten else _WORDS[one])
+    return out
+
+
+def _spoken(n: int, full: bool = False) -> List[str]:
+    out: List[str] = []
+    if n >= 10 ** 9:
+        out, n, full = [*_spoken(n // 10 ** 9), "tỷ"], n % 10 ** 9, True
+    for size, name in ((10 ** 6, "triệu"), (1000, "nghìn"), (1, "")):
+        part = n // size % 1000
+        if part:
+            out += [*_three(part, full), *([name] if name else [])]
+        full = full or bool(part)
+    return out
+
+
+def money_words(n: int) -> str:
+    """1250000 thành "Một triệu hai trăm năm mươi nghìn đồng"."""
+    said = " ".join(_spoken(n) or ["không"])
+    return f"{said[0].upper()}{said[1:]} đồng"

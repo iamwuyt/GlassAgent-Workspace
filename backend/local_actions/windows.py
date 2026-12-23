@@ -17,8 +17,9 @@ NOT_WINDOWS = "Tác vụ này chỉ chạy trên Windows."
 VK = {
     "play": 0xB3, "next": 0xB0, "prev": 0xB1, "ctrl": 0x11, "shift": 0x10, "win": 0x5B, "esc": 0x1B, "left": 0x25, "right": 0x27,
     "+": 0xBB, "0": 0x30, "p": 0x50, "c": 0x43, "d": 0x44, "l": 0x4C, "r": 0x52, "t": 0x54,
+    "b": 0x42, "o": 0x4F, "9": 0x39, "f5": 0x74, "space": 0x20, "down": 0x28,
 }
-EXTENDED = {"play", "next", "prev", "win", "left", "right"}
+EXTENDED = {"play", "next", "prev", "win", "left", "right", "down"}
 
 
 def need_windows() -> None:
@@ -152,14 +153,14 @@ def _device_name(device: ctypes.c_void_p) -> str:
         _release(shelf)
 
 
-def outputs() -> List[Output]:
-    """Loa và tai nghe đang nối với máy."""
-    with Speaker():  # báo lỗi dễ hiểu khi không có thiết bị nào, và giữ COM mở
+def outputs(flow: int = 0) -> List[Output]:
+    """Loa và tai nghe đang nối với máy; `flow` 1 là các micro."""
+    with Microphone() if flow else Speaker():  # báo lỗi dễ hiểu khi không có thiết bị nào, và giữ COM mở
         enumerator, group, now, count = _enumerator(), ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_uint()
         try:
-            _method(enumerator, 4, ctypes.c_int, ctypes.c_int, ctypes.c_void_p)(0, 1, ctypes.byref(now))
+            _method(enumerator, 4, ctypes.c_int, ctypes.c_int, ctypes.c_void_p)(flow, 1, ctypes.byref(now))
             current = _device_id(now)
-            _method(enumerator, 3, ctypes.c_int, ctypes.c_ulong, ctypes.c_void_p)(0, 1, ctypes.byref(group))
+            _method(enumerator, 3, ctypes.c_int, ctypes.c_ulong, ctypes.c_void_p)(flow, 1, ctypes.byref(group))
             _method(group, 3, ctypes.c_void_p)(ctypes.byref(count))
             found = []
             for i in range(count.value):
@@ -177,7 +178,7 @@ def outputs() -> List[Output]:
 
 
 def use_output(device_id: str) -> None:
-    """Đặt loa mặc định. Windows không có hàm công khai cho việc này, IPolicyConfig là cách mọi phần mềm đổi loa đang dùng."""
+    """Đặt loa hoặc micro mặc định. Windows không có hàm công khai cho việc này, IPolicyConfig là cách mọi phần mềm đổi loa đang dùng."""
     with Speaker():
         policy = _create("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9", "F8679F50-850A-41CF-9C72-430F290290C8")
         try:
@@ -189,6 +190,11 @@ def use_output(device_id: str) -> None:
 
 def mute_apps(exes: Collection[str], muted: bool) -> Set[str]:
     """Tắt hoặc bật tiếng riêng các chương trình đang phát. Trả về tên những chương trình có trong bộ trộn âm."""
+    return _each_volume(exes, lambda _exe, volume: _method(volume, 5, ctypes.c_int, ctypes.c_void_p)(int(muted), None))
+
+
+def _each_volume(exes: Collection[str], change: Callable[[str, ctypes.c_void_p], None]) -> Set[str]:
+    """Gọi `change` với bộ chỉnh tiếng của từng chương trình đang phát."""
     import psutil
 
     hit: Set[str] = set()
@@ -210,7 +216,7 @@ def mute_apps(exes: Collection[str], muted: bool) -> Set[str]:
                     exe = psutil.Process(owner.value).name().lower()
                     if exe in exes:
                         _method(session, 0, ctypes.c_void_p, ctypes.c_void_p)(ctypes.byref(_GUID("87CE5498-68D6-44E5-9215-6DA47EF883D8")), ctypes.byref(volume))
-                        _method(volume, 5, ctypes.c_int, ctypes.c_void_p)(int(muted), None)
+                        change(exe, volume)
                         hit.add(exe)
                 except (OSError, psutil.Error):  # tiếng hệ thống và chương trình vừa đóng
                     continue
@@ -221,6 +227,19 @@ def mute_apps(exes: Collection[str], muted: bool) -> Set[str]:
             for pointer in (group, manager, device, enumerator):
                 _release(pointer)
     return hit
+
+
+def app_volume(exes: Collection[str], level: int) -> Dict[str, int]:
+    """Đặt âm lượng riêng (0 đến 100) của các chương trình đang phát. Trả về mức cũ của từng chương trình."""
+    old: Dict[str, int] = {}
+
+    def change(exe: str, volume: ctypes.c_void_p) -> None:
+        now = ctypes.c_float()
+        _method(volume, 4, ctypes.c_void_p)(ctypes.byref(now))
+        _method(volume, 3, ctypes.c_float, ctypes.c_void_p)(level / 100, None)
+        old[exe] = round(now.value * 100)
+    _each_volume(exes, change)
+    return old
 
 
 class Recorder(threading.Thread):
@@ -542,6 +561,162 @@ def restart_explorer() -> None:
     subprocess.run(["taskkill", "/f", "/im", "explorer.exe"], capture_output=True, timeout=15, creationflags=0x08000000)
     time.sleep(1)
     subprocess.Popen(["explorer.exe"])
+
+
+def owner(window: Window) -> Tuple[int, str]:
+    """Số tiến trình và tệp chạy của một cửa sổ."""
+    from ctypes import wintypes
+
+    import psutil
+
+    pid = wintypes.DWORD()
+    _user32().GetWindowThreadProcessId(window.handle, ctypes.byref(pid))
+    try:
+        return pid.value, psutil.Process(pid.value).exe()
+    except psutil.Error as exc:
+        raise OSError(f"Windows không cho xem \"{window.title[:60]}\", có thể nó đang chạy bằng quyền quản trị.") from exc
+
+
+def hung(window: Window) -> bool:
+    """Cửa sổ đang treo, Windows gọi là "Not Responding"."""
+    user32 = _user32()
+    user32.IsHungAppWindow.argtypes = user32.IsWindowVisible.argtypes
+    return bool(user32.IsHungAppWindow(window.handle))
+
+
+def kill(pid: int) -> None:
+    code, said = run(["taskkill", "/f", "/t", "/pid", str(pid)])
+    if code:
+        raise OSError(f"Windows không cho đóng: {said.strip()[:160]}")
+
+
+def close_window(window: Window) -> None:
+    """Đóng như khi bấm dấu X, nên phần mềm vẫn kịp hỏi lưu tệp."""
+    user32 = _user32()
+    user32.PostMessageW.argtypes = [*user32.IsWindowVisible.argtypes, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+    if not user32.PostMessageW(window.handle, 0x10, 0, 0):
+        raise OSError(f"Windows không cho đóng \"{window.title[:60]}\".")
+
+
+def is_open(window: Window) -> bool:
+    return bool(_user32().IsWindowVisible(window.handle))
+
+
+Place = Dict[str, Any]
+
+
+def _placement() -> Any:
+    from ctypes import wintypes
+
+    class Placement(ctypes.Structure):
+        _fields_ = [("size", wintypes.UINT), ("flags", wintypes.UINT), ("show", wintypes.UINT), ("low", wintypes.POINT), ("high", wintypes.POINT), ("rect", wintypes.RECT)]
+    return Placement(size=ctypes.sizeof(Placement))
+
+
+def where(window: Window) -> Place:
+    """Chỗ và cỡ của một cửa sổ."""
+    now = _placement()
+    _user32().GetWindowPlacement(window.handle, ctypes.byref(now))
+    return {"show": now.show, "rect": [now.rect.left, now.rect.top, now.rect.right, now.rect.bottom]}
+
+
+def put(window: Window, place: Place) -> None:
+    now = _placement()
+    now.show = int(place["show"])
+    now.rect.left, now.rect.top, now.rect.right, now.rect.bottom = (int(v) for v in place["rect"])
+    _user32().SetWindowPlacement(window.handle, ctypes.byref(now))
+
+
+# ---------- chuột ----------
+def center_mouse() -> None:
+    user32 = _user32()
+    user32.SetCursorPos(user32.GetSystemMetrics(0) // 2, user32.GetSystemMetrics(1) // 2)
+
+
+def _mouse_setting(read: int, write: int, value: Optional[int]) -> int:
+    """Đọc một cài đặt chuột, đổi nếu có `value`. Trả về giá trị cũ."""
+    user32, old = _user32(), ctypes.c_int()
+    user32.SystemParametersInfoW.argtypes = [ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint]
+    user32.SystemParametersInfoW(read, 0, ctypes.byref(old), 0)
+    if value is not None and not user32.SystemParametersInfoW(write, 0, ctypes.c_void_p(value), 3):
+        raise OSError("Windows không cho đổi cài đặt chuột lúc này.")
+    return old.value
+
+
+def pointer_speed(value: Optional[int] = None) -> int:
+    """Tốc độ con trỏ, từ 1 đến 20, mặc định 10."""
+    return _mouse_setting(0x70, 0x71, value)
+
+
+def click_lock(on: Optional[bool] = None) -> bool:
+    return bool(_mouse_setting(0x101E, 0x101F, None if on is None else int(on)))
+
+
+class Scroller(threading.Thread):
+    """Lăn chuột thật chậm ở chỗ con trỏ đang đứng, tới khi được bảo dừng."""
+
+    def __init__(self, seconds: float) -> None:
+        super().__init__(daemon=True)
+        self.seconds, self.done = seconds, threading.Event()
+
+    def begin(self) -> None:
+        need_windows()
+        self.start()
+
+    def run(self) -> None:
+        until = time.monotonic() + self.seconds
+        while time.monotonic() < until and not self.done.wait(0.12):
+            ctypes.windll.user32.mouse_event(0x800, 0, 0, ctypes.c_ulong(-12), 0)  # type: ignore[attr-defined]
+
+
+# ---------- máy ----------
+def sleep() -> None:
+    need_windows()
+    if not ctypes.windll.powrprof.SetSuspendState(0, 0, 0):  # type: ignore[attr-defined]
+        raise OSError("Windows không cho máy ngủ lúc này.")
+
+
+def startup_apps() -> List[str]:
+    """Tên các phần mềm tự chạy khi mở máy."""
+    said = powershell("Get-CimInstance Win32_StartupCommand | ForEach-Object { $_.Name }")
+    return sorted({line.strip() for line in said.splitlines() if line.strip()}, key=str.lower)
+
+
+def usb_drives() -> List[Path]:
+    said = powershell("Get-Disk | Where-Object BusType -eq 'USB' | Get-Partition | Where-Object DriveLetter | ForEach-Object { $_.DriveLetter }")
+    return [Path(f"{line.strip()}:\\") for line in said.splitlines() if line.strip()]
+
+
+def play_wav(data: bytes) -> None:
+    need_windows()
+    import winsound
+
+    winsound.PlaySound(data, winsound.SND_MEMORY)  # type: ignore[attr-defined]
+
+
+def seek(seconds: int) -> str:
+    """Tua bài đang phát. Trả về tên bài, OSError nếu phần mềm nhạc không cho tua."""
+    return powershell(
+        "Add-Type -AssemblyName System.Runtime.WindowsRuntime;"
+        "$as=([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 "
+        "-and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0];"
+        "function W($job,$type){$t=$as.MakeGenericMethod($type).Invoke($null,@($job));$t.Wait(4000) | Out-Null;$t.Result};"
+        "$k=[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime];"
+        "$s=(W ($k::RequestAsync()) $k).GetCurrentSession();if(-not $s){throw 'Không có bài nào đang phát.'};"
+        f"$p=$s.GetTimelineProperties().Position.Ticks+({seconds}*10000000);if($p -lt 0){{$p=0}};"
+        "if(-not (W ($s.TryChangePlaybackPositionAsync($p)) ([bool]))){throw 'Phần mềm nhạc này không cho tua.'};"
+        "(W ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties,Windows.Media.Control,ContentType=WindowsRuntime])).Title"
+    )
+
+
+def heic_to_jpg(source: Path, target: Path) -> None:
+    """Đổi ảnh HEIC bằng bộ giải mã của Windows."""
+    quote = lambda p: "'" + str(p).replace("'", "''") + "'"  # noqa: E731
+    powershell(
+        "Add-Type -AssemblyName PresentationCore;"
+        f"$in=[IO.File]::OpenRead({quote(source)});try{{$f=[Windows.Media.Imaging.BitmapDecoder]::Create($in,'PreservePixelFormat','OnLoad').Frames[0]}}finally{{$in.Close()}};"
+        "$e=New-Object Windows.Media.Imaging.JpegBitmapEncoder;$e.QualityLevel=92;$e.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($f));"
+        f"$out=[IO.File]::Create({quote(target)});try{{$e.Save($out)}}finally{{$out.Close()}}", timeout=60)
 
 
 # ---------- thư mục, thùng rác, clipboard ----------

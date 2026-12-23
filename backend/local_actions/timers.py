@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import calendar
 import json
 import threading
 import time
@@ -12,6 +13,7 @@ from typing import Any, Awaitable, Callable, Collection, Dict, List, Optional
 from . import windows
 
 Broadcast = Callable[[Dict[str, Any]], Awaitable[None]]
+MONTH = "month"  # mục lặp hằng tháng ghi ngày trong khóa này
 LATE = 60  # trễ hơn một phút là do máy tắt hoặc ngủ
 MAX_ITEMS = 50
 
@@ -24,6 +26,17 @@ def _unmute() -> None:
         pass
 
 
+def monthly(day: int, at: float, now: float) -> float:
+    """Lần tới sau `now` của ngày `day` hằng tháng, giữ nguyên giờ của `at`. Tháng thiếu ngày thì lấy ngày cuối tháng."""
+    clock, year, month = time.localtime(at), *time.localtime(now)[:2]
+    while True:
+        last = calendar.monthrange(year, month)[1]
+        then = time.mktime((year, month, min(day, last), clock.tm_hour, clock.tm_min, 0, 0, 0, -1))
+        if then > now:
+            return then
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+
+
 class TimerCenter:
     def __init__(self, path: Path, broadcast: Broadcast, now: Callable[[], float] = time.time) -> None:
         self._path, self._broadcast, self._now = path, broadcast, now
@@ -33,6 +46,7 @@ class TimerCenter:
         self._ringing: List[Dict[str, Any]] = []
         self._task: Optional[asyncio.Task] = None
         self._changed = False
+        self.on_then: Callable[[str], str] = lambda _phrase: ""  # làm một câu lệnh tới giờ, trả về câu báo
         self._focus: Dict[str, Any] = {}  # {"day", "seconds"}: thời gian tập trung của một ngày
         try:
             saved = json.loads(path.read_text(encoding="utf-8"))
@@ -60,14 +74,16 @@ class TimerCenter:
         draft.write_text(json.dumps({"items": self._items, "stopwatch": self._stopwatch, "focus": self._focus}, ensure_ascii=False), encoding="utf-8")
         draft.replace(self._path)
 
-    def add(self, kind: str, label: str, *, seconds: int = 0, at: float = 0, every: int = 0, wake: bool = False) -> Dict[str, Any]:
-        """`wake`: tới giờ thì bật tiếng loa trước khi reo."""
+    def add(self, kind: str, label: str, *, seconds: int = 0, at: float = 0, every: int = 0, wake: bool = False, then: str = "",
+            month: int = 0) -> Dict[str, Any]:
+        """`wake`: tới giờ thì bật tiếng loa trước khi reo. `then`: câu lệnh chạy khi tới giờ, thay cho chuông. `month`: lặp vào ngày này hằng tháng."""
         with self._lock:
             if len(self._items) >= MAX_ITEMS:
                 raise RuntimeError(f"Đã có {MAX_ITEMS} lời nhắc và hẹn giờ. Bạn tắt bớt rồi đặt tiếp nhé.")
             if kind == "focus":  # mỗi lúc chỉ một phiên tập trung
                 self._items = [i for i in self._items if i["kind"] != "focus"]
-            item = {"id": uuid.uuid4().hex[:8], "kind": kind, "label": label[:200], "at": at or self._now() + seconds, "total": seconds, "every": every, "wake": wake}
+            item = {"id": uuid.uuid4().hex[:8], "kind": kind, "label": label[:200], "at": at or self._now() + seconds, "total": seconds, "every": every, "wake": wake,
+                    **({"then": then} if then else {}), **({MONTH: month} if month else {})}
             self._items.append(item)
             self._save()
             return item
@@ -136,11 +152,13 @@ class TimerCenter:
             if ended:
                 self._focus = {"day": self._today(), "seconds": self._focus.get("seconds", 0) * (self._focus.get("day") == self._today()) + ended}
             for item in self._items:
-                if item["at"] <= now and item["every"]:
+                if item["at"] <= now and item.get(MONTH):
+                    keep.append({**item, "at": monthly(item[MONTH], item["at"], now)})
+                elif item["at"] <= now and item["every"]:
                     keep.append({**item, "at": now + item["every"]})
             self._items = keep
             # Lỡ giờ lúc máy tắt thì chỉ báo bằng chữ, không reo chuông.
-            self._ringing = [r for r in self._ringing if r["id"] not in {f["id"] for f in fired}] + [f for f in fired if not f["late"]]
+            self._ringing = [r for r in self._ringing if r["id"] not in {f["id"] for f in fired}] + [f for f in fired if not f["late"] and not f.get("then")]
             self._save()
             return fired
 
@@ -150,6 +168,8 @@ class TimerCenter:
                 for item in self.due():
                     if item.get("wake") and not item["late"]:
                         await asyncio.to_thread(_unmute)
+                    if item.get("then") and not item["late"]:
+                        item["label"] = await asyncio.to_thread(self.on_then, item["then"]) or item["label"]
                     await self._broadcast({"type": "timer_ring", "item": item})
                 await self.flush()
             except asyncio.CancelledError:

@@ -24,6 +24,7 @@ from agent_engine import AgentEngine
 from run_pool import RunPool
 from bug_report import BugReportError, BugReports
 from local_actions import registry as local_registry
+from local_actions.common import run_later
 from local_actions.runner import LocalRunner
 from local_actions.timers import TimerCenter
 from computer_use import capture_screen_base64
@@ -70,6 +71,7 @@ bug_reports = BugReports(store.data_dir / "bao-loi")
 local_runner = LocalRunner(store, timers, lambda: mobile_bridge)
 engine = RunPool(lambda: AgentEngine(store, llm, mcp_manager), local_runner)
 local_runner.ctx.runs, local_runner.ctx.emit = engine, broadcast
+timers.on_then = lambda phrase: run_later(phrase, local_runner.ctx)
 
 THEME_MEDIA_MANIFEST: Dict[str, Dict[str, str]] = {
     "classic": {
@@ -315,6 +317,7 @@ class SettingsBody(BaseModel):
     lumi_saver: Optional[bool] = None
     home_address: Optional[str] = None
     work_address: Optional[str] = None
+    mini_note: Optional[str] = None
     work_app: Optional[str] = None
     notify_done: Optional[bool] = None
     glass_opacity: Optional[int] = None

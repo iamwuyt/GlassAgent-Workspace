@@ -24,7 +24,7 @@ export function timerRows(timers, now, limit = 3) {
   if (ringing.length) ringing.forEach((r, i) => { if (timers.ringing[i].kind === 'alarm') r.value = clockAt(timers.ringing[i].at, now); });
   const watch = timers.stopwatch ? [{ id: 'stopwatch', label: 'Bấm giờ', value: lengthText(now - timers.stopwatch) }] : [];
   const items = timers.items.map((i) => ({
-    id: i.id, label: i.label, repeat: Boolean(i.every),
+    id: i.id, label: i.label, repeat: Boolean(i.every || i.month),
     value: COUNTDOWN.has(i.kind) ? lengthText(i.at - now) : clockAt(i.at, now),
   }));
   return [...ringing, ...[...watch, ...items].slice(0, limit)];
@@ -40,6 +40,7 @@ export function miniClock(timers, now) {
 /** Tiếng và lời báo khi một mục tới giờ. Lỡ giờ lúc máy tắt thì chỉ báo chữ. */
 export function ringNote(item, now) {
   if (item.late) return { title: 'Bạn đã lỡ một lời nhắc', body: `${item.label}, lúc ${clockAt(item.at, now)}` };
+  if (item.then) return { title: 'Lumi vừa làm việc đã hẹn', body: item.label };
   return item.kind === 'reminder' ? { title: 'Lumi nhắc bạn', body: item.label } : { title: item.label, body: item.kind === 'alarm' ? clockAt(item.at, now) : 'Hết giờ rồi' };
 }
 

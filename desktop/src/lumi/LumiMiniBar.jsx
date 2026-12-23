@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Maximize2, Pause, Play, Square } from 'lucide-react';
+import { Maximize2, Pause, Pin, Play, Square } from 'lucide-react';
 import { clockText, isLive } from '../runs.mjs';
 import Lumi from './Lumi';
 import { useMiniClock } from './LocalParts';
@@ -71,7 +71,7 @@ const STATE = {
  * Mini-Bar nổi của giao diện Lumi. Bấm Lumi để thu về ORB hoặc mở lại thẻ; kéo viền vòng để di chuyển.
  * Cửa sổ tự co theo nội dung, nên phần trong suốt quanh Lumi không che các cửa sổ khác.
  */
-export default function LumiMiniBar({ run, timers, orb, onOrb, look, light, mood, canPause, exiting, onDecision, onResumeQuota, onPause, onResume, onStop, onExpand }) {
+export default function LumiMiniBar({ run, timers, note, orb, onOrb, look, light, mood, canPause, exiting, onDecision, onResumeQuota, onPause, onResume, onStop, onExpand }) {
   const [face, setFace] = useState(() => localStorage.getItem(FACE_KEY) !== 'off');
   const boxRef = useRef(null);
   const { status, approval, guard, steps } = run;
@@ -129,6 +129,7 @@ export default function LumiMiniBar({ run, timers, orb, onOrb, look, light, mood
               </span>
             </div>
             {!asking && run.scan && <Scan kind={run.scan} />}
+            {note && !asking && <p className="lumi-mini-note" title={note}><Pin size={11} /> {note}</p>}
             {!guard && rows.map((s) => (
               <div key={s.id} className={`lumi-mini-step ${s.done ? 'done' : ''}`}>
                 <div><b>{s.title}</b><time>{s.stamp}</time></div>

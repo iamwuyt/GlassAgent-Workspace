@@ -5,6 +5,7 @@ import csv
 import html
 import io
 import re
+import tempfile
 from pathlib import Path
 from typing import Any, Callable, List, Tuple
 
@@ -316,21 +317,41 @@ blockquote {{ margin-left: 0; padding-left: 16px; border-left: 3px solid #d1d5db
 """
 
 
-@action("108")
-def web_page(_m: Match, ctx: Context) -> str:
+def page_of(path: Path) -> str:
+    """Trang HTML từ một tệp Markdown hoặc chữ thường."""
     import markdown
     # Nêu thẳng từng lớp vì bản đóng gói .exe không tra được tên phần mở rộng.
     from markdown.extensions.fenced_code import FencedCodeExtension
     from markdown.extensions.sane_lists import SaneListExtension
     from markdown.extensions.tables import TableExtension
 
-    path = files.pick_one((".md", ".markdown"), "tệp Markdown")
     reader = markdown.Markdown(extensions=[FencedCodeExtension(), TableExtension(), SaneListExtension()], output_format="html")
     reader.preprocessors.deregister("html_block")  # thẻ HTML viết sẵn trong ghi chú hiện ra như chữ, không chạy
     reader.inlinePatterns.deregister("html")
     content = _read(path)[0]
     title = re.search(r"^#\s+(.+)$", content, re.M)
-    page = PAGE.format(title=html.escape(title[1].strip() if title else path.stem), body=reader.convert(content))
+    return PAGE.format(title=html.escape(title[1].strip() if title else path.stem), body=reader.convert(content))
+
+
+def print_page(page: str, target: Path) -> None:
+    """In một trang HTML ra PDF bằng Chrome hoặc Edge chạy ngầm."""
+    import chrome_cdp
+
+    exe = chrome_cdp._find_browser_exe()
+    if not exe:
+        raise LocalError("Cần có Chrome hoặc Edge trên máy để xuất PDF.")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
+        source = Path(temp) / "trang.html"
+        source.write_text(page, encoding="utf-8")
+        windows.run([exe, "--headless=new", "--disable-gpu", "--no-pdf-header-footer", f"--user-data-dir={temp}/ho-so", f"--print-to-pdf={target}", source.as_uri()], timeout=60)
+    if not target.is_file():
+        raise LocalError("Trình duyệt không tạo được tệp PDF.")
+
+
+@action("108")
+def web_page(_m: Match, ctx: Context) -> str:
+    path = files.pick_one((".md", ".markdown"), "tệp Markdown")
+    page = page_of(path)
     target = files.free_name(path.with_suffix(".html"))
     target.write_text(page, encoding="utf-8")
     ctx.on_undo("Đổi Markdown sang HTML", lambda: files.discard(target))

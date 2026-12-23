@@ -20,7 +20,7 @@ from run_pool import RunPool
 
 DATA = json.loads((Path(__file__).with_name("local_phrases.json")).read_text(encoding="utf-8"))
 PLATFORMS = ("pc", "android", "ios")
-WRITTEN = [f"{n:02d}" for n in range(1, 201)]
+WRITTEN = [f"{n:02d}" for n in range(1, 351)]
 
 
 # ---------- nhận câu ----------
@@ -86,10 +86,12 @@ def test_registry_is_complete():
     ids = [a["id"] for a in router.RULES["actions"]]
     assert len(ids) == len(set(ids))
     assert set(WRITTEN) <= set(ids)
-    assert {a["id"] for a in registry.catalog("pc")} == set(registry.HANDLERS)
+    used = set().union(*(registry.acts(a["id"]) for a in registry.catalog()))
+    assert used - {"saved"} == set(registry.HANDLERS) - {"saved"}  # không việc nào thiếu hàm, không hàm nào thừa
     tiers = {a["id"]: a["tier"] for a in router.RULES["actions"]}
     assert set(tiers.values()) <= {"green", "orange"}
-    assert {i for i, t in tiers.items() if t == "orange"} == {"19", "22", "23", "27", "28", "79", "84", "86", "109", "139", "184"}
+    assert {i for i, t in tiers.items() if t == "orange"} == {
+        "19", "22", "23", "27", "28", "79", "84", "86", "109", "139", "184", "201", "203", "205", "208", "234", "236", "237", "238", "270"}
     # Việc Cam nào cũng phải nói rõ sắp làm gì trước khi hỏi.
     assert set(registry.PLANS) == {a["id"] for a in registry.catalog("pc") if a["tier"] == "orange"}
 
@@ -350,7 +352,7 @@ def test_api_lists_and_cancels(monkeypatch):
 
     import main
     with TestClient(main.app, headers={"X-Glass-Token": main.AUTH_TOKEN}) as client:
-        assert len(client.get("/api/local-actions").json()["actions"]) == len(registry.HANDLERS)
+        assert len(client.get("/api/local-actions").json()["actions"]) == len(registry.catalog())
         item = main.timers.add("timer", "Hẹn giờ", seconds=600)
         with client.websocket_connect(f"/ws/agent?token={main.AUTH_TOKEN}") as ws:
             assert ws.receive_json()["timers"]["items"][0]["id"] == item["id"]

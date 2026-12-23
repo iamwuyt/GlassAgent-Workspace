@@ -83,7 +83,7 @@ function formatDuration(sec) {
 }
 
 const LUMI_HINT = 'Hỏi hoặc giao việc PC...';
-const CALM = { clock: 'Đồng hồ toàn màn hình', breathe: 'Thở thư giãn', workout: 'Bài tập theo hiệp' };
+const CALM = { clock: 'Đồng hồ toàn màn hình', breathe: 'Thở thư giãn', workout: 'Bài tập theo hiệp', devices: 'Thử camera và micro' };
 
 /** Câu chào kế tiếp, luôn khác câu đang hiện: mỗi khung giờ có 7 hoặc 8 câu nên bước 1 đến 6 không quay về chỗ cũ. */
 const nextGreeting = (seed) => seed + 1 + Math.floor(Math.random() * 6);
@@ -1536,6 +1536,7 @@ export default function App() {
       <LumiMiniBar
         run={run}
         timers={timers}
+        note={lookSettings.mini_note || ''}
         orb={miniOrb}
         onOrb={setMiniOrb}
         look={lumi.look}

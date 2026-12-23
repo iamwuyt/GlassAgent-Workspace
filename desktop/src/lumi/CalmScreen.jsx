@@ -53,7 +53,67 @@ function Paced({ at, total, unit, onDone }) {
   );
 }
 
-/** Màn hình yên tĩnh: đồng hồ, nhịp thở hoặc bài tập. `view` là phần `show` backend gửi kèm khi xong việc. */
+const MIC_BARS = 24;
+
+/** Xem thử camera và micro trước cuộc gọi. Hình và tiếng chỉ ở trên máy này, đóng lại là tắt cả hai. */
+function Devices() {
+  const video = useRef(null);
+  const level = useRef(null);
+  const [said, setSaid] = useState('Đang mở camera và micro…');
+  useEffect(() => {
+    let gone = false;
+    let raf = 0;
+    let audio = null;
+    const open = [];
+    const take = async (want) => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia(want);
+        if (gone) stream.getTracks().forEach((t) => t.stop());
+        else open.push(stream);
+        return gone ? null : stream;
+      } catch {
+        return null;
+      }
+    };
+    (async () => {
+      const cam = await take({ video: true }); // xin riêng từng thứ: thiếu camera vẫn thử được micro
+      const mic = await take({ audio: true });
+      if (gone) return;
+      if (cam) video.current.srcObject = cam;
+      const name = (s) => s.getTracks()[0].label || 'mặc định của máy';
+      setSaid(`Camera: ${cam ? name(cam) : 'không mở được'}. Micro: ${mic ? `${name(mic)}, bạn nói thử xem vạch có nhảy không` : 'không mở được'}.`);
+      if (!mic) return;
+      audio = new AudioContext();
+      const meter = audio.createAnalyser();
+      meter.fftSize = 512;
+      audio.createMediaStreamSource(mic).connect(meter);
+      const wave = new Float32Array(meter.fftSize);
+      const tick = () => {
+        meter.getFloatTimeDomainData(wave);
+        const loud = Math.sqrt(wave.reduce((sum, v) => sum + v * v, 0) / wave.length);
+        const on = Math.min(MIC_BARS, Math.round(loud * 5 * MIC_BARS));
+        [...level.current.children].forEach((bar, i) => { bar.className = i < on ? 'on' : ''; });
+        raf = requestAnimationFrame(tick);
+      };
+      tick();
+    })();
+    return () => {
+      gone = true;
+      cancelAnimationFrame(raf);
+      audio?.close();
+      open.forEach((s) => s.getTracks().forEach((t) => t.stop()));
+    };
+  }, []);
+  return (
+    <div className="lumi-calm-devices">
+      <video ref={video} autoPlay muted playsInline />
+      <div ref={level} aria-hidden="true">{Array.from({ length: MIC_BARS }, (_, i) => <i key={i} />)}</div>
+      <p aria-live="polite">{said}</p>
+    </div>
+  );
+}
+
+/** Màn hình yên tĩnh: đồng hồ, nhịp thở, bài tập hoặc thử camera. `view` là phần `show` backend gửi kèm khi xong việc. */
 export default function CalmScreen({ view, light, onClose }) {
   const box = useRef(null);
   useEffect(() => {
@@ -78,6 +138,7 @@ export default function CalmScreen({ view, light, onClose }) {
       {view.what === 'clock' && <Clock />}
       {view.what === 'breathe' && <Paced at={breathAt} total={BREATH_ROUNDS} unit="Vòng" onDone={finish} />}
       {view.what === 'workout' && <Paced at={(s) => workoutAt(s, view)} total={view.rounds} unit="Hiệp" onDone={finish} />}
+      {view.what === 'devices' && <Devices />}
       <button type="button" onClick={onClose} aria-label="Đóng"><X size={18} /></button>
     </div>
   );

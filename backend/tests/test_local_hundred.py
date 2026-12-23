@@ -257,7 +257,8 @@ def test_text_rules_shared_with_the_phones(case):
         "plain": text.plain, "tidy": text.tidy, "ampersand": text.ampersand, "clean_links": text.clean_links, "links": text.links,
         "count": lambda t: list(text.count(t).values()), "suggest": lambda t: [c[0] for c in text.suggest(t)],
         "sort": text.sort_lines, "sort_down": lambda t: text.sort_lines(t, True), "unique": text.unique_lines, "unix": text.unix_seconds,
-        **{name: getattr(text, name) for name in ("pretty_json", "small_json", "small_css", "to_base64", "from_base64", "to_url", "from_url")},
+        **{name: getattr(text, name) for name in ("pretty_json", "small_json", "small_css", "to_base64", "from_base64", "to_url", "from_url",
+                                                "emails", "phones", "all_links", "no_tone", "slug", "one_line", "number_lines", "no_html", "numbers")},
     }.get(do, lambda t: text.recase(t, do))
     try:
         assert out(given) == case["out"]
@@ -643,5 +644,6 @@ def test_real_window_moves():
 
 def test_every_pc_action_has_a_handler_and_a_plan_when_orange():
     for item in registry.catalog("pc"):
-        assert item["id"] in registry.HANDLERS
-        assert (item["tier"] == "orange") == (item["id"] in registry.PLANS)
+        acts = registry.acts(item["id"], "pc")
+        assert acts and acts <= set(registry.HANDLERS), item["id"]
+        assert {item["tier"] == "orange"} == {act in registry.PLANS for act in acts} or acts == {"184"}, item["id"]  # 184 chỉ hỏi khi hẹn tắt máy

@@ -246,6 +246,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         # Địa chỉ để chỉ đường, chỉ nằm trên máy này
         "home_address": "",
         "work_address": "",
+        "mini_note": "",  # dòng chữ ghim trên Mini-Bar
         "work_app": "",  # app mở cùng lệnh "bắt đầu ngày mới"
         "notify_done": True,
         "glass_opacity": 100,

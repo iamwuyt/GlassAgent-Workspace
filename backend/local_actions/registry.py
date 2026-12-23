@@ -6,9 +6,9 @@ import contextvars
 import functools
 import threading
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
-from .router import RULES, Match
+from .router import RULES, Match, split
 
 PLATFORM = "pc"
 
@@ -113,6 +113,13 @@ def catalog(platform: str = PLATFORM) -> List[Dict[str, Any]]:
     return [{k: a[k] for k in ("id", "group", "name", "tier")} for a in RULES["actions"] if platform in a["on"]]
 
 
+def acts(action_id: str, platform: str = PLATFORM) -> Set[str]:
+    """Tên các hàm mà một tác vụ có thể chạy trên nền tảng này, tùy luật nào khớp."""
+    item = next(a for a in RULES["actions"] if a["id"] == action_id)
+    return {Match(action_id, "", "", "", {}, split(item, rule, platform)[0]).act
+            for rule in item["rules"] or [{}] if platform in rule.get("on", item["on"])}
+
+
 def call(ctx: Context, name: str, job: Callable[[], Union[str, Reply]]) -> Reply:
     """Chạy một việc. Hẹn giờ mới tạo ra tự có đường hoàn tác, việc khác tự gọi ctx.on_undo."""
     before, timers = ctx.undos[:], {i["id"] for i in ctx.timers.state()["items"]}
@@ -125,9 +132,10 @@ def call(ctx: Context, name: str, job: Callable[[], Union[str, Reply]]) -> Reply
 
 def run(match: Match, ctx: Context) -> Reply:
     """Chạy ngay và trả về kết quả. Có thể chờ Windows vài giây nên gọi trong luồng riêng."""
-    return call(ctx, match.name, lambda: HANDLERS[match.id](match, ctx))
+    return call(ctx, match.name, lambda: HANDLERS[match.act](match, ctx))
 
 
 from . import (  # noqa: E402,F401  nạp các nhóm để chúng tự đăng ký
-    admin, apps, browser, clipboard, clocks, comfort, daily, desktop, dev, docs, files, images, lan, macros, media, network, places, remote, system, tools, video,
+    admin, apps, browser, clipboard, clips, clocks, comfort, common, daily, desktop, dev, docs, files, folders, images, lan, lines, macros, media, meetings, network, notes, pages,
+    pictures, places, purse, remote, screens, system, tools, video,
 )

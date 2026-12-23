@@ -17,7 +17,7 @@ from .clipboard import History
 log = logging.getLogger(__name__)
 LABEL = "Cục bộ · 0 token"
 EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
-CHANGES_SETTINGS = ("08", "10", "80", "91", "96", "97", "100", "158", "193", "194")
+CHANGES_SETTINGS = ("08", "10", "80", "91", "96", "97", "100", "158", "193", "194", "330")
 
 
 class LocalAsk:
@@ -84,12 +84,12 @@ class LocalRunner:
         """
         store, started = self.ctx.store, time.time()
         self.ctx.loop = asyncio.get_running_loop()
-        plan, waiting = None, registry.SLOW.get(found.id, "")
+        plan, waiting = None, registry.SLOW.get(found.act, "")
         try:
             if waiting:
                 pass
-            elif found.id in registry.PLANS:
-                plan, ok = await self._attempt(registry.PLANS[found.id], found, self.ctx)
+            elif found.act in registry.PLANS:
+                plan, ok = await self._attempt(registry.PLANS[found.act], found, self.ctx)
                 if ok and not (plan.ask and store.config["settings"].get("orange_ask", True)):
                     plan, ok = await self._attempt(registry.call, self.ctx, found.name, plan.do)
             else:
@@ -156,7 +156,7 @@ class LocalRunner:
             pass
         await emit({"type": "agent_message", "session_id": session_id, **message})
         await emit({"type": "log_added", "session_id": session_id, "entries": entries})
-        if found.id in CHANGES_SETTINGS and ok:
+        if found.act in CHANGES_SETTINGS and ok:
             await emit({"type": "settings_changed", "config": store.get_public_config()})
         await self.ctx.timers.flush()
         await emit({"type": "run_finished", "session_id": session_id, "status": "idle", "local": found.id, "ok": ok, "pill": reply.pill, "show": reply.show if ok else {}})
