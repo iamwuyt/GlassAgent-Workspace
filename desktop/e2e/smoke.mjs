@@ -61,15 +61,13 @@ async function shot(name) {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
 }
 
-// Giao diện Lumi có 6 mục, mỗi mục gồm vài trang; giao diện cổ điển xếp mọi trang thành một cột.
-const NAV = '.lumi-tabs, .settings-nav';
+// Cài đặt có 6 mục, mỗi mục gồm vài trang.
+const NAV = '.lumi-tabs';
 
 async function openSettings(tabLabel) {
   await page.getByRole('button', { name: 'Cài đặt', exact: true }).click();
   await page.locator(NAV).waitFor();
   if (!tabLabel) return;
-  const classic = page.locator('.settings-nav-btn', { hasText: tabLabel });
-  if (await classic.count()) return void (await classic.click());
   const groups = page.locator('.lumi-tab-grid button');
   for (let i = 0; i < (await groups.count()); i += 1) {
     await groups.nth(i).click();
@@ -108,30 +106,19 @@ async function newChat() {
   await page.waitForTimeout(300);
 }
 
-const isLumi = async () => (await page.getByTestId('lumi-mode').count()) > 0;
-
 async function setMode(label) {
-  if (await isLumi()) {
-    await page.getByTestId('lumi-mode').click();
-    await page.getByRole('menuitemradio', { name: label === 'Trò chuyện' ? /^Chat/ : new RegExp(`^${label}`) }).click();
-    await page.getByRole('menuitemradio').first().waitFor({ state: 'detached' });
-    return;
-  }
-  const btn = page.locator('button[title^="Nhấn để chuyển"]');
-  for (let i = 0; i < 6; i += 1) {
-    if (((await btn.innerText()) || '').includes(label)) return;
-    await btn.click();
-  }
-  throw new Error(`Không chuyển được sang chế độ ${label}`);
+  await page.getByTestId('lumi-mode').click();
+  await page.getByRole('menuitemradio', { name: label === 'Trò chuyện' ? /^Chat/ : new RegExp(`^${label}`) }).click();
+  await page.getByRole('menuitemradio').first().waitFor({ state: 'detached' });
 }
 
-/** Giao diện Lumi gom các nút phụ vào nút "+"; giao diện cổ điển để thẳng trên thanh chat. */
+/** Các nút phụ nằm trong nút "+". */
 async function openPlus() {
-  if (await isLumi()) await page.getByTestId('lumi-plus').click();
+  await page.getByTestId('lumi-plus').click();
 }
 
 async function closePlus() {
-  if ((await isLumi()) && (await page.getByRole('menu').count())) await page.keyboard.press('Escape');
+  if (await page.getByRole('menu').count()) await page.keyboard.press('Escape');
 }
 
 async function toggleThinking() {
@@ -489,32 +476,47 @@ try {
     await closeSettings();
   });
 
-  await step('Đổi màu, hình nền Lumi rồi đổi về giao diện cổ điển, vẫn trò chuyện được', async () => {
+  await step('Đổi đủ 3 màu và 5 video nền, tải lại vẫn giữ; không còn cách quay về giao diện cổ điển', async () => {
+    const stage = page.locator('.stage.theme-pack-lumi');
+    const settings = async () => (await api('/api/config')).settings;
     await openSettings('Giao diện');
-    await page.locator('.mode-choice-card', { hasText: 'Kính lỏng' }).click();
+    assert.equal(await page.locator('.lumi-tab-grid button').count(), 6);
+    for (const gone of ['Bộ giao diện', 'Cổ điển', 'Studio 5 chế độ', 'Chất liệu kính']) {
+      assert.equal(await page.locator('.settings-pane').getByText(gone, { exact: true }).count(), 0, `${gone} phải được gỡ`);
+    }
+    for (const [name, look] of [['Tối', 'dark'], ['Sáng', 'light'], ['Kính lỏng', 'liquid']]) {
+      await page.locator('.mode-choice-card', { has: page.getByText(name, { exact: true }) }).click();
+      await page.locator(`.stage.lumi-${look}`).waitFor();
+    }
+    const videos = page.locator('.lumi-wp-grid button', { hasText: 'Video' });
+    assert.equal(await videos.count(), 5);
+    const seen = new Set();
+    for (let i = 0; i < 5; i += 1) {
+      const before = await page.locator('.lumi-backdrop video').count() ? await page.locator('.lumi-backdrop video').getAttribute('src') : '';
+      await videos.nth(i).click();
+      await page.waitForFunction((was) => { const v = document.querySelector('.lumi-backdrop video'); return v && v.getAttribute('src') !== was; }, before);
+      seen.add(await page.locator('.lumi-backdrop video').getAttribute('src'));
+    }
+    assert.equal(seen.size, 5, 'mỗi hình nền video có địa chỉ riêng');
     await page.getByRole('button', { name: 'Hoàng hôn', exact: true }).click();
     await page.locator('.stage.lumi-liquid.lumi-wp-dark').waitFor();
     await closeSettings();
     await shot('08-lumi-kinh-long');
 
-    await openSettings('Giao diện');
-    await page.locator('.mode-choice-card', { hasText: 'Cổ điển' }).click();
-    await page.locator('.stage.theme-pack-classic').waitFor();
-    await closeSettings();
-    assert.equal(await isLumi(), false);
-    await page.getByTestId('key-mode-chip').waitFor();
+    // Bản điện thoại hay bản sao lưu cũ có gửi giao diện cũ thì PC vẫn là Lumi.
+    await api('/api/settings', { method: 'PUT', body: JSON.stringify({ theme_pack: 'classic' }) });
+    assert.equal((await settings()).theme_pack, 'lumi');
+    await page.reload();
+    await page.locator('.stage.lumi-liquid.lumi-wp-dark').waitFor();
+    assert.equal(await stage.count(), 1);
     await newChat();
     await setMode('Trò chuyện');
-    await toggleThinking();
-    await sendAndWait('Xin chào từ giao diện cổ điển');
-    await toggleThinking();
-    await shot('09-co-dien');
-    await page.reload();
-    await page.locator('.stage.theme-pack-classic textarea').first().waitFor();
+    await sendAndWait('Xin chào sau khi đổi màu');
 
     await openSettings('Giao diện');
-    await page.locator('.mode-choice-card', { hasText: 'trợ lý Lumi' }).click();
-    await page.locator('.stage.theme-pack-lumi').waitFor();
+    await page.locator('.mode-choice-card', { has: page.getByText('Sáng', { exact: true }) }).click();
+    await page.getByRole('button', { name: 'Trắng', exact: true }).first().click();
+    await page.locator('.stage.lumi-light.lumi-wp-light').waitFor();
     await closeSettings();
   });
 

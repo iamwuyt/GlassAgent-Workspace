@@ -27,11 +27,9 @@ window.glassElectron = {
   pickFolder: async () => 'C:\\Users\\Demo\\Documents\\BaoCao',
   openPath: async (p) => console.info('[preview] openPath', p),
   getAuthToken: () => (USE_REAL_BACKEND ? REAL_TOKEN : 'preview-token'),
-  getSystemInfo: () => ({ platform: 'win32', hostname: 'PC-PREVIEW' }),
   getPathForFile: (f) => (f && f.path) || `C:\\Users\\Demo\\Downloads\\${f?.name || 'file'}`,
   setWindowOpacity: noop,
   setAlwaysOnTop: noop,
-  setGlassMaterial: noop,
   hideForCapture: async () => true,
   onGlobalKillSwitch: () => noop,
   onOpenGlassLens: () => noop,
@@ -111,8 +109,8 @@ const db = {
   gallery: [],
   logs: {},
 };
-// ?theme=classic, ?look=dark, ?wallpaper=black: mở sẵn một bộ giao diện để xem hoặc chụp ảnh.
-for (const [param, key] of [['theme', 'theme_pack'], ['look', 'lumi_look'], ['wallpaper', 'lumi_wallpaper'], ['mode', 'app_mode']]) {
+// ?look=dark, ?wallpaper=black: mở sẵn một màu hoặc hình nền để xem hoặc chụp ảnh.
+for (const [param, key] of [['look', 'lumi_look'], ['wallpaper', 'lumi_wallpaper'], ['mode', 'app_mode']]) {
   if (params.get(param)) db.config.settings[key] = params.get(param);
 }
 

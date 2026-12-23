@@ -63,10 +63,6 @@ THEME_MEDIA_MANIFEST: Dict[str, Dict[str, str]] = {
         "filename": "consentinel.mp4",
         "url": "https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260912_105953_21ad8049-9088-4a00-bad3-aee6b5575a2b.mp4",
     },
-    "consentinel_poster": {
-        "filename": "consentinel_poster.png",
-        "url": "https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260912_105822_bf7c2d53-9957-4521-bbbf-7c1ab7a70130.png",
-    },
     "lumen": {
         "filename": "lumen.mp4",
         "url": "https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260813_115057_94c3699b-0fd1-4124-bcf3-3626bb8c1f77.mp4",
@@ -294,13 +290,11 @@ class SettingsBody(BaseModel):
     app_mode: Optional[str] = None
     ai_profile: Optional[str] = None
     user_name: Optional[str] = None
-    theme_pack: Optional[str] = None
     lumi_look: Optional[str] = None
     lumi_wallpaper: Optional[str] = None
     lumi_wallpaper_auto: Optional[str] = None
     lumi_eyes: Optional[str] = None
     notify_done: Optional[bool] = None
-    glass_material: Optional[str] = None
     glass_opacity: Optional[int] = None
     glass_blur: Optional[int] = None
     glass_prismatic_rim: Optional[bool] = None

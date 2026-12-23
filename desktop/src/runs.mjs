@@ -12,7 +12,7 @@ export const IDLE = Object.freeze({
   remaining: 300,
   approval: null,
   guard: null, // Tầng Đỏ hoặc Smart Stop đang giữ việc lại: { kind, title, body }
-  quota: null, // dải báo hết quota của giao diện cổ điển
+  quota: null, // lý do chờ quota khi backend không gửi kèm thẻ lỗi
   problem: null, // thẻ báo lỗi của Lumi: { ...problem, paused, text }; paused = việc đang chờ, chưa hỏng
   broken: false, // lượt vừa rồi bị dừng hoặc gặp lỗi
   unseen: false, // xong trong lúc người dùng ở phiên khác

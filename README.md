@@ -1,6 +1,6 @@
 # GlassAgent Workspace v1.3.7 beta — Autonomous Windows Computer Use & MCP Desktop Agent
 
-**GlassAgent** là ứng dụng Desktop cho **Windows 10/11** (Electron + React + Python) với giao diện **Liquid Glass** trong suốt trên nền hồ bình minh có hiệu ứng gợn sóng tương tác, hỗ trợ đa agent trao đổi trực tiếp trong khung chat (**Điều phối**, **Vision**, **MCP**), điều khiển Windows/Chrome tự động và mở rộng qua **MCP (Model Context Protocol)**.
+**GlassAgent** là ứng dụng Desktop cho **Windows 10/11** (Electron + React + Python) với giao diện **Lumi** (ba màu Sáng, Kính lỏng, Tối), hỗ trợ đa agent trao đổi trực tiếp trong khung chat (**Điều phối**, **Vision**, **MCP**), điều khiển Windows/Chrome tự động và mở rộng qua **MCP (Model Context Protocol)**.
 
 ## Đóng gói tự động thành file `.exe` (1-click)
 
@@ -19,11 +19,11 @@
 
 ## Tính năng chính
 
-- **Giao diện Liquid Glass tối giản:** Màn hình mở đầu gọn với tiêu đề *"Bắt đầu công việc nào"*, thanh lịch sử cuộc trò chuyện thu gọn bên trái (có nút xóa từng cuộc trò chuyện), hiệu ứng gợn sóng mặt hồ khi di chuột/click.
+- **Giao diện Lumi:** trợ lý Lumi có nét mặt theo việc đang làm, 3 màu, 15 hình nền (5 hình là video), âm thanh riêng, thanh lịch sử cuộc trò chuyện thu gọn bên trái.
 - **Đa Agent trao đổi trực tiếp:** Quan sát luồng phối hợp thời gian thực giữa **Agent Điều phối**, **Agent Vision (Computer Use)** và **Agent MCP** ngay trong đoạn chat.
 - **Chế độ Mini-Bar nổi (`Always-on-Top`):** Tự thu gọn hoặc bật tay trong **Cài đặt → An toàn & Mini-Bar** để không che Windows/Chrome, hiển thị đồng hồ đếm ngược, nút **Dừng** và duyệt lệnh 3 nút.
 - **Đa nhà cung cấp API & Chia vai Model:** Hỗ trợ **Google Gemini, Groq, Anthropic Claude, OpenAI**, nhiều API key xoay vòng tự động, tải danh sách model thật theo key, kiểm tra kết nối kèm độ trễ (ms) và tự tạm dừng khi hết quota để đổi key chạy tiếp.
-- **Giữ nút gửi để nói** (giao diện Lumi): lời nói được đổi thành chữ bằng key Groq, OpenAI hoặc Gemini của bạn và hiện trong ô nhập để xem lại.
+- **Giữ nút gửi để nói**: lời nói được đổi thành chữ bằng key Groq, OpenAI hoặc Gemini của bạn và hiện trong ô nhập để xem lại.
 - **Icon ở khay hệ thống:** mở, ẩn, tạm dừng, dừng và thoát.
 - **An toàn tuyệt đối:**
   - **`Ctrl + Alt + K`**: Global Kill Switch dừng khẩn cấp toàn Windows.
@@ -35,9 +35,13 @@
 
 ## Tương thích Windows 10 / Windows 11
 
-- Ưu tiên **Windows 11 22H2+**: đủ mọi kiểu kính (Video nền, Xuyên Desktop, Kính Trong, Kính Mờ, Kính Khói).
-- **Windows 10 / Windows 11 21H2**: các kiểu kính nhìn xuyên Desktop (Xuyên Desktop · Kính Trong · Kính Mờ) cần hiệu ứng Mica/Acrylic của Windows 11 22H2 nên được **tự ẩn** (kèm ghi chú trong Cài đặt → Giao diện). Nếu cấu hình cũ đang chọn một kiểu bị ẩn, ứng dụng tự dùng *Video nền*.
-- Kính luôn dùng tông tối của hệ thống (kể cả khi Windows để chế độ sáng) để chữ trắng không bị chìm.
+- Giao diện chạy như nhau trên Windows 10 và Windows 11. Bảng ở khay hệ thống có nền kính mờ từ Windows 11 22H2, bản Windows cũ hơn dùng nền đặc.
+
+## Giao diện Cổ điển (đã lưu trữ)
+
+Từ ngày 23/12/2026, nhánh `main` chỉ còn giao diện Lumi. Giao diện Cổ điển, Studio 5 chế độ và các kiểu chất liệu kính được giữ nguyên vẹn ở nhánh [`archive/classic-ui`](https://github.com/iamwuyt/GlassAgent-Workspace/tree/archive/classic-ui) (commit `193bd35`). Nhánh này chỉ để xem lại, không sửa và không gộp ngược về `main`.
+
+Cấu hình hoặc bản sao lưu cũ đang chọn giao diện khác sẽ tự chuyển sang Lumi khi mở app, các cài đặt còn lại giữ nguyên.
 
 ## Nhật ký thay đổi v1.3.8
 

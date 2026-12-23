@@ -22,12 +22,7 @@ import {
   Brain,
   BarChart3,
   ChevronRight,
-  Clock,
-  Sparkles,
-  Smartphone,
   Users,
-  Download,
-  ListChecks,
 } from 'lucide-react';
 import { api } from '../services/api';
 import BackupRestoreCard from './BackupRestoreCard';
@@ -36,7 +31,6 @@ import UpdateCard from './UpdateCard';
 import SafetyCard from './SafetyCard';
 import KeyRolesCard from './KeyRolesCard';
 import DailyPlaybooksCard from './DailyPlaybooksCard';
-import { effectiveMaterial, getSystemInfo, supportsSeeThroughGlass } from '../utils/system';
 import { LUMI_EYES, LUMI_LOOKS, LUMI_WALLPAPERS, WALLPAPER_AUTO, lumiSettings } from '../lumi/looks';
 import { sound } from '../lumi/sound';
 import SoundCard from '../lumi/SoundCard';
@@ -220,7 +214,6 @@ export default function SettingsModal({
   }, [open, tab]);
 
   if (!open || !config) return null;
-  const lumiOn = (config.settings?.theme_pack || 'lumi') === 'lumi';
   const lumi = lumiSettings(config.settings);
 
   const provData = config.providers?.[selectedProvider] || { keys: [], cached_models: [], free_models: [] };
@@ -547,60 +540,7 @@ export default function SettingsModal({
         </div>
 
         <div className="settings-layout">
-          {lumiOn ? <SettingsTabs tab={tab} onPick={setTab} /> : (
-          <aside className="settings-nav">
-            <div className="settings-nav-group">Trí tuệ nhân tạo</div>
-            <button className={`settings-nav-btn ${tab === 'keys' ? 'active' : ''}`} onClick={() => setTab('keys')}>
-              <span className="settings-nav-label"><PlugZap size={14} /> API Key và Model</span>
-            </button>
-            <button className={`settings-nav-btn ${tab === 'roles' ? 'active' : ''}`} onClick={() => setTab('roles')}>
-              <span className="settings-nav-label"><Cpu size={14} /> Chia vai Model</span>
-            </button>
-            <button className={`settings-nav-btn ${tab === 'usage' ? 'active' : ''}`} onClick={() => setTab('usage')}>
-              <span className="settings-nav-label"><BarChart3 size={14} /> Hạn mức</span>
-              {usageData?.summary?.today_calls_all_keys > 0 && (
-                <span className="settings-nav-badge">{usageData.summary.today_calls_all_keys}</span>
-              )}
-            </button>
-            <button className={`settings-nav-btn ${tab === 'keyroles' ? 'active' : ''}`} onClick={() => setTab('keyroles')}>
-              <span className="settings-nav-label"><Users size={14} /> Chế độ Key API</span>
-            </button>
-
-            <div className="settings-nav-group">Trải nghiệm</div>
-            <button className={`settings-nav-btn ${tab === 'appearance' ? 'active' : ''}`} onClick={() => setTab('appearance')}>
-              <span className="settings-nav-label"><Sparkles size={14} /> Giao diện</span>
-            </button>
-            <button className={`settings-nav-btn ${tab === 'safety' ? 'active' : ''}`} onClick={() => setTab('safety')}>
-              <span className="settings-nav-label"><Shield size={14} /> Chế độ và An toàn</span>
-            </button>
-            <button className={`settings-nav-btn ${tab === 'memories' ? 'active' : ''}`} onClick={() => setTab('memories')}>
-              <span className="settings-nav-label"><Brain size={14} /> Bộ nhớ</span>
-              {memories.length > 0 && <span className="settings-nav-badge">{memories.length}</span>}
-            </button>
-
-            <div className="settings-nav-group">Tự động hóa</div>
-            <button className={`settings-nav-btn ${tab === 'skills' ? 'active' : ''}`} onClick={() => setTab('skills')}>
-              <span className="settings-nav-label"><BookOpen size={14} /> Skill / Quy trình</span>
-              {playbooks.length > 0 && <span className="settings-nav-badge">{playbooks.length}</span>}
-            </button>
-            <button className={`settings-nav-btn ${tab === 'daily' ? 'active' : ''}`} onClick={() => setTab('daily')}>
-              <span className="settings-nav-label"><ListChecks size={14} /> Quy trình có sẵn</span>
-            </button>
-            <button className={`settings-nav-btn ${tab === 'schedules' ? 'active' : ''}`} onClick={() => setTab('schedules')}>
-              <span className="settings-nav-label"><Clock size={14} /> Lịch chạy</span>
-              {schedules.length > 0 && <span className="settings-nav-badge">{schedules.length}</span>}
-            </button>
-            <button className={`settings-nav-btn ${tab === 'mcp' ? 'active' : ''}`} onClick={() => setTab('mcp')}>
-              <span className="settings-nav-label"><Server size={14} /> MCP Servers</span>
-            </button>
-            <button className={`settings-nav-btn ${tab === 'mobile' ? 'active' : ''}`} onClick={() => setTab('mobile')}>
-              <span className="settings-nav-label"><Smartphone size={14} /> Kết nối điện thoại</span>
-            </button>
-            <button className={`settings-nav-btn ${tab === 'update' ? 'active' : ''}`} onClick={() => setTab('update')}>
-              <span className="settings-nav-label"><Download size={14} /> Cập nhật</span>
-            </button>
-          </aside>
-          )}
+          <SettingsTabs tab={tab} onPick={setTab} />
 
           <div className="settings-pane">
             <div className="settings-pane-head">
@@ -993,7 +933,7 @@ export default function SettingsModal({
                   >
                     <div style={{ fontWeight: 600, fontSize: 13 }}>Cơ bản</div>
                     <div style={{ fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .78)', marginTop: 3 }}>
-                      Trò chuyện · Tạo ảnh · Agent{lumiOn ? ' · Code Web' : ''}
+                      Trò chuyện · Tạo ảnh · Agent · Code Web
                     </div>
                   </button>
                   <button
@@ -1003,7 +943,7 @@ export default function SettingsModal({
                   >
                     <div style={{ fontWeight: 600, fontSize: 13 }}>Chuyên nghiệp</div>
                     <div style={{ fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .78)', marginTop: 3 }}>
-                      Trò chuyện · Tạo ảnh · Agent · {lumiOn ? 'Code Web' : 'Dựng Web'} · Viết Code
+                      Trò chuyện · Tạo ảnh · Agent · Code Web · Viết Code
                     </div>
                   </button>
                 </div>
@@ -1272,7 +1212,7 @@ export default function SettingsModal({
               }}
             />
           )}
-          {tab === 'mobile' && <MobileBridgeCard playbooks={playbooks} onConfigChange={onConfigChange} lightInk={config.settings.theme_pack === 'lumi' ? lumi.lightInk : null} />}
+          {tab === 'mobile' && <MobileBridgeCard playbooks={playbooks} onConfigChange={onConfigChange} lightInk={lumi.lightInk} />}
 
           {tab === 'keyroles' && <KeyRolesCard config={config} onPatch={handleSettingPatch} />}
           {tab === 'update' && <UpdateCard />}
@@ -1825,43 +1765,6 @@ export default function SettingsModal({
           {tab === 'appearance' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div className="role-card">
-                <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 8 }}>Bộ giao diện</div>
-                <div className="mode-choice-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' }}>
-                  <button
-                    type="button"
-                    className={`mode-choice-card ${lumiOn ? 'active' : ''}`}
-                    onClick={() => handleSettingPatch({ theme_pack: 'lumi' })}
-                  >
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>Lumi</div>
-                    <div style={{ fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .78)', marginTop: 3 }}>
-                      Nền trắng, có trợ lý Lumi
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    className={`mode-choice-card ${config.settings?.theme_pack === 'classic' ? 'active' : ''}`}
-                    onClick={() => handleSettingPatch({ theme_pack: 'classic' })}
-                  >
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>Cổ điển</div>
-                    <div style={{ fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .78)', marginTop: 3 }}>
-                      Nền hồ hoàng hôn đồng nhất
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    className={`mode-choice-card ${config.settings?.theme_pack === 'studio_trio' ? 'active' : ''}`}
-                    onClick={() => handleSettingPatch({ theme_pack: 'studio_trio' })}
-                  >
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>Studio 5 chế độ</div>
-                    <div style={{ fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .78)', marginTop: 3 }}>
-                      Terranova · ConSentinel · LŪMEN · Design World · Equilibrium
-                    </div>
-                  </button>
-                </div>
-              </div>
-
-              {lumiOn ? (
-              <div className="role-card">
                 <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 8 }}>Màu giao diện</div>
                 <div className="mode-choice-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
                   {LUMI_LOOKS.map((l) => (
@@ -1883,38 +1786,6 @@ export default function SettingsModal({
                 <LookChoice title="Tự đổi hình nền" items={WALLPAPER_AUTO} value={lumi.auto} onPick={(id) => handleSettingPatch({ lumi_wallpaper_auto: id })} />
                 <LookChoice title="Màu mắt Lumi" items={LUMI_EYES} value={lumi.eyes} onPick={(id) => { sound.sfx('blink'); handleSettingPatch({ lumi_eyes: id }); }} />
               </div>
-              ) : (
-              <div className="role-card">
-                <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 8 }}>Chất liệu kính</div>
-                <div className="mode-choice-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))' }}>
-                  {[
-                    { id: 'video', name: 'Video nền', desc: 'Hồ hoàng hôn' },
-                    { id: 'acrylic', name: 'Xuyên Desktop', desc: 'Nhìn xuyên cửa sổ', win11: true },
-                    { id: 'crystal', name: 'Kính Trong', desc: 'Trong suốt sắc nét', win11: true },
-                    { id: 'frosted', name: 'Kính Mờ', desc: 'Mờ dịu mắt', win11: true },
-                    { id: 'smoked', name: 'Kính Khói', desc: 'Tối, tương phản cao' },
-                  ].filter((mat) => !mat.win11 || supportsSeeThroughGlass()).map((mat) => {
-                    const active = effectiveMaterial(config.settings?.glass_material) === mat.id;
-                    return (
-                      <button
-                        key={mat.id}
-                        className={`mode-choice-card ${active ? 'active' : ''}`}
-                        onClick={() => handleSettingPatch({ glass_material: mat.id })}
-                      >
-                        <div style={{ fontWeight: 600, fontSize: 12.5 }}>{mat.name}</div>
-                        <div style={{ fontSize: 11, color: 'rgb(var(--ink, 255 255 255) / .78)', marginTop: 2 }}>{mat.desc}</div>
-                      </button>
-                    );
-                  })}
-                </div>
-                {!supportsSeeThroughGlass() && (
-                  <div className="win10-note">
-                    Máy đang chạy {getSystemInfo()?.osLabel || 'Windows 10'}: các kiểu kính trong suốt nhìn xuyên Desktop
-                    (Xuyên Desktop · Kính Trong · Kính Mờ) cần Windows 11 22H2 trở lên nên đã được ẩn để chữ luôn dễ đọc.
-                  </div>
-                )}
-              </div>
-              )}
 
               <div className="role-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
@@ -1970,30 +1841,17 @@ export default function SettingsModal({
                     onChange={(e) => handleSettingPatch({ glass_prismatic_rim: e.target.checked })}
                   />
                 </label>
-
-                {!lumiOn && (
-                <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', gap: 12 }}>
-                  <span style={{ fontWeight: 500, fontSize: 13 }}>Âm thanh chạm pha lê</span>
-                  <input
-                    type="checkbox"
-                    checked={config.settings?.glass_sound !== false}
-                    onChange={(e) => handleSettingPatch({ glass_sound: e.target.checked })}
-                  />
-                </label>
-                )}
               </div>
 
-              {lumiOn && <SoundCard settings={config.settings} onPatch={handleSettingPatch} />}
+              <SoundCard settings={config.settings} onPatch={handleSettingPatch} />
 
-              {lumiOn && (
-                <div className="role-card lumi-sound">
-                  <label className="lumi-sound-head">
-                    <span>Lumi chào khi mở app</span>
-                    <input type="checkbox" checked={config.settings?.intro_on_open !== false} onChange={(e) => handleSettingPatch({ intro_on_open: e.target.checked })} />
-                  </label>
-                  <button type="button" className="lumi-sound-more" onClick={onReplayTour}>Xem lại hướng dẫn 8 bước</button>
-                </div>
-              )}
+              <div className="role-card lumi-sound">
+                <label className="lumi-sound-head">
+                  <span>Lumi chào khi mở app</span>
+                  <input type="checkbox" checked={config.settings?.intro_on_open !== false} onChange={(e) => handleSettingPatch({ intro_on_open: e.target.checked })} />
+                </label>
+                <button type="button" className="lumi-sound-more" onClick={onReplayTour}>Xem lại hướng dẫn 8 bước</button>
+              </div>
 
               <div className="role-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, background: 'rgba(56, 189, 248, 0.12)', borderColor: 'rgba(125, 211, 252, 0.32)' }}>
                 <span style={{ fontWeight: 600, fontSize: 12.5 }}>Glass Lens · Ctrl + Shift + G</span>

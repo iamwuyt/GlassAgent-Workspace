@@ -9,9 +9,9 @@ import { sound } from './sound';
 const POKES = [['wink', 'wink_pop', 900], ['smile', 'giggle_trill', 1400], ['happy', 'shy_blush', 1100], ['smile', 'pet_purr', 2000]];
 
 /** Nền của giao diện Lumi: màu trơn, chuyển màu hoặc video. */
-export function LumiBackdrop({ wallpaper, mediaUrls, fallbackVideo }) {
+export function LumiBackdrop({ wallpaper, mediaUrls }) {
   const ref = useRef(null);
-  const src = wallpaper.video ? mediaUrls[wallpaper.video] || wallpaper.url || fallbackVideo : null;
+  const src = wallpaper.video ? mediaUrls[wallpaper.video] || wallpaper.url : null;
   useEffect(() => {
     const v = ref.current;
     if (!v) return undefined;

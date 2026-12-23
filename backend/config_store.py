@@ -237,13 +237,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "app_mode": "basic",
         "ai_profile": "thorough",
         "user_name": "",
-        "theme_pack": "lumi",  # "lumi" | "classic" | "studio_trio"
+        "theme_pack": "lumi",  # chỉ còn Lumi; giao diện cũ lưu ở nhánh archive/classic-ui
         "lumi_look": "light",  # "light" | "liquid" | "dark"
         "lumi_wallpaper": "white",
         "lumi_wallpaper_auto": "off",  # "off" | "time" (4 khung giờ) | "mode" (theo chế độ làm việc)
         "lumi_eyes": "auto",  # "auto" | "white" | "black"
         "notify_done": True,
-        "glass_material": "video",
         "glass_opacity": 100,
         "glass_blur": 14,
         "glass_prismatic_rim": True,
@@ -291,9 +290,8 @@ class ConfigStore:
         if self.config_path.exists():
             try:
                 raw = json.loads(self.config_path.read_text(encoding="utf-8"))
-                switched = self._switch_to_lumi_once(raw)
                 merged = self._deep_merge(DEFAULT_CONFIG, raw)
-                if self._migrate_config(merged) or switched:
+                if self._migrate_config(merged):
                     try:
                         _atomic_write_json(self.config_path, merged)
                     except Exception:
@@ -309,15 +307,6 @@ class ConfigStore:
         cfg = json.loads(json.dumps(DEFAULT_CONFIG))
         _atomic_write_json(self.config_path, cfg)
         return cfg
-
-    @staticmethod
-    def _switch_to_lumi_once(raw: Dict[str, Any]) -> bool:
-        """Lần đầu mở bản có Lumi thì đổi sang Lumi; sau đó giữ nguyên bộ giao diện người dùng chọn."""
-        settings = raw.setdefault("settings", {})
-        if "lumi_look" in settings:
-            return False
-        settings["theme_pack"] = "lumi"
-        return True
 
     @staticmethod
     def _migrate_config(cfg: Dict[str, Any]) -> bool:
@@ -357,6 +346,10 @@ class ConfigStore:
                     changed = True
         if settings.get("autonomy_mode") not in ("full_auto", "approve_each"):
             settings["autonomy_mode"] = "approve_each"
+            changed = True
+        # Giao diện Cổ điển và Studio đã gỡ khỏi bản chính, cấu hình cũ chuyển sang Lumi
+        if settings.get("theme_pack") != "lumi":
+            settings["theme_pack"] = "lumi"
             changed = True
         return changed
 
@@ -1279,6 +1272,7 @@ class ConfigStore:
             self._config["model_roles"] = self._deep_merge(
                 self._config.get("model_roles", {}), cfg_in["model_roles"]
             )
+        self._migrate_config(self._config)  # bản sao lưu cũ có thể còn giao diện hoặc model đã ngừng
 
         # Security: skip always_allowed_actions and mcp_servers unless explicitly opted in
         has_dangerous = bool(cfg_in.get("always_allowed_actions")) or bool(cfg_in.get("mcp_servers"))

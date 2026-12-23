@@ -31,7 +31,6 @@ export default function ChatSidebar({
   onTogglePinSession,
   onRenameSession,
   runs = {},
-  lumi = false, // giao diện Lumi có thêm bộ lọc và dòng chế độ; giao diện cổ điển giữ như cũ
 }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState('all');
@@ -41,7 +40,7 @@ export default function ChatSidebar({
 
   const filteredSessions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const modes = lumi && FILTERS.find(([id]) => id === filter)[2];
+    const modes = FILTERS.find(([id]) => id === filter)[2];
     const inMode = modes ? sessions.filter((s) => modes.includes(modeOf(s))) : sessions;
     const list = !q
       ? inMode
@@ -60,7 +59,7 @@ export default function ChatSidebar({
       if (pa !== pb) return pb - pa;
       return (b.updated_at || 0) - (a.updated_at || 0);
     });
-  }, [sessions, searchQuery, filter, lumi, runs]);
+  }, [sessions, searchQuery, filter, runs]);
 
   function startRename(e, session) {
     e.stopPropagation();
@@ -106,7 +105,7 @@ export default function ChatSidebar({
         <input
           type="text"
           className="sb-search-input"
-          placeholder={lumi ? 'Tìm tên phiên hoặc nội dung...' : 'Tìm lịch sử chat...'}
+          placeholder="Tìm tên phiên hoặc nội dung..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
         />
@@ -122,17 +121,13 @@ export default function ChatSidebar({
         )}
       </div>
 
-      {lumi && (
-        <div className="sb-filters no-drag" role="group" aria-label="Lọc theo chế độ">
-          {FILTERS.map(([id, name]) => (
-            <button type="button" key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{name}</button>
-          ))}
-        </div>
-      )}
-
-      <div className="sb-label">
-        {lumi ? `Phiên làm việc (${filteredSessions.length})` : `Lịch sử ${searchQuery ? `(${filteredSessions.length})` : ''}`}
+      <div className="sb-filters no-drag" role="group" aria-label="Lọc theo chế độ">
+        {FILTERS.map(([id, name]) => (
+          <button type="button" key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{name}</button>
+        ))}
       </div>
+
+      <div className="sb-label">Phiên làm việc ({filteredSessions.length})</div>
 
       <div className="sb-list no-drag">
         {filteredSessions.length === 0 && (
@@ -182,7 +177,7 @@ export default function ChatSidebar({
               ) : (
                 <>
                   <span className="sb-text">
-                    {lumi && <span className="sb-kind"><b>{MODE_LABEL[modeOf(s)] || 'Chat'}</b> · {ago(s.updated_at)}</span>}
+                    <span className="sb-kind"><b>{MODE_LABEL[modeOf(s)] || 'Chat'}</b> · {ago(s.updated_at)}</span>
                     <span className="sb-title">
                       {s.pinned && <Pin size={11} className="sb-pin-mark" />}
                       <span className="sb-title-text">{s.title || 'Cuộc trò chuyện mới'}</span>

@@ -213,7 +213,6 @@
 .theme-pack-lumi .typing-pill { margin-left: 0; background: var(--panel-soft); border-color: var(--line); backdrop-filter: none; }
 .theme-pack-lumi .stream-cursor { background: var(--accent); }
 .theme-pack-lumi .approval-bar { background: var(--panel); border-color: rgba(249, 115, 22, 0.55); box-shadow: var(--panel-shadow); color: var(--t1); }
-.theme-pack-lumi .quota-strip { background: var(--panel); border-color: rgba(225, 29, 72, 0.45); box-shadow: none; color: var(--t1); }
 .theme-pack-lumi .mini-btn.peach { background: var(--accent-solid); color: var(--on-accent) !important; }
 .theme-pack-lumi .mini-btn.peach:hover { background: #b83a08; filter: none; }
 .stage.theme-pack-lumi .agent-tag.coord { color: var(--p-e0f2fe, #e0f2fe) !important; background: rgba(56, 189, 248, 0.2) !important; }
@@ -355,7 +354,6 @@
 .lumi-ink-dark .quota-model-tbl { background: #ffffff; }
 .lumi-ink-dark .quota-tier-select { background: var(--field); }
 .lumi-ink-dark .gallery-thumb-btn { background: #f1f5f9; }
-.lumi-ink-dark .tn-rule__seg { background: rgba(15, 23, 42, 0.05); }
 .lumi-ink-dark .quota-tier-badge.free, .lumi-ink-dark .provider-free-tag { color: #065f46; }
 .theme-pack-lumi .send-btn::before, .theme-pack-lumi .send-btn::after { display: none; }
 .theme-pack-lumi .approval-bar { box-shadow: none; }
