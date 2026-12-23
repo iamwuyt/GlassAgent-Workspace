@@ -604,7 +604,7 @@
     {"say": "chèn ngày hôm nay", "id": "223", "op": "date"},
     {"say": "chèn ngày giờ hiện tại", "id": "223", "op": "time"},
     {"say": "chép chữ ký email", "id": "224"},
-    {"say": "lưu chữ ký là Lê Quýt, Xưởng Mộc. ĐT: 0901 234 567", "id": "224", "op": "save", "args": {"text": "Lê Quýt, Xưởng Mộc. ĐT: 0901 234 567"}},
+    {"say": "lưu chữ ký là Lê An, Xưởng Mộc. ĐT: 0901 234 567", "id": "224", "op": "save", "args": {"text": "Lê An, Xưởng Mộc. ĐT: 0901 234 567"}},
     {"say": "lưu đoạn vừa copy làm chữ ký", "id": "224", "op": "save", "args": {"clip": "1"}},
     {"say": "chép số tài khoản", "id": "225"},
     {"say": "lưu số tài khoản là 0123456789 VCB", "id": "225", "op": "save", "args": {"text": "0123456789 VCB"}},

@@ -659,9 +659,9 @@ def test_parcel(desk, copied, carrier):
 # ---------- hàm dùng chung ----------
 def test_saved_things(desk):
     assert "Bạn gõ một lần, ví dụ:" in said(desk, "chép chữ ký email")
-    said(desk, "lưu chữ ký là Lê Quýt, Xưởng Mộc. ĐT: 0901 234 567")
+    said(desk, "lưu chữ ký là Lê An, Xưởng Mộc. ĐT: 0901 234 567")
     said(desk, "chép chữ ký email")
-    assert desk.clip[0] == "Lê Quýt, Xưởng Mộc. ĐT: 0901 234 567"
+    assert desk.clip[0] == "Lê An, Xưởng Mộc. ĐT: 0901 234 567"
     said(desk, "lưu playlist là https://open.spotify.com/playlist/abc")
     said(desk, "mở playlist tập trung")
     assert desk.done == ["https://open.spotify.com/playlist/abc"]
