@@ -64,6 +64,8 @@ jobs:
             --hidden-import uvicorn.lifespan.on \
             --hidden-import websockets \
             --hidden-import qrcode.image.svg \
+            --add-data ../local_actions/rules.json:local_actions \
+            --collect-data tzdata \
             main.py
           ls -la ../desktop/resources/backend
 

@@ -10,6 +10,10 @@ let eyeColor = 'auto';
 /** Màu mắt dùng chung cho mọi Lumi trong app: auto theo nền, white hoặc black. */
 export const setLumiEyes = (value) => { eyeColor = value; };
 
+let saver = false;
+/** Chế độ tiết kiệm pin: mọi Lumi vẽ 24 hình mỗi giây. */
+export const setLumiSaver = (on) => { saver = on; };
+
 /**
  * Lumi. Không truyền `mood` thì Lumi tự đi theo các chuỗi 30 nét mặt; `follow` cho mắt nhìn theo chuột khi chuột ở gần.
  * Mỗi lần đổi nét đều chớp mắt và nảy nhẹ để hai nét không nhảy cóc.
@@ -50,7 +54,7 @@ export default function Lumi({ size = 126, mood = null, light = true, follow = f
     function frame(now) {
       raf = requestAnimationFrame(frame);
       // Lumi nhỏ trên đầu trang và trong ô nhập chỉ cần 30 hình mỗi giây.
-      if (now - lastFrame < (small ? 32 : 15)) return;
+      if (now - lastFrame < (saver ? 41 : small ? 32 : 15)) return;
       lastFrame = now;
       const m = motion;
       const awake = m.mood !== 'sleep';

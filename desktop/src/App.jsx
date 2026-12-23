@@ -43,8 +43,10 @@ import LogPanel from './lumi/LogPanel';
 import { IDLE, clockText, desktopRunId, finished, isLive, reduceRun, sessionMode, syncRuns } from './runs.mjs';
 import Tour from './lumi/Tour';
 import { lumiSettings, useSlot } from './lumi/looks';
-import { setLumiEyes } from './lumi/Lumi';
+import { setLumiEyes, setLumiSaver } from './lumi/Lumi';
 import LanMeet from './lumi/LanMeet';
+import { LocalChips, TimerStrip } from './lumi/LocalParts';
+import { NO_TIMERS, chipsFor, ringNote } from './lumi/timers.mjs';
 import { sound, soundOptions } from './lumi/sound';
 import SettingsModal from './components/SettingsModal';
 import LumiMiniBar from './lumi/LumiMiniBar';
@@ -96,6 +98,8 @@ export default function App() {
   const [chatSearch, setChatSearch] = useState(false);
   const [chatThinking, setChatThinking] = useState(false);
   const [phones, setPhones] = useState([]);
+  const [timers, setTimers] = useState(NO_TIMERS);
+  const [localChips, setLocalChips] = useState(null); // gợi ý chạy tại máy, không tốn token AI
   const settingsRef = useRef(null);
   const [activeArtifact, setActiveArtifact] = useState(null);
   const [attachedFile, setAttachedFile] = useState(null);
@@ -271,6 +275,7 @@ export default function App() {
       if (idx >= 0) setTimePresetIdx(idx);
       refreshThemeMedia();
       refreshGallery();
+      api.localActions().then((r) => setLocalChips(r.chips)).catch(() => {});
       api.mobileStatus().then((r) => setPhones(r.clients || [])).catch(() => {}); // cầu nối điện thoại có thể đang tắt
     } catch (_) {
       // Backend may still be booting; WebSocket reconnect will re-trigger
@@ -317,6 +322,7 @@ export default function App() {
             content: evt.content || '',
             screenshot: evt.screenshot || null,
             thinking: evt.thinking || null,
+            local: Boolean(evt.local),
             artifact: evt.artifact || null,
             generated_image: evt.generated_image || null,
             ts: evt.ts || Date.now(),
@@ -422,6 +428,19 @@ export default function App() {
         } else if (evt.type === 'ai_recovered') {
           sound.sfx('sigh_relief');
           if (here) flashLumi('smile', 1600);
+        } else if (evt.type === 'settings_changed') {
+          setConfig(evt.config);
+        } else if (evt.type === 'timers') {
+          setTimers(evt);
+        } else if (evt.type === 'timer_ring') {
+          const note = ringNote(evt.item, Date.now());
+          if (settingsRef.current?.notify_done !== false) window.glassElectron?.notify?.(note);
+          showToast(`${note.title}: ${note.body}`);
+        } else if (evt.type === 'run_finished' && evt.local) {
+          // Việc làm ngay tại máy: không đụng tới nhạc và Mini-Bar của Agent đang chạy ở phiên khác.
+          sound.sfx(evt.ok ? 'done' : 'confused_tilt');
+          if (here && evt.ok) flashLumi('done', 2500);
+          api.listSessions().then((r) => takeSessions(r.sessions)).catch(() => {});
         } else if (evt.type === 'run_finished') {
           if (!before.broken && !evt.error) {
             notify(runSid, 'Lumi đã làm xong', '');
@@ -458,6 +477,7 @@ export default function App() {
           // Kết nối lại với backend (vd. backend vừa khởi động lại): đồng bộ trạng thái để nút Gửi/Dừng không bị kẹt
           const wasLive = Object.keys(runsRef.current).filter((id) => isLive(runsRef.current[id]));
           runsRef.current = syncRuns(runsRef.current, evt.state.runs);
+          if (evt.timers) setTimers(evt.timers);
           setRuns(runsRef.current);
           settleMessages(wasLive.filter((id) => !isLive(runsRef.current[id])));
         } else if (evt.type === 'error' && evt.busy) {
@@ -1111,6 +1131,37 @@ export default function App() {
     // Auto-minimize is triggered only by backend plan_created for browser tasks
   }
 
+  /** Gợi ý chạy tại máy: gửi luôn. Máy này làm thì trả lời ngay trong phiên, điện thoại làm thì chỉ báo đã gửi. */
+  async function runChip(chip) {
+    if (!wsConnected) {
+      showToast('Đang kết nối backend Python (127.0.0.1:8765)...');
+      return;
+    }
+    sound.sfx('step');
+    try {
+      if (chip.remote) {
+        await api.mobileSend('agent_dispatch', { prompt: chip.say });
+        showToast(`Đã gửi sang điện thoại: ${chip.label}.`);
+        return;
+      }
+      const { session } = await api.createSession(chip.label);
+      setSessions((prev) => [session, ...prev]);
+      openSession(session.id);
+      appendMessageToSession(session.id, { role: 'user', content: chip.say, ts: Date.now() });
+      socketRef.current?.send({ type: 'start_run', session_id: session.id, prompt: chip.say, chat_mode: chatMode === 'chat' ? 'chat' : 'agent' });
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function cancelTimer(id) {
+    try {
+      setTimers((await api.cancelTimer(id)).timers);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
   async function handleStop() {
     if (activeRunMode === 'agent') sound.stopMusic();
     sound.sfx('reject_cancel');
@@ -1223,6 +1274,7 @@ export default function App() {
   const slot = useSlot();
   const lumi = lumiSettings(lookSettings, { slot, mode: chatMode });
   setLumiEyes(lumi.eyes);
+  setLumiSaver(Boolean(lookSettings.lumi_saver));
   // below ~70% the whole window (text included) fades into the desktop behind it
   const glassOpacity = Math.max(70, Math.min(100, Number(config?.settings?.glass_opacity ?? 100) || 100));
   const glassBlur = config?.settings?.glass_blur ?? 14;
@@ -1286,6 +1338,22 @@ export default function App() {
     const t = setTimeout(() => sound.sfx('agent_cruise'), 50000);
     return () => clearTimeout(t);
   }, [cruising, runId]);
+
+  // Chuông: lời nhắc kêu một tiếng, hẹn giờ kêu ba lần, báo thức kêu tới khi tắt (tối đa hai phút).
+  const ringKey = timers.ringing.map((r) => `${r.id}:${r.at}`).join();
+  useEffect(() => {
+    if (!ringKey) return undefined;
+    const kinds = timers.ringing.map((r) => r.kind);
+    let left = kinds.includes('alarm') ? 30 : kinds.every((k) => k === 'reminder') ? 1 : 3;
+    const ring = () => {
+      sound.sfx(kinds.every((k) => k === 'reminder') ? 'ask' : 'celebrate_long');
+      left -= 1;
+      if (!left) clearInterval(id);
+    };
+    const id = setInterval(ring, 4000);
+    ring();
+    return () => clearInterval(id);
+  }, [ringKey]);
 
   // Tầng Đỏ mà mãi chưa ai xử lý thì nhắc thêm đúng một lần, êm hơn tiếng khóa đầu tiên.
   const redHeld = run.guard?.kind === 'red';
@@ -1433,6 +1501,7 @@ export default function App() {
     return (
       <LumiMiniBar
         run={run}
+        timers={timers}
         look={lumi.look}
         light={lumi.lightInk}
         mood={lumiMood}
@@ -1714,7 +1783,9 @@ export default function App() {
                     el?.setSelectionRange(text.length, text.length);
                   });
                 }}
-              />
+              >
+                {(chatMode === 'agent' || chatMode === 'chat') && <LocalChips chips={chipsFor(localChips, slot, phones.length > 0)} onRun={runChip} />}
+              </LumiHome>
             )}
 
             <div className="chat-stage">
@@ -1725,7 +1796,7 @@ export default function App() {
                 </div>
               )}
 
-              {hasMessages && activeSession && (sessionMode(activeSession) === 'agent' || agentRunning) && (
+              {hasMessages && activeSession && (sessionMode(activeSession) === 'agent' || agentRunning || messages.some((m) => m.local)) && (
                 <button type="button" className="lumi-log-open no-drag" onClick={() => openLog()}><ListChecks size={14} /> Nhật ký Agent</button>
               )}
 
@@ -1931,6 +2002,7 @@ export default function App() {
                 </div>
               )}
 
+              <TimerStrip timers={timers} onCancel={cancelTimer} />
               {(lumiActive.length > 0 || refImages.length > 0 || attachedFile || selectedFolder) && (
                 <div className="lumi-over no-drag">
                   {lumiActive.map(({ icon: Icon, label, title, warn, onClick }) => (
@@ -2037,7 +2109,7 @@ export default function App() {
         onConfigChange={setConfig}
         onMinimizeToPill={() => togglePillMode(true)}
         onRunPlaybook={handleRunPlaybook}
-        logSessions={settingsOpen ? sessions.filter((s) => sessionMode(s) === 'agent').map((s) => ({ id: s.id, title: s.title, when: ago(s.updated_at) })) : []}
+        logSessions={settingsOpen ? sessions.filter((s) => sessionMode(s) === 'agent' || (s.messages || []).some((m) => m.local)).map((s) => ({ id: s.id, title: s.title, when: ago(s.updated_at) })) : []}
         onOpenLog={(id) => { setSettingsOpen(false); openSession(id); openLog(id); }}
         onReplayTour={() => { setSettingsOpen(false); handleNewChat(); setTouring(true); }}
       />

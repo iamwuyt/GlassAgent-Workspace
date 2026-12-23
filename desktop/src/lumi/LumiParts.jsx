@@ -112,7 +112,7 @@ function useHomeSize() {
   return size;
 }
 
-export function LumiHome({ name, slot, seed, mode, light, mood, onSuggest, onPoke }) {
+export function LumiHome({ name, slot, seed, mode, light, mood, onSuggest, onPoke, children }) {
   const greeting = greetingFor(slot, name, seed);
   const pokes = useRef(0);
   const size = useHomeSize();
@@ -131,6 +131,7 @@ export function LumiHome({ name, slot, seed, mode, light, mood, onSuggest, onPok
           <button type="button" key={label} onClick={() => onSuggest(text)}>{label}</button>
         ))}
       </div>
+      {children}
     </div>
   );
 }

@@ -242,6 +242,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "lumi_wallpaper": "white",
         "lumi_wallpaper_auto": "off",  # "off" | "time" (4 khung giờ) | "mode" (theo chế độ làm việc)
         "lumi_eyes": "auto",  # "auto" | "white" | "black"
+        "lumi_saver": False,  # Lumi vẽ 24 hình mỗi giây để đỡ tốn pin
+        # Địa chỉ để chỉ đường, chỉ nằm trên máy này
+        "home_address": "",
+        "work_address": "",
         "notify_done": True,
         "glass_opacity": 100,
         "glass_blur": 14,

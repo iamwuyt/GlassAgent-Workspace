@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Maximize2, Pause, Play, Square } from 'lucide-react';
-import { clockText } from '../runs.mjs';
+import { clockText, isLive } from '../runs.mjs';
 import Lumi from './Lumi';
+import { useMiniClock } from './LocalParts';
 
 const FACE_KEY = 'glass.miniBarFace';
 
@@ -70,7 +71,7 @@ const STATE = {
  * Mini-Bar nổi của giao diện Lumi. Bấm Lumi để thu về ORB hoặc mở lại thẻ; kéo viền vòng để di chuyển.
  * Cửa sổ tự co theo nội dung, nên phần trong suốt quanh Lumi không che các cửa sổ khác.
  */
-export default function LumiMiniBar({ run, look, light, mood, canPause, exiting, onDecision, onResumeQuota, onPause, onResume, onStop, onExpand }) {
+export default function LumiMiniBar({ run, timers, look, light, mood, canPause, exiting, onDecision, onResumeQuota, onPause, onResume, onStop, onExpand }) {
   const [orb, setOrb] = useState(false);
   const [face, setFace] = useState(() => localStorage.getItem(FACE_KEY) !== 'off');
   const boxRef = useRef(null);
@@ -94,9 +95,12 @@ export default function LumiMiniBar({ run, look, light, mood, canPause, exiting,
     return !v;
   });
 
-  const title = guard ? guard.title : approval ? STATE.waiting_approval : quota ? STATE.paused_quota : STATE[status] || (steps.length ? 'Đã xong việc' : 'Lumi sẵn sàng');
+  const countdown = useMiniClock(timers);
+  const idleClock = isLive(run) ? null : countdown; // Agent đang chạy thì đồng hồ là của Agent
+
+  const title = idleClock ? idleClock.title : guard ? guard.title : approval ? STATE.waiting_approval : quota ? STATE.paused_quota : STATE[status] || (steps.length ? 'Đã xong việc' : 'Lumi sẵn sàng');
   const rows = steps.length ? steps.slice(asking ? -1 : -2) : [{ id: 'ready', title: 'Sẵn sàng nhận việc', desc: 'Bấm Lumi để thu nhỏ, kéo viền vòng để di chuyển.', done: true }];
-  const time = clockText(run.remaining);
+  const time = idleClock ? idleClock.time : clockText(run.remaining);
   const size = small ? 104 : 136;
 
   return (

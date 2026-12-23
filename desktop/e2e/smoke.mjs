@@ -769,6 +769,28 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await step('Việc làm tại máy: gợi ý bấm là chạy, 0 token, hẹn giờ đếm ngược rồi bỏ được', async () => {
+    await page.getByTitle('Cuộc trò chuyện mới').first().click();
+    const chips = page.getByTestId('lumi-chips').getByRole('button');
+    assert.equal(await chips.count(), 4);
+    await shot('goi-y-tai-may');
+    await page.locator('.ph-input').fill('hẹn giờ 10 phút');
+    await page.keyboard.press('Enter');
+    const answer = page.locator('.msg.assistant').last();
+    await answer.getByText('Đã hẹn 10 phút.').waitFor();
+    assert.match(await answer.locator('.agent-meta').innerText(), /Cục bộ[\s\S]*0 token/i);
+    await page.getByTestId('lumi-timers').getByText(/09:5\d|10:00/).waitFor();
+    await shot('hen-gio');
+    await page.getByRole('button', { name: 'Bỏ Hẹn giờ' }).click();
+    await page.getByTestId('lumi-timers').waitFor({ state: 'detached' });
+    await page.locator('.lumi-log-open').click();
+    await page.getByText('Hẹn giờ và Pomodoro · Cục bộ · 0 token').waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByTitle('Cuộc trò chuyện mới').first().click();
+    await page.getByTestId('lumi-chips').getByRole('button').last().click();
+    await page.locator('.msg.assistant').getByText(/Ổ đĩa hệ thống còn trống/).waitFor();
+  });
+
   await step('Không có lỗi JavaScript trong suốt phiên', async () => {
     assert.deepEqual(pageErrors, []);
   });

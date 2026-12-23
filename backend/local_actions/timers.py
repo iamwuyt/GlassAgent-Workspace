@@ -1,0 +1,139 @@
+"""Hẹn giờ, báo thức và lời nhắc chạy ngay trong backend, còn nguyên sau khi mở lại app."""
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Awaitable, Callable, Collection, Dict, List, Optional
+
+Broadcast = Callable[[Dict[str, Any]], Awaitable[None]]
+LATE = 60  # trễ hơn một phút là do máy tắt hoặc ngủ
+MAX_ITEMS = 50
+
+
+class TimerCenter:
+    def __init__(self, path: Path, broadcast: Broadcast, now: Callable[[], float] = time.time) -> None:
+        self._path, self._broadcast, self._now = path, broadcast, now
+        self._lock = threading.RLock()
+        self._items: List[Dict[str, Any]] = []
+        self._stopwatch: Optional[float] = None
+        self._ringing: List[Dict[str, Any]] = []
+        self._task: Optional[asyncio.Task] = None
+        self._changed = False
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self._items = [i for i in saved["items"] if isinstance(i.get("at"), (int, float))]
+            self._stopwatch = saved.get("stopwatch")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+
+    # ---------- xem ----------
+    def state(self) -> Dict[str, Any]:
+        """Gói `timers` cho giao diện. Thời điểm tính bằng mili giây."""
+        with self._lock:
+            return {
+                "type": "timers",
+                "items": [{**i, "at": int(i["at"] * 1000)} for i in sorted(self._items, key=lambda i: i["at"])],
+                "stopwatch": int(self._stopwatch * 1000) if self._stopwatch else None,
+                "ringing": list(self._ringing),
+            }
+
+    # ---------- sửa ----------
+    def _save(self) -> None:
+        self._changed = True
+        draft = self._path.with_suffix(".tmp")
+        draft.write_text(json.dumps({"items": self._items, "stopwatch": self._stopwatch}, ensure_ascii=False), encoding="utf-8")
+        draft.replace(self._path)
+
+    def add(self, kind: str, label: str, *, seconds: int = 0, at: float = 0, every: int = 0) -> Dict[str, Any]:
+        with self._lock:
+            if len(self._items) >= MAX_ITEMS:
+                raise RuntimeError(f"Đã có {MAX_ITEMS} lời nhắc và hẹn giờ. Bạn tắt bớt rồi đặt tiếp nhé.")
+            if kind == "focus":  # mỗi lúc chỉ một phiên tập trung
+                self._items = [i for i in self._items if i["kind"] != "focus"]
+            item = {"id": uuid.uuid4().hex[:8], "kind": kind, "label": label[:200], "at": at or self._now() + seconds, "total": seconds, "every": every}
+            self._items.append(item)
+            self._save()
+            return item
+
+    def cancel(self, *, item_id: str = "", kinds: Collection[str] = (), label: str = "", times: Optional[Collection[str]] = None) -> int:
+        """Bỏ các mục khớp; mục cùng loại đang kêu cũng im. Trả về số mục đã bỏ."""
+        def hit(i: Dict[str, Any]) -> bool:
+            if item_id:
+                return i["id"] == item_id
+            if label:
+                return i["label"] == label
+            return i["kind"] in kinds and (times is None or time.strftime("%H:%M", time.localtime(i["at"])) in times)
+        with self._lock:
+            before = {i["id"] for i in self._items + self._ringing}
+            self._items = [i for i in self._items if not hit(i)]
+            self._ringing = [i for i in self._ringing if not hit(i)]
+            removed = len(before - {i["id"] for i in self._items + self._ringing})
+            if removed:
+                self._save()
+            return removed
+
+    def silence(self) -> int:
+        with self._lock:
+            count, self._ringing = len(self._ringing), []
+            self._changed = self._changed or count > 0
+            return count
+
+    def start_stopwatch(self) -> None:
+        with self._lock:
+            self._stopwatch = self._now()
+            self._save()
+
+    def stop_stopwatch(self) -> Optional[float]:
+        with self._lock:
+            if self._stopwatch is None:
+                return None
+            seconds, self._stopwatch = max(0.0, self._now() - self._stopwatch), None
+            self._save()
+            return seconds
+
+    # ---------- chạy ----------
+    async def flush(self) -> None:
+        """Báo giao diện nếu danh sách vừa đổi."""
+        if self._changed:
+            self._changed = False
+            await self._broadcast(self.state())
+
+    def due(self) -> List[Dict[str, Any]]:
+        """Lấy ra các mục tới giờ, hẹn lại mục lặp."""
+        with self._lock:
+            now = self._now()
+            fired = [dict(i, late=now - i["at"] > LATE, at=int(i["at"] * 1000)) for i in self._items if i["at"] <= now]
+            if not fired:
+                return []
+            keep = [i for i in self._items if i["at"] > now]
+            for item in self._items:
+                if item["at"] <= now and item["every"]:
+                    keep.append({**item, "at": now + item["every"]})
+            self._items = keep
+            # Lỡ giờ lúc máy tắt thì chỉ báo bằng chữ, không reo chuông.
+            self._ringing = [r for r in self._ringing if r["id"] not in {f["id"] for f in fired}] + [f for f in fired if not f["late"]]
+            self._save()
+            return fired
+
+    async def _loop(self) -> None:
+        while True:
+            try:
+                for item in self.due():
+                    await self._broadcast({"type": "timer_ring", "item": item})
+                await self.flush()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # đĩa đầy hoặc giao diện vừa đóng: nhịp sau thử lại
+                pass
+            await asyncio.sleep(0.5)
+
+    def start(self) -> None:
+        self._task = asyncio.create_task(self._loop())
+
+    async def stop(self) -> None:
+        if self._task:
+            self._task.cancel()
