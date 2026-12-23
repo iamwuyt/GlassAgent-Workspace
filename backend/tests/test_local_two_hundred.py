@@ -19,7 +19,7 @@ from test_local_hundred import DOC, decide, desk, phones, said  # noqa: F401  d√
 
 import mobile_bridge
 import run_log
-from local_actions import admin, comfort, daily, dev, images, network, registry, remote, router, video, windows
+from local_actions import admin, clips, comfort, daily, dev, images, network, registry, remote, router, video, windows
 
 HAS_FFMPEG = shutil.which("ffmpeg")
 
@@ -200,6 +200,7 @@ def film(desk, monkeypatch):
         return ""
     monkeypatch.setattr(video, "ffmpeg", fake)
     monkeypatch.setattr(video, "find", lambda: "ffmpeg")
+    monkeypatch.setattr(clips, "find", lambda: "ffmpeg")
     return source
 
 
