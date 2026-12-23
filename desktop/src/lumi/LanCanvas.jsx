@@ -9,8 +9,8 @@ const WIDTH = LAN_W - LEFT * 2;
 /** Vòng tròn ba máy trở lên cao hơn cảnh hai máy: [mép trên, chiều cao]. */
 const frameOf = (count) => (count > 2 ? [50, 475] : [80, 370]);
 
-function label(ctx, x, y, text, light, strong) {
-  ctx.font = `600 ${strong ? 25 : 22}px 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif`;
+function label(ctx, x, y, text, light, strong, size = strong ? 25 : 22) {
+  ctx.font = `600 ${size}px 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif`;
   let shown = text;
   while (shown.length > 4 && ctx.measureText(shown).width > (strong ? 270 : 230)) shown = `${shown.slice(0, -2).trimEnd()}…`;
   const w = ctx.measureText(shown).width + 30;
@@ -109,7 +109,7 @@ export default function LanCanvas({ names, latency = null, light = true, width =
         beam(ctx, t, a.x, b.x, scene.beamY, scene.beam);
         label(ctx, LAN_W / 2, scene.beamY - 72, scene.linked ? lan : 'Đang nối LAN', day, true);
       } else if (who.length > 2) {
-        label(ctx, LAN_W / 2, LAN_H / 2, `${who.length} thiết bị · ${ms ? `${ms} ms` : 'LAN'}`, day, true);
+        label(ctx, LAN_W / 2, LAN_H / 2, `${who.length} Thiết bị · LAN Đồng bộ`, day, true, 20);
       }
       // Lumi ở phía sau vẽ trước để Lumi phía trước che lên.
       scene.lumis.map((l, i) => ({ ...l, i })).sort((a, b) => a.y - b.y).forEach((l) => {

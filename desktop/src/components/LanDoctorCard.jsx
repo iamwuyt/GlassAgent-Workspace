@@ -1,9 +1,34 @@
 import React, { useEffect, useState } from 'react';
-import { ClipboardCopy, RefreshCw, ShieldCheck, Settings } from 'lucide-react';
+import { ClipboardCopy, RefreshCw, ShieldCheck, Settings, Smartphone, Monitor } from 'lucide-react';
 import { api } from '../services/api';
 import Lumi from '../lumi/Lumi';
 
-/** Báo khi Windows đang chặn điện thoại vào cầu nối và mở cổng giúp, chỉ cho mạng Riêng. */
+/** PC và điện thoại ở hai dải mạng khác nhau: chỉ cách nối lại cùng một Wi-Fi. */
+function ApartCard({ state, busy, note, onRetry, lightInk }) {
+  const { pc_ip: pc, phone_ip: phone, phone_name: name } = state.subnet;
+  return (
+    <section className="s-card lan-doctor" data-testid="lan-apart">
+      <div className="lan-doctor-face"><Lumi size={96} light={lightInk} mood="ask" /></div>
+      <div className="lan-doctor-main">
+        <h3>PC và Điện thoại đang ở hai dải mạng khác nhau <span className="lan-apart-tag">Lệch dải Wi-Fi</span></h3>
+        <p>Lần nối gần nhất điện thoại ở dải mạng khác với PC lúc này, nên hai máy không truyền trực tiếp qua LAN được.</p>
+        <div className="lan-apart">
+          <div><Monitor size={16} /><b>PC này</b><span>{pc}</span><small>{state.network_name || 'Mạng PC đang dùng'}</small></div>
+          <div><Smartphone size={16} /><b>{name || 'Điện thoại'}</b><span>{phone}</span><small>Đang dùng 5G di động hoặc Wi-Fi khác</small></div>
+        </div>
+        <p>Cách sửa: tắt 5G hoặc Wi-Fi khách trên điện thoại rồi nối vào cùng Wi-Fi với PC.</p>
+        {note && <p className="lan-doctor-note" role="status">{note}</p>}
+        <div className="lan-doctor-actions">
+          <button type="button" className="mini-btn peach" disabled={Boolean(busy)} onClick={onRetry}>
+            <RefreshCw size={12} /> {busy ? 'Đang quét...' : 'Đã chuyển cùng Wi-Fi · Quét lại'}
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** Báo khi khác dải mạng, hoặc khi Windows đang chặn điện thoại vào cầu nối và mở cổng giúp, chỉ cho mạng Riêng. */
 export default function LanDoctorCard({ port, clients, lightInk }) {
   const [state, setState] = useState(null);
   const [busy, setBusy] = useState('');
@@ -30,10 +55,18 @@ export default function LanDoctorCard({ port, clients, lightInk }) {
     run('check', api.mobileDoctor);
   }, [port]);
 
-  if (!state?.supported) return null;
+  if (!state) return null;
   const isPublic = state.network === 'public';
   const blocked = state.firewall === 'blocked';
   const phone = clients[0];
+  if (state.subnet?.mismatch && !phone && !isPublic && !blocked && !fixed) {
+    const retry = async () => {
+      const next = await run('check', api.mobileDoctor);
+      if (next?.subnet?.mismatch) setNote('Chưa thấy điện thoại. Bạn mở GlassAgent trên điện thoại rồi bấm Kết nối nhé.');
+    };
+    return <ApartCard state={state} busy={busy} note={note} onRetry={retry} lightInk={lightInk} />;
+  }
+  if (!state.supported) return null;
   // Đã có điện thoại vào được thì cổng không bị chặn thật, đừng báo động.
   if (!fixed && (phone || (!isPublic && !blocked))) return null;
 

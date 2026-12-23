@@ -1366,9 +1366,10 @@ async def api_mobile_pin() -> Dict[str, Any]:
 
 @app.get("/api/mobile/doctor")
 async def api_mobile_doctor() -> Dict[str, Any]:
-    """Kiểm tra mạng và tường lửa Windows cho cổng của cầu nối."""
+    """Kiểm tra dải mạng, loại mạng và tường lửa Windows cho cổng của cầu nối."""
     bridge = _require_bridge()
-    return await asyncio.to_thread(lan_doctor.check, bridge.port, bridge.pairing()["host"])
+    found = await asyncio.to_thread(lan_doctor.check, bridge.port, bridge.pairing()["host"])
+    return {**found, "subnet": bridge.subnet()}
 
 
 @app.post("/api/mobile/doctor/open-port")

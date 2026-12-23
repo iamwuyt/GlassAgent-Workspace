@@ -2526,6 +2526,14 @@ main.hero.has-messages .card { width: 100%; }
 .lan-doctor dd.ok { color: var(--p-34d399, #34d399); }
 .lan-doctor dd.bad { color: var(--p-fdba74, #fdba74); }
 .lan-doctor p.lan-doctor-note { margin-bottom: 9px; color: var(--p-fdba74, #fdba74); }
+.lan-apart-tag { display: inline-block; margin-left: 6px; padding: 2px 9px; border-radius: 999px; font-size: 11px; vertical-align: 1px; color: var(--p-fdba74, #fdba74); background: rgb(249 115 22 / .14); border: 1px solid rgb(249 115 22 / .4); }
+.lan-apart { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
+.lan-apart > div { display: grid; justify-items: center; gap: 2px; padding: 10px; border-radius: 12px; font-size: 12.5px; text-align: center; background: rgb(var(--ink, 255 255 255) / .05); border: 1px solid rgb(var(--ink, 255 255 255) / .1); }
+.lan-apart span { font-variant-numeric: tabular-nums; }
+.lan-apart small { font-size: 11.5px; color: rgb(var(--ink, 255 255 255) / .74); }
+[data-testid='lan-apart'] .lan-doctor-actions { margin-top: 9px; }
+.lan-scene { display: flex; justify-content: center; }
+.lan-scene canvas { max-width: 100%; height: auto !important; }
 .lan-doctor-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .lan-doctor pre { margin: 10px 0 0; padding: 9px 12px; border-radius: 10px; font-size: 11px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: rgb(var(--ink, 255 255 255) / .78); background: rgb(var(--ink, 255 255 255) / .05); }
 .pin-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-top: 9px; border-top: 1px solid rgb(var(--ink, 255 255 255) / .1); }

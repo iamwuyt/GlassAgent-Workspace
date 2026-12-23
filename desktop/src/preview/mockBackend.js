@@ -137,6 +137,7 @@ function lanDoctor() {
     port: 3777,
     network: kind === 'public' ? 'public' : 'private',
     network_name: 'Home_5G',
+    subnet: { mismatch: kind === 'subnet', pc_ip: '192.168.1.100', phone_ip: '172.20.10.4', phone_name: 'iPhone 17' },
     firewall: kind === 'firewall' && !db.lanFixed ? 'blocked' : 'open',
     commands: [`${rule} protocol=TCP localport=3777,3779 profile=private`, `${rule} protocol=UDP localport=3778 profile=private`],
   };
@@ -330,12 +331,17 @@ const routes = [
     liveAgents(u.searchParams.get('session_id')).forEach((a) => a.resumeQuota());
     return { ok: true };
   }],
-  ['GET', /^\/api\/mobile\/status$/, () => ({ ...db.mobile, clients: (params.get('lan') ? [] : db.mobile.clients).map((c) => ({ ...c, last_seen: nowSec() - 3 })) })],
+  // ?phones=2 để xem cảnh ba máy nối chéo
+  ['GET', /^\/api\/mobile\/status$/, () => {
+    const extra = Array.from({ length: Math.max(0, Number(params.get('phones') || 1) - 1) }, (_, i) => ({ ...fixtures.mobile.clients[0], id: `dev-x${i}`, device_name: 'iPhone 17 (demo)', platform: 'ios' }));
+    const live = params.get('lan') || !db.mobile.clients.length ? [] : [...db.mobile.clients, ...extra];
+    return { ...db.mobile, clients: live.map((c) => ({ ...c, last_seen: nowSec() - 3 })) };
+  }],
   ['PUT', /^\/api\/mobile\/settings$/, (_m, body) => {
     db.mobile.settings = { ...db.mobile.settings, ...(body || {}) };
     return { ok: true, ...db.mobile };
   }],
-  // ?lan=firewall | public để xem thẻ báo lỗi cầu nối
+  // ?lan=firewall | public | subnet để xem thẻ báo lỗi cầu nối
   ['GET', /^\/api\/mobile\/doctor$/, () => lanDoctor()],
   ['POST', /^\/api\/mobile\/doctor\/open-port$/, async () => {
     await sleep(900);

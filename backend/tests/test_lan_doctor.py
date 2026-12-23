@@ -48,6 +48,44 @@ def test_broken_check_says_unknown_and_other_systems_are_skipped():
     assert lan_doctor.check(3777, HOST, boom, "linux")["supported"] is False
 
 
+@pytest.mark.parametrize("hosts,phone,apart", [
+    ([HOST], "192.168.1.77", False),
+    ([HOST], "172.20.10.4", True),  # điểm phát sóng cá nhân của điện thoại
+    ([HOST], "192.168.2.77", True),  # Wi-Fi khách
+    ([HOST, "172.20.10.2"], "172.20.10.4", False),  # PC có hai card mạng, một card cùng dải
+    ([HOST], "", False),
+    ([], "172.20.10.4", False),
+])
+def test_notices_when_the_phone_was_on_another_subnet(hosts, phone, apart):
+    found = lan_doctor.subnet(hosts, {"name": "iPhone 17", "ip": phone}, {})
+    assert (found["mismatch"], found["phone_ip"]) == (apart, phone)
+
+
+def test_a_wide_network_mask_is_one_subnet():
+    phone = {"name": "Pixel", "ip": "10.0.3.9"}
+    assert lan_doctor.subnet(["10.0.1.5"], phone, {"10.0.1.5": "255.255.252.0"})["mismatch"] is False
+    assert lan_doctor.subnet(["10.0.1.5"], phone, {"10.0.1.5": "255.255.255.0"})["mismatch"] is True
+
+
+@pytest.mark.parametrize("remote,want", [("192.168.1.9:50112", "192.168.1.9"), ("127.0.0.1:5000", ""), ("8.8.8.8:1", ""), ("[::1]:5", ""), ("", "")])
+def test_only_lan_addresses_are_remembered(remote, want):
+    assert lan_doctor.lan_address(remote) == want
+
+
+def test_bridge_remembers_the_last_phone(run, monkeypatch):  # noqa: F811
+    async def scenario(bridge):
+        monkeypatch.setattr(mobile_bridge, "list_lan_ipv4", lambda: [HOST])
+        phone = mobile_bridge.MobileClient(None, {"deviceName": "iPhone 17"}, "172.20.10.4:50000")
+        bridge._remember(phone)
+        assert bridge.subnet()["mismatch"] is True
+        saved = json.loads(bridge.settings_file.read_text(encoding="utf-8"))
+        assert saved["last_phone"] == {"name": "iPhone 17", "ip": "172.20.10.4"}
+        bridge.clients["x"] = phone
+        assert bridge.subnet()["mismatch"] is False
+        bridge.clients.clear()
+    run(scenario)
+
+
 def test_only_ever_opens_the_private_profile():
     sent = []
     lan_doctor.open_port(4000, lambda script, _t: sent.append(script) or "")

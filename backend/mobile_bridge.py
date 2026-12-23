@@ -36,6 +36,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
+import lan_doctor
 from file_transfer import FileTransfers
 from local_actions.windows import clipboard_secret
 from bug_report import BugReports
@@ -316,6 +317,7 @@ class MobileBridge:
         self.settings_file = self.data_dir / "mobile_bridge.json"
         self.settings: Dict[str, Any] = dict(DEFAULT_SETTINGS)
         self.token = ""
+        self.last_phone: Dict[str, str] = {}  # tên và IP của điện thoại nối gần nhất, để nhận ra lệch dải mạng
         self._load()
 
         self.clients: Dict[str, MobileClient] = {}
@@ -349,6 +351,8 @@ class MobileBridge:
         for k in DEFAULT_SETTINGS:
             if k in raw:
                 self.settings[k] = raw[k]
+        if isinstance(raw.get("last_phone"), dict):
+            self.last_phone = {k: str(raw["last_phone"].get(k) or "")[:80] for k in ("name", "ip")}
         tok = str(raw.get("token") or "").strip()
         if len(tok) < 16:
             tok = secrets.token_urlsafe(24)
@@ -360,6 +364,7 @@ class MobileBridge:
             self.data_dir.mkdir(parents=True, exist_ok=True)
             data = dict(self.settings)
             data["token"] = self.token
+            data["last_phone"] = self.last_phone
             self.settings_file.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         except Exception:
             pass
@@ -390,6 +395,19 @@ class MobileBridge:
         qr = {"host": host, "port": self.port, "token": self.token, "pcName": self.pc_name(), "hosts": hosts, **self.tls_info()}
         qr_json = json.dumps(qr, ensure_ascii=False, separators=(",", ":"))
         return {"hosts": hosts, "host": host, "qr": qr, "qr_json": qr_json, "qr_svg": make_qr_svg(qr_json) if host else ""}
+
+    def _remember(self, client: MobileClient) -> None:
+        ip = lan_doctor.lan_address(client.remote)
+        phone = {"name": client.device_name, "ip": ip}
+        if ip and phone != self.last_phone:
+            self.last_phone = phone
+            self._save()
+
+    def subnet(self) -> Dict[str, Any]:
+        """Đang có điện thoại nối vào thì chắc chắn cùng mạng, không cần so."""
+        pair = self.pairing()
+        hosts = sorted(pair["hosts"], key=lambda h: h != pair["host"])
+        return lan_doctor.subnet(hosts, None if self.clients else self.last_phone)
 
     # ---------- ghép nối bằng địa chỉ và mã PIN, khi không quét được QR ----------
     def new_pin(self) -> Dict[str, Any]:
@@ -743,6 +761,7 @@ class MobileBridge:
         client = MobileClient(ws, payload, remote)
         old = self.clients.get(client.id)
         self.clients[client.id] = client
+        self._remember(client)
         if old:
             # Máy cũ rớt mạng chưa kịp báo: thay ngay, đóng ở nền vì đường truyền cũ có thể đã chết.
             self._spawn(self._close_replaced(old))

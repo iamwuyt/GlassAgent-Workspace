@@ -1,14 +1,16 @@
-"""Tìm lý do điện thoại không vào được cầu nối: mạng đang để Public hoặc tường lửa Windows chặn cổng.
+"""Tìm lý do điện thoại không vào được cầu nối: khác dải mạng, mạng đang để Public hoặc tường lửa Windows chặn cổng.
 
 Chỉ mở cổng cho hồ sơ mạng Riêng (Private), không bao giờ mở cho mạng công cộng.
 """
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
+import socket
 import subprocess
 import sys
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 
 RunPs = Callable[[str, float], str]
 
@@ -100,6 +102,43 @@ def check(port: int, host: str, run_ps: RunPs = _run_ps, platform: str = sys.pla
         return {**out, **_verdict(json.loads(run_ps(_fill(_CHECK, port), 25.0)), host)}
     except Exception:
         return {**out, "network": "unknown", "network_name": "", "firewall": "unknown"}
+
+
+def lan_masks() -> Dict[str, str]:
+    """Mặt nạ mạng của từng IPv4 trên máy này."""
+    try:
+        import psutil  # type: ignore
+
+        return {a.address: a.netmask for addrs in psutil.net_if_addrs().values() for a in addrs if a.family == socket.AF_INET and a.netmask}
+    except Exception:
+        return {}
+
+
+def lan_address(remote: str) -> str:
+    """IPv4 nội bộ trong "ip:cổng" của điện thoại; rỗng nếu là chính máy này hoặc địa chỉ ngoài Internet."""
+    try:
+        ip = ipaddress.IPv4Address(remote.rsplit(":", 1)[0])
+    except ValueError:
+        return ""
+    return str(ip) if ip.is_private and not ip.is_loopback and not ip.is_unspecified else ""
+
+
+def subnet(hosts: List[str], phone: Optional[Dict[str, str]], masks: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """So dải mạng của PC với nơi điện thoại đứng ở lần nối gần nhất.
+
+    Điện thoại dùng 5G hay Wi-Fi khác thì không gọi được tới PC, nên PC chỉ biết địa chỉ cũ;
+    app trên điện thoại tự so địa chỉ hiện tại và báo chính xác hơn.
+    """
+    ip = str((phone or {}).get("ip") or "")
+    out = {"mismatch": False, "pc_ip": hosts[0] if hosts else "", "phone_ip": ip, "phone_name": str((phone or {}).get("name") or "")}
+    if not ip or not hosts:
+        return out
+    known = lan_masks() if masks is None else masks
+    try:
+        nets = [ipaddress.IPv4Network(f"{h}/{known.get(h) or '255.255.255.0'}", strict=False) for h in hosts]
+        return {**out, "mismatch": not any(ipaddress.IPv4Address(ip) in net for net in nets)}
+    except ValueError:
+        return out
 
 
 def open_port(port: int, run_ps: RunPs = _run_ps) -> None:

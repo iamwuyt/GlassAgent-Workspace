@@ -574,7 +574,7 @@ export default function SettingsModal({
                 {tab === 'daily' && '100 việc hằng ngày viết sẵn từng bước. Chọn việc, thêm thông tin nếu cần rồi bấm Chạy.'}
                 {tab === 'schedules' && 'Hẹn giờ tự động chạy tác vụ hoặc theo dõi thay đổi trong thư mục.'}
                 {tab === 'mcp' && 'Kết nối thêm công cụ ngoài chuẩn Model Context Protocol.'}
-                {tab === 'mobile' && 'Quét mã QR bằng app GlassAgent Android để đồng bộ clipboard, Kĩ Năng và lệnh Agent qua Wi-Fi.'}
+                {tab === 'mobile' && 'Quét mã QR bằng app GlassAgent trên điện thoại để đồng bộ clipboard, Kĩ Năng và lệnh Agent qua Wi-Fi.'}
                 {tab === 'keyroles' && '1 key làm Điều phối cho mọi chế độ, 5 Sub-Agent chỉ được gọi khi cần. Đặt số lần gọi mỗi phút cho từng key.'}
                 {tab === 'update' && 'Tải bản mới nhất từ GitHub. Cập nhật xong, tắt và mở lại app là dùng bản mới.'}
                 {tab === 'logs' && 'Chọn một việc để xem lại từng bước Agent đã làm, đã hỏi và đã dừng.'}

@@ -410,6 +410,7 @@ try {
     const card = page.getByTestId('mobile-files');
     await page.evaluate((d) => { window.__e2eDir = d; }, dir);
     await page.waitForFunction(() => document.body.innerText.includes('Pixel E2E'), null, { timeout: 10000 });
+    await page.getByTestId('lan-scene').getByRole('img', { name: 'Đã kết nối: PC này, Pixel E2E' }).waitFor();
 
     await card.locator('input[type=file]').setInputFiles(join(dir, 'anh-pc.png'));
     const push = await page.evaluate(() => window.__pushed);
