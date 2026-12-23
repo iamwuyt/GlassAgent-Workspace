@@ -238,7 +238,7 @@ def test_phone_is_told_each_step_and_every_change_of_state(monkeypatch):
         ("approval", "Bấm Gửi", {**done, "remaining": 299, "ask": "q1"}),
         ("running", "", {**done, "remaining": 290}),
         ("paused", "", {**done, "remaining": 289}),
-        ("paused", "Mất mạng. Chờ có mạng lại.", {**done, "remaining": 289}),
+        ("paused", "Mất mạng. Chờ có mạng lại.", {**done, "remaining": 289, "guard": "smart_stop"}),
         ("done", "Đã gửi", {}),
     ]
 

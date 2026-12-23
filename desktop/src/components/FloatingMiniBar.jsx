@@ -1,12 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Maximize2, Square, Sun, Moon, Play, Pause, Settings } from 'lucide-react';
-
-function formatTime(sec) {
-  const s = Math.max(0, Number(sec) || 0);
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
-}
+import { clockText } from '../runs.mjs';
 
 export default function FloatingMiniBar({
   agentStatus = 'idle',
@@ -335,7 +329,7 @@ export default function FloatingMiniBar({
         {
           id: 'ready-1',
           title: agentStatus === 'running' ? 'Bước 1 · Đang thực thi' : 'Sẵn sàng nhận lệnh',
-          stamp: formatTime(remainingSec),
+          stamp: clockText(remainingSec),
           desc:
             statusText ||
             'Kéo viền vòng tròn để di chuyển, bấm số để thu gọn hoặc mở rộng cửa sổ chính.',
@@ -368,7 +362,7 @@ export default function FloatingMiniBar({
             onClick={() => setCollapsed((c) => !c)}
             title={collapsed ? 'Bấm để hiện thẻ chi tiết' : 'Bấm để thu gọn thẻ · Kéo viền để di chuyển'}
           >
-            <span className="lmb-timer-readout">{formatTime(remainingSec)}</span>
+            <span className="lmb-timer-readout">{clockText(remainingSec)}</span>
           </button>
         </div>
 

@@ -289,6 +289,7 @@ class SettingsBody(BaseModel):
     smart_stop_captcha: Optional[bool] = None
     orange_ask: Optional[bool] = None
     smart_stop_target: Optional[bool] = None
+    smart_stop_mouse: Optional[bool] = None
     computer_use_priority: Optional[str] = None
     app_mode: Optional[str] = None
     ai_profile: Optional[str] = None
@@ -296,6 +297,9 @@ class SettingsBody(BaseModel):
     theme_pack: Optional[str] = None
     lumi_look: Optional[str] = None
     lumi_wallpaper: Optional[str] = None
+    lumi_wallpaper_auto: Optional[str] = None
+    lumi_eyes: Optional[str] = None
+    notify_done: Optional[bool] = None
     glass_material: Optional[str] = None
     glass_opacity: Optional[int] = None
     glass_blur: Optional[int] = None
@@ -1071,7 +1075,7 @@ def _report_run(session_id: str, on_status: StatusFn) -> Callable[[Dict[str, Any
     async def emit(evt: Dict[str, Any]) -> None:
         nonlocal state, answer, failed
         await broadcast(evt)
-        kind, report, ask = evt.get("type"), None, ""
+        kind, report, ask, guard = evt.get("type"), None, "", ""
         if kind == "agent_message":
             answer = str(evt.get("content") or "") or answer
         elif kind == "message_stream_end":
@@ -1094,7 +1098,7 @@ def _report_run(session_id: str, on_status: StatusFn) -> Callable[[Dict[str, Any
             if now and (first or now != state):
                 report = (now, "")
         elif kind == "status" and evt.get("guard"):
-            report = ("paused", str(evt.get("message") or ""))
+            report, guard = ("paused", str(evt.get("message") or "")), str(evt["guard"].get("kind") or "")
         elif kind == "status" and evt.get("status") == "running" and state != "running":
             report = ("running", "")
         elif kind == "run_finished":
@@ -1105,7 +1109,7 @@ def _report_run(session_id: str, on_status: StatusFn) -> Callable[[Dict[str, Any
         if report:
             state = report[0]
             try:
-                await on_status(*report, **({} if report[0] in FINAL_STATES else {**progress, "ask": ask}))
+                await on_status(*report, **({} if report[0] in FINAL_STATES else {**progress, "ask": ask, "guard": guard}))
             except Exception:
                 pass
 

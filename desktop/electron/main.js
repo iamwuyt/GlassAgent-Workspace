@@ -6,6 +6,7 @@ const { spawn } = require('child_process');
 const crypto = require('crypto');
 const os = require('os');
 const { Updater } = require('./updater');
+const pill = require('./pill');
 
 const WIN_BUILD = process.platform === 'win32' ? Number((os.release().split('.')[2]) || 0) : 0;
 const IS_WIN11 = process.platform === 'win32' && WIN_BUILD >= 22000;
@@ -246,7 +247,7 @@ const triggerBackendKillSwitch = () => postBackend('/api/agent/stop');
 
 // ---------- Icon ở khay hệ thống ----------
 let tray = null; // giữ tham chiếu, nếu không icon biến mất khi dọn bộ nhớ
-let trayState = { text: 'Lumi đang rảnh', running: false, paused: false, canPause: false };
+let trayState = { text: 'Lumi đang rảnh', running: false, paused: false, canPause: false, mood: null, lan: '', look: 'light', eyes: 'auto' };
 
 function showMainWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -279,9 +280,70 @@ function createTray() {
   } catch (_) {
     return; // máy không có khay hệ thống thì bỏ qua
   }
-  tray.on('click', showMainWindow);
+  tray.on('click', toggleTrayPanel);
+  tray.on('double-click', showMainWindow);
   refreshTray();
 }
+
+// Bấm trái vào icon mở bảng kính nhỏ có Lumi; bấm phải vẫn là menu chữ của Windows.
+let trayPanel = null;
+let trayPanelHiddenAt = 0;
+const TRAY_PANEL = { width: 312, height: 184 };
+
+function trayPanelState() {
+  return { ...trayState, version: app.getVersion(), acrylic: SUPPORTS_MATERIAL };
+}
+
+function toggleTrayPanel() {
+  // Bấm vào icon khi bảng đang mở: bảng mất tiêu điểm và ẩn trước, cú bấm này chỉ để đóng.
+  if (trayPanel?.isVisible() || Date.now() - trayPanelHiddenAt < 250) {
+    trayPanel?.hide();
+    return;
+  }
+  if (!trayPanel) {
+    trayPanel = new BrowserWindow({
+      ...TRAY_PANEL, show: false, frame: false, resizable: false, movable: false, minimizable: false, maximizable: false, skipTaskbar: true,
+      alwaysOnTop: true, transparent: !SUPPORTS_MATERIAL, backgroundColor: '#00000000',
+      webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
+    });
+    if (SUPPORTS_MATERIAL) {
+      try { trayPanel.setBackgroundMaterial('acrylic'); } catch (_) {} // không có kính mờ thì trang tự dùng nền đặc
+    }
+    trayPanel.on('blur', () => { trayPanelHiddenAt = Date.now(); trayPanel?.hide(); });
+    trayPanel.on('closed', () => { trayPanel = null; });
+    const devUrl = process.env.VITE_DEV_SERVER_URL;
+    if (devUrl) trayPanel.loadURL(new URL('tray.html', devUrl).href);
+    else trayPanel.loadFile(path.join(__dirname, '..', 'dist', 'tray.html'));
+    trayPanel.webContents.once('did-finish-load', openTrayPanel);
+    return;
+  }
+  openTrayPanel();
+}
+
+function openTrayPanel() {
+  if (!trayPanel || !tray) return;
+  const icon = tray.getBounds();
+  const { workArea } = screen.getDisplayNearestPoint({ x: icon.x, y: icon.y });
+  const { width, height } = TRAY_PANEL;
+  const at = (v, lo, size, box) => Math.round(Math.max(lo + 8, Math.min(lo + size - box - 8, v)));
+  trayPanel.setBounds({
+    x: at(icon.x + icon.width / 2 - width / 2, workArea.x, workArea.width, width),
+    y: at(icon.y > workArea.y + workArea.height / 2 ? icon.y - height - 8 : icon.y + icon.height + 8, workArea.y, workArea.height, height),
+    width, height,
+  });
+  trayPanel.webContents.send('tray-state', trayPanelState());
+  trayPanel.show();
+  trayPanel.focus();
+}
+
+const TRAY_ACTIONS = {
+  open: () => { trayPanel?.hide(); showMainWindow(); },
+  hide: () => { trayPanel?.hide(); mainWindow?.hide(); },
+  pause: () => postBackend('/api/agent/pause'),
+  resume: () => postBackend('/api/agent/resume'),
+  stop: triggerBackendKillSwitch,
+  quit: () => app.quit(),
+};
 
 // ---------- Cửa sổ chào của giao diện Lumi ----------
 const splashFile = () => path.join(app.getPath('userData'), 'splash.json');
@@ -317,6 +379,18 @@ function revealMainWindow() {
     }
     splashWindow?.destroy();
   }, wait);
+}
+
+/** Thông báo của Windows, chỉ khi người dùng không đang nhìn vào cửa sổ chính. Bấm vào thì mở app. */
+function notifyUser(note) {
+  if (!mainWindow || mainWindow.isDestroyed() || !Notification.isSupported()) return;
+  if (mainWindow.isVisible() && !mainWindow.isMinimized() && mainWindow.isFocused() && !isPillMode) return;
+  const toast = new Notification({ title: String(note?.title || 'GlassAgent').slice(0, 80), body: String(note?.body || '').slice(0, 220), icon: path.join(__dirname, 'icon.png'), silent: true });
+  toast.on('click', () => {
+    showMainWindow();
+    if (note?.sessionId) mainWindow.webContents.send('open-session', String(note.sessionId));
+  });
+  toast.show();
 }
 
 function createWindow() {
@@ -380,8 +454,16 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
   }
 
+  // Kéo Mini-Bar xong thì hút vào mép màn hình. 'moved' chỉ có trên Windows và macOS.
+  mainWindow.on('moved', () => {
+    if (!isPillMode) return;
+    const b = mainWindow.getBounds();
+    const to = pill.snap(b, screen.getDisplayMatching(b).workArea);
+    if (to.x !== b.x || to.y !== b.y) mainWindow.setBounds(to, true);
+  });
   mainWindow.on('closed', () => {
     mainWindow = null;
+    trayPanel?.destroy(); // bảng ở khay còn mở ngầm thì app không tự thoát
   });
 }
 
@@ -552,7 +634,10 @@ app.whenReady().then(async () => {
   ipcMain.on('tray-state', (_evt, state) => {
     trayState = { ...trayState, ...state, text: String(state?.text || trayState.text).slice(0, 60) };
     refreshTray();
+    if (trayPanel?.isVisible()) trayPanel.webContents.send('tray-state', trayPanelState());
   });
+  ipcMain.on('tray-action', (_evt, name) => TRAY_ACTIONS[name]?.());
+  ipcMain.on('notify', (_evt, note) => notifyUser(note));
   if (!backendOk) {
     dialog.showMessageBox(mainWindow, {
       type: 'warning',
@@ -597,10 +682,10 @@ app.whenReady().then(async () => {
     if (!mainWindow || !isPillMode) return;
     const b = mainWindow.getBounds();
     if (width) {
-      // Mini-Bar của Lumi báo cả bề ngang: giữ yên mép phải và mép trên khi co lại.
+      // Mini-Bar của Lumi báo cả bề ngang: giữ yên mép đang tựa khi co lại.
       const w = Math.max(100, Math.min(420, Number(width) || b.width));
       const h = Math.max(100, Math.min(640, Number(height) || b.height));
-      mainWindow.setBounds({ x: b.x + b.width - w, y: b.y, width: w, height: h }, false);
+      mainWindow.setBounds(pill.resize(b, w, h, screen.getDisplayMatching(b).workArea), false);
       return;
     }
     const safeH = Math.max(200, Math.min(640, Number(height) || 494));

@@ -54,7 +54,7 @@ await page.addInitScript(() => {
 });
 await page.addInitScript((tok) => {
   // Electron thật trả đường dẫn đầy đủ của tệp; trên trình duyệt thì ghép với thư mục tệp mẫu.
-  window.glassElectron = { getAuthToken: () => tok, getPathForFile: (f) => window.__e2eDir + '/' + f.name };
+  window.glassElectron = { getAuthToken: () => tok, notify: (n) => { (window.__notes ||= []).push(n); }, setTrayState: (s) => { window.__tray = s; }, getPathForFile: (f) => window.__e2eDir + '/' + f.name };
 }, TOKEN);
 
 async function shot(name) {
@@ -210,6 +210,33 @@ try {
     await page.locator('.stage.theme-pack-lumi.lumi-light .lumi-greeting').waitFor();
   });
 
+  await step('Màu mắt, hình nền tự đổi theo giờ và theo chế độ, Code Web có sẵn ở chế độ Cơ bản', async () => {
+    await openSettings('Giao diện');
+    const pick = (name) => page.locator('.mode-choice-card').filter({ hasText: name }).first().click();
+    const saved = async (key, value) => { for (let i = 0; i < 40; i += 1) { if ((await api('/api/config')).settings[key] === value) return; await page.waitForTimeout(50); } assert.fail(`${key} chưa lưu`); };
+    await pick('Luôn là mắt trắng');
+    await saved('lumi_eyes', 'white');
+    await pick('Theo nền sáng hoặc tối');
+    await saved('lumi_eyes', 'auto');
+    await pick('Mỗi chế độ một hình nền');
+    await saved('lumi_wallpaper_auto', 'mode');
+    await closeSettings();
+    const back = () => page.locator('.lumi-backdrop').getAttribute('style');
+    const chat = await back();
+    await setMode('Code Web');
+    assert.notEqual(await back(), chat, 'đổi chế độ thì hình nền phải đổi');
+    await setMode('Chat');
+    await api('/api/settings', { method: 'PUT', body: JSON.stringify({ lumi_wallpaper_auto: 'time' }) });
+    await page.reload();
+    await page.locator('.lumi-greeting').waitFor();
+    assert.notEqual(await back(), chat);
+    await shot('wallpaper-time');
+    await openSettings('Giao diện');
+    await page.locator('.lumi-wp-grid button').first().click();
+    await saved('lumi_wallpaper_auto', 'off');
+    await closeSettings();
+  });
+
   await step('Nút Key API có trong menu của thanh chat, đang tắt', async () => {
     await openPlus();
     const chip = page.getByTestId('key-mode-chip');
@@ -332,12 +359,12 @@ try {
     await shot('04-agent');
   });
 
-  await step('Viết Code và Dựng Web chạy được', async () => {
+  await step('Viết Code và Code Web chạy được', async () => {
     await newChat();
     await setMode('Viết Code');
     await sendAndWait('Viết hàm cộng hai số');
     await newChat();
-    await setMode('Dựng Web');
+    await setMode('Code Web');
     await sendAndWait('Dựng trang giới thiệu');
   });
 
@@ -384,6 +411,13 @@ try {
       });
       ws.onopen = () => ws.send(JSON.stringify({ type: 'auth_hello', payload: { token, deviceName: 'Pixel E2E' } }));
     }, { port: st.port, token: st.qr.token });
+
+    // Máy vừa nối: hai Lumi nhảy lại gần nhau ở góc, khay cũng biết tên máy.
+    await page.getByTestId('lumi-meet').waitFor();
+    await page.waitForFunction(() => window.__tray?.lan.startsWith('Pixel E2E'));
+    await page.waitForTimeout(4200);
+    await shot('lan-meet');
+    await page.getByTestId('lumi-meet').getByRole('button').click();
 
     await openSettings('Kết nối điện thoại');
     const card = page.getByTestId('mobile-files');
@@ -685,8 +719,52 @@ try {
     await page.mouse.up();
     await page.waitForFunction(() => document.querySelector('textarea').value === 'Mở lịch hôm nay');
     assert.equal(await page.locator('.send-btn.stopping').count(), 0);
+
+    await box.fill('');
+    await page.keyboard.down('Control');
+    await page.keyboard.down('Space');
+    await page.locator('.send-btn.listening').waitFor();
+    await page.waitForTimeout(1200);
+    await page.keyboard.up('Space');
+    await page.keyboard.up('Control');
+    await page.waitForFunction(() => document.querySelector('textarea').value === 'Mở lịch hôm nay');
+
+    // Bắt đầu trò chuyện: Lumi giữa màn hình bay vào ô nhập chứ không biến mất rồi hiện lại.
+    const flight = page.evaluate(() => new Promise((resolve) => {
+      const path = [];
+      const t0 = performance.now();
+      const look = () => {
+        const r = document.querySelector('[data-testid=lumi-fly]')?.getBoundingClientRect();
+        if (r) path.push([r.top + r.height / 2, r.width]);
+        if ((!r && path.length) || performance.now() - t0 > 4000) resolve(path); else requestAnimationFrame(look);
+      };
+      look();
+    }));
     await page.getByTitle('Gửi lệnh').click();
+    const path = await flight;
+    assert.ok(path.length > 3, `Lumi không bay: ${path.length} khung hình`);
+    assert.ok(path[0][1] > 140 && path.at(-1)[1] < 60 && path.at(-1)[0] > path[0][0], JSON.stringify([path[0], path.at(-1)]));
     await page.getByText('Mở lịch hôm nay').first().waitFor();
+  });
+
+  await step('Agent chạy không giới hạn thời gian: đồng hồ hiện vô cực', async () => {
+    await newChat();
+    await setMode('Agent');
+    await page.getByTestId('lumi-plus').click();
+    const limit = page.getByTitle('Đổi giới hạn thời gian');
+    for (let i = 0; i < 6 && !(await limit.getByText('Không giới hạn', { exact: true }).count()); i += 1) {
+      await limit.click();
+      await page.waitForTimeout(200);
+    }
+    await page.keyboard.press('Escape');
+    const chip = page.getByTitle('Agent chạy tới khi xong việc, bấm để đổi');
+    await chip.getByText('Không giới hạn', { exact: true }).waitFor();
+    assert.equal((await api('/api/config')).settings.default_time_limit_sec, 0);
+    await chip.click();
+    await chip.waitFor({ state: 'detached' }); // về mức mặc định 5 phút thì ô nhập không còn nhãn
+    await page.getByTestId('lumi-plus').click();
+    await limit.getByText('5 phút', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
   });
 
   await step('Không có lỗi JavaScript trong suốt phiên', async () => {

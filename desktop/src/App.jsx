@@ -42,14 +42,17 @@ import ThemeBackdrop, { CLASSIC_VIDEO } from './components/ThemeBackdrop';
 import { initGlassMotion } from './utils/glassMotion';
 import { effectiveMaterial } from './utils/system';
 import Lumi from './lumi/Lumi';
+import { LumiInInput } from './lumi/LumiFly';
 import SendButton from './lumi/SendButton';
 import { LumiBackdrop, LumiDock, LumiHome, LumiModeMenu, LumiPlusMenu } from './lumi/LumiParts';
 import Intro, { nextIntro } from './lumi/Intro';
 import ProblemCard from './lumi/ProblemCard';
 import LogPanel from './lumi/LogPanel';
-import { IDLE, desktopRunId, finished, isLive, reduceRun, sessionMode, syncRuns } from './runs.mjs';
+import { IDLE, clockText, desktopRunId, finished, isLive, reduceRun, sessionMode, syncRuns } from './runs.mjs';
 import Tour from './lumi/Tour';
-import { lumiSettings } from './lumi/looks';
+import { lumiSettings, useSlot } from './lumi/looks';
+import { setLumiEyes } from './lumi/Lumi';
+import LanMeet from './lumi/LanMeet';
 import { sound, soundOptions } from './lumi/sound';
 import SettingsModal from './components/SettingsModal';
 import FloatingMiniBar from './components/FloatingMiniBar';
@@ -65,14 +68,9 @@ const TIME_PRESETS = [
   { label: '15 phút', sec: 900 },
   { label: '30 phút', sec: 1800 },
   { label: '60 phút', sec: 3600 },
+  { label: 'Không giới hạn', sec: 0 }, // chỉ giao diện Lumi có nấc này
 ];
-
-function formatTime(sec) {
-  const s = Math.max(0, Number(sec) || 0);
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
-}
+const DEFAULT_TIME = 0; // 5 phút: đang ở mức này thì giao diện Lumi không hiện nhãn thời gian
 
 function genImgSrc(gi) {
   if (!gi) return '';
@@ -112,13 +110,7 @@ function playCrystalSound(enabled, freq = 1220, dur = 0.13) {
   } catch (_) {}
 }
 
-const LUMI_HINTS = {
-  chat: 'Hỏi Lumi bất cứ điều gì...',
-  image_gen: 'Mô tả ảnh muốn tạo...',
-  agent: 'Giao việc cho Lumi làm trên máy...',
-  web_builder: 'Mô tả trang web muốn dựng...',
-  code_studio: 'Mô tả đoạn mã cần viết...',
-};
+const LUMI_HINT = 'Hỏi Lumi bất cứ điều gì...';
 
 const HEADLINE_TEMPLATES = [
   (n) => (n ? `Bắt đầu công việc nào, ${n}` : 'Bắt đầu công việc nào'),
@@ -175,6 +167,8 @@ export default function App() {
   const [headlineIdx, setHeadlineIdx] = useState(() => pickRandomHeadlineIdx(-1));
   const [chatSearch, setChatSearch] = useState(false);
   const [chatThinking, setChatThinking] = useState(false);
+  const [phones, setPhones] = useState([]);
+  const settingsRef = useRef(null);
   const [activeArtifact, setActiveArtifact] = useState(null);
   const [attachedFile, setAttachedFile] = useState(null);
   const [refImages, setRefImages] = useState([]);
@@ -277,6 +271,12 @@ export default function App() {
     )));
   }
 
+  /** Báo của Windows khi người dùng đang ở app khác; electron tự bỏ qua nếu cửa sổ đang được nhìn. */
+  function notify(sessionId, title, body) {
+    if (settingsRef.current?.notify_done === false) return;
+    window.glassElectron?.notify?.({ title, body: `“${titleOf(sessionId)}”${body ? `: ${body}` : ''}`, sessionId });
+  }
+
   /** Nét mặt thoáng qua của Lumi, ví dụ cười khi xong việc. */
   function flashLumi(mood, ms) {
     setLumiFlash(mood);
@@ -352,6 +352,7 @@ export default function App() {
       if (idx >= 0) setTimePresetIdx(idx);
       refreshThemeMedia();
       refreshGallery();
+      api.mobileStatus().then((r) => setPhones(r.clients || [])).catch(() => {}); // cầu nối điện thoại có thể đang tắt
     } catch (_) {
       // Backend may still be booting; WebSocket reconnect will re-trigger
     }
@@ -489,19 +490,23 @@ export default function App() {
           if (evt.remaining_sec > 0 && evt.remaining_sec <= 5) sound.sfx('timer_tick');
         } else if (evt.type === 'status' && evt.guard) {
           sound.sfx(evt.guard.kind === 'red' ? 'red' : 'pause');
+          notify(runSid, 'Lumi đang chờ bạn', evt.guard.title);
           if (!here && !pillModeRef.current) showToast(`“${titleOf(runSid)}”: ${evt.guard.title}.`);
         } else if (evt.type === 'approval_required') {
           sound.sfx('ask');
+          notify(runSid, 'Lumi cần bạn duyệt', evt.description || evt.request?.description || '');
           if (!here && !pillModeRef.current) showToast(`“${titleOf(runSid)}” đang chờ bạn duyệt.`);
         } else if (evt.type === 'quota_paused') {
           if (!before.problem?.retrying) sound.sfx('pause');
           if (!isLumiRef.current || !evt.problem) showToast(evt.message || 'Hết quota API — hãy đổi key trong Cài đặt.');
           else if (!here && !before.problem?.retrying) showToast(`“${titleOf(runSid)}”: ${evt.problem.title}.`);
         } else if (evt.type === 'ai_recovered') {
+          sound.sfx('sigh_relief');
           if (here) flashLumi('smile', 1600);
         } else if (evt.type === 'run_finished') {
           if (!before.broken && !evt.error) {
-            if (here) flashLumi('done', 3000);
+            notify(runSid, 'Lumi đã làm xong', '');
+            if (here) flashLumi('done', 6000);
             else {
               patchRun(runSid, { unseen: true });
               showToast(`Đã xong: “${titleOf(runSid)}”.`);
@@ -509,6 +514,7 @@ export default function App() {
             playFinished(before);
           } else if (before.mode === 'agent') {
             sound.stopMusic();
+            notify(runSid, 'Việc đã dừng giữa chừng', '');
           }
           settleMessages([runSid]);
           const finishedWithIssue = Boolean(evt.error || evt.status === 'error');
@@ -527,6 +533,7 @@ export default function App() {
             const phones = (evt.clients || []).length;
             if (phones > phonesRef.current) sound.sfx('lan_sync');
             phonesRef.current = phones;
+            setPhones(evt.clients || []);
           }
         } else if (evt.type === 'state_sync' && evt.state) {
           // Kết nối lại với backend (vd. backend vừa khởi động lại): đồng bộ trạng thái để nút Gửi/Dừng không bị kẹt
@@ -791,7 +798,7 @@ export default function App() {
   }
 
   async function handleCycleTime() {
-    const nextIdx = (timePresetIdx + 1) % TIME_PRESETS.length;
+    const nextIdx = (timePresetIdx + 1) % (isLumi ? TIME_PRESETS.length : TIME_PRESETS.length - 1);
     setTimePresetIdx(nextIdx);
     const sec = TIME_PRESETS[nextIdx].sec;
     if (config) {
@@ -841,7 +848,7 @@ export default function App() {
       openSession(sid);
       appendMessageToSession(sid, { role: 'user', content: fullPrompt, ts: Date.now() });
 
-      const timeLimitSec = TIME_PRESETS[timePresetIdx]?.sec || 300;
+      const timeLimitSec = TIME_PRESETS[timePresetIdx].sec;
       const autonomyMode = config?.settings?.autonomy_mode || 'approve_each';
       socketRef.current?.send({
         type: 'start_run',
@@ -1158,7 +1165,7 @@ export default function App() {
     setAttachedFile(null);
     if (chatMode === 'image_gen') setRefImages([]);
 
-    const timeLimitSec = TIME_PRESETS[timePresetIdx]?.sec || 300;
+    const timeLimitSec = TIME_PRESETS[timePresetIdx].sec;
     const autonomyMode = config?.settings?.autonomy_mode || 'approve_each';
 
     const ok = socketRef.current?.send({
@@ -1288,6 +1295,8 @@ export default function App() {
   })();
   const isFullAuto = config?.settings?.autonomy_mode === 'full_auto';
   const isProMode = config?.settings?.app_mode === 'pro';
+  // Giao diện Lumi có Code Web ngay ở chế độ Cơ bản; giao diện gốc giữ như cũ.
+  const canBuildWeb = isProMode || (config?.settings?.theme_pack || 'lumi') === 'lumi';
   // Cài đặt nằm ở backend nên đến sau khung hình đầu; nhớ giao diện lần trước để không nháy sai màu.
   const [lastLook] = useState(() => {
     try { return JSON.parse(localStorage.getItem('glass.lastLook')) || {}; } catch { return {}; }
@@ -1295,8 +1304,11 @@ export default function App() {
   const lookSettings = config?.settings || lastLook;
   const themePack = lookSettings.theme_pack || 'lumi';
   const isLumi = themePack === 'lumi';
+  settingsRef.current = config?.settings;
   isLumiRef.current = isLumi;
-  const lumi = lumiSettings(lookSettings);
+  const slot = useSlot();
+  const lumi = lumiSettings(lookSettings, { slot, mode: chatMode });
+  setLumiEyes(lumi.eyes);
   // Giao diện Lumi có hình nền riêng nên cửa sổ luôn đặc, không dùng chất liệu kính của bản cũ.
   const glassMaterial = isLumi ? 'video' : effectiveMaterial(config?.settings?.glass_material);
   // below ~70% the whole window (text included) fades into the desktop behind it
@@ -1350,9 +1362,31 @@ export default function App() {
   const thinkingLong = agentStatus === 'running' && activeRunMode !== 'agent';
   useEffect(() => {
     if (!thinkingLong) return undefined;
+    const hum = setTimeout(() => sound.sfx('thinking_loop'), 2500);
     const t = setTimeout(() => sound.track('focus'), 6000);
-    return () => clearTimeout(t);
+    return () => { clearTimeout(hum); clearTimeout(t); };
   }, [thinkingLong]);
+
+  // Việc chạy lâu: sau đoạn nhạc mở màn, một tiếng ngân nhẹ báo Lumi vẫn đang làm. Cũng chỉ một lần.
+  const cruising = agentStatus === 'running' && activeRunMode === 'agent';
+  useEffect(() => {
+    if (!cruising) return undefined;
+    const t = setTimeout(() => sound.sfx('agent_cruise'), 50000);
+    return () => clearTimeout(t);
+  }, [cruising, runId]);
+
+  // Tầng Đỏ mà mãi chưa ai xử lý thì nhắc thêm đúng một lần, êm hơn tiếng khóa đầu tiên.
+  const redHeld = run.guard?.kind === 'red';
+  useEffect(() => {
+    if (!redHeld) return undefined;
+    const t = setTimeout(() => sound.sfx('red_siren_calm'), 8000);
+    return () => clearTimeout(t);
+  }, [redHeld, runId]);
+
+  useEffect(() => window.glassElectron?.onOpenSession?.((id) => {
+    openSession(id);
+    togglePillMode(false);
+  }), []);
 
   useEffect(() => {
     window.glassElectron?.setWindowOpacity?.(glassOpacity / 100);
@@ -1464,7 +1498,7 @@ export default function App() {
         type: 'start_run',
         session_id: sid,
         prompt: fullPrompt,
-        time_limit_sec: TIME_PRESETS[timePresetIdx]?.sec || 300,
+        time_limit_sec: TIME_PRESETS[timePresetIdx].sec,
         autonomy_mode: config?.settings?.autonomy_mode || 'approve_each',
         chat_mode: 'chat',
         chat_search: chatSearch,
@@ -1485,26 +1519,31 @@ export default function App() {
   }, [chatMode, activeSessionId]);
 
   useEffect(() => {
-    if (!isProMode && (chatMode === 'web_builder' || chatMode === 'code_studio')) {
+    if ((!isProMode && chatMode === 'code_studio') || (!canBuildWeb && chatMode === 'web_builder')) {
       setChatMode('chat');
       setActiveArtifact(null);
     }
-  }, [isProMode, chatMode]);
+  }, [isProMode, canBuildWeb, chatMode]);
 
+  const timeLimited = TIME_PRESETS[timePresetIdx].sec > 0;
   const lumiMood = pendingApproval ? 'ask'
     : problem ? (problem.retrying ? 'think' : problem.kind === 'auth' ? 'red_lock' : 'ask')
     : run.guard ? (run.guard.kind === 'red' ? 'red_lock' : 'freeze')
     : voiceState ? 'voice'
     : agentStatus === 'paused_user' || agentStatus === 'paused_quota' ? 'pause'
-      : lumiFlash || (isRunning && activeRunMode === 'agent' ? 'agent_timer' : isRunning ? 'think' : null);
+      : lumiFlash || (isRunning && activeRunMode === 'agent' ? (run.remaining === null ? 'infinite' : 'agent_timer') : isRunning ? 'think' : null);
   useEffect(() => {
     window.glassElectron?.setTrayState?.({
       text: run.guard ? run.guard.title : pendingApproval ? 'Lumi đang xin duyệt' : agentStatus === 'paused_user' ? 'Lumi đang tạm dừng' : isRunning ? 'Lumi đang xử lý' : 'Lumi đang rảnh',
       running: isRunning,
       paused: agentStatus === 'paused_user',
       canPause: agentStatus === 'running' && activeRunMode === 'agent',
+      mood: lumiMood,
+      lan: phones.map((p) => `${p.device_name}${p.latency_ms ? ` · LAN ${p.latency_ms} ms` : ' · LAN'}`).join(', '),
+      look: lumi.lightInk ? 'light' : 'dark',
+      eyes: lumi.eyes,
     });
-  }, [run.guard, pendingApproval, agentStatus, isRunning, activeRunMode]);
+  }, [run.guard, pendingApproval, agentStatus, isRunning, activeRunMode, lumiMood, phones, lumi.lightInk, lumi.eyes]);
   const leavePill = () => { openSession(runId); togglePillMode(false); };
 
   if (pillMode && isLumi) {
@@ -1549,7 +1588,7 @@ export default function App() {
   }
 
   function handleCycleChatMode() {
-    const order = isProMode ? ['chat', 'image_gen', 'agent', 'web_builder', 'code_studio'] : ['chat', 'image_gen', 'agent'];
+    const order = ['chat', 'image_gen', 'agent', ...(canBuildWeb ? ['web_builder'] : []), ...(isProMode ? ['code_studio'] : [])];
     const idx = order.indexOf(chatMode);
     setChatMode(order[(idx + 1) % order.length]);
   }
@@ -1558,6 +1597,14 @@ export default function App() {
     setSettingsTab(tab);
     setSettingsOpen(true);
     cue('glass_slide');
+  }
+
+  /** Tiếng tạm biệt dài gần nửa giây nên cửa sổ đợi một nhịp rồi mới đóng. */
+  function closeApp() {
+    if (!isLumi || !glassSound) { window.glassElectron?.close?.(); return; }
+    sound.stopMusic();
+    cue('app_close');
+    setTimeout(() => window.glassElectron?.close?.(), 380);
   }
 
   function handleMinimizeToPill() {
@@ -1585,19 +1632,19 @@ export default function App() {
     { id: 'chat', label: 'Chat', hint: 'Trò chuyện, tìm kiếm, đọc tệp', icon: MessageCircle },
     { id: 'image_gen', label: 'Tạo ảnh', hint: 'Vẽ ảnh từ mô tả', icon: ImageIcon },
     { id: 'agent', label: 'Agent', hint: 'Tự thao tác trên máy tính', icon: Bot },
+    { id: 'web_builder', label: 'Code Web', hint: 'Dựng trang và xem thử ngay', icon: Layout },
     ...(isProMode ? [
-      { id: 'web_builder', label: 'Dựng Web', hint: 'Dựng trang và xem thử ngay', icon: Layout },
       { id: 'code_studio', label: 'Viết Code', hint: 'Viết và chạy mã', icon: Code2 },
     ] : []),
   ];
   const keyRolesOn = Boolean(config?.settings?.key_roles_enabled);
-  const canvasMode = isProMode && (chatMode === 'web_builder' || chatMode === 'code_studio');
+  const canvasMode = chatMode === 'web_builder' || chatMode === 'code_studio'; // hiệu ứng ở trên đã chặn chế độ chưa được mở
   const lumiPlusGroups = isLumi ? [
     chatMode === 'chat' ? [
       { label: 'Tìm kiếm', icon: Globe, toggle: true, active: chatSearch, onClick: () => setChatSearch((v) => !v), title: 'Tìm kiếm sâu thông tin mới nhất trên web' },
-      { label: 'Suy nghĩ', icon: Brain, toggle: true, active: chatThinking, onClick: () => setChatThinking((v) => !v), title: 'Suy nghĩ chuyên sâu từng bước trước khi trả lời' },
+      { label: 'Suy nghĩ', icon: Brain, toggle: true, active: chatThinking, onClick: () => { if (!chatThinking) cue('ambient_zen_bg'); setChatThinking(!chatThinking); }, title: 'Suy nghĩ chuyên sâu từng bước trước khi trả lời' },
     ] : chatMode === 'agent' ? [
-      { label: 'Giới hạn thời gian', icon: Clock, stay: true, value: TIME_PRESETS[timePresetIdx]?.label || '5 phút', onClick: handleCycleTime, title: 'Đổi giới hạn thời gian' },
+      { label: 'Giới hạn thời gian', icon: Clock, stay: true, value: TIME_PRESETS[timePresetIdx].label, onClick: handleCycleTime, title: 'Đổi giới hạn thời gian' },
       { label: 'Cách duyệt', icon: Shield, stay: true, value: isFullAuto ? 'Tự động' : 'Xin duyệt', onClick: handleToggleAutonomy, title: 'Chuyển chế độ Tự động / Xin duyệt' },
     ] : chatMode === 'image_gen' ? [
       { label: 'Ảnh mẫu', icon: ImageIcon, value: refImages.length ? `${refImages.length}/4` : '', onClick: () => refInputRef.current?.click(), title: 'Tải ảnh tham chiếu (tối đa 4 ảnh, hỗ trợ dán Ctrl+V)' },
@@ -1621,13 +1668,13 @@ export default function App() {
       { label: 'Thu gọn thành Mini-Bar', icon: Minimize2, onClick: handleMinimizeToPill, title: 'Thu gọn thành thanh Mini-Bar nổi' },
     ],
   ] : [];
-  // Lựa chọn đang có hiệu lực hiện ngay trên ô nhập, vì nút + che chúng đi.
+  // Lựa chọn khác mặc định hiện ngay phía trên ô nhập, vì nút + che chúng đi.
   const lumiActive = !isLumi ? [] : [
     chatMode === 'chat' && chatSearch && { label: 'Tìm kiếm', icon: Globe, title: 'Đang bật Tìm kiếm, bấm để tắt', onClick: () => setChatSearch(false) },
     chatMode === 'chat' && chatThinking && { label: 'Suy nghĩ', icon: Brain, title: 'Đang bật Suy nghĩ, bấm để tắt', onClick: () => setChatThinking(false) },
-    chatMode === 'agent' && { label: TIME_PRESETS[timePresetIdx]?.label || '5 phút', icon: Clock, title: 'Agent dừng sau thời gian này, bấm để đổi', onClick: handleCycleTime },
-    chatMode === 'agent' && { label: isFullAuto ? 'Tự động' : 'Xin duyệt', warn: isFullAuto, icon: Shield, title: isFullAuto ? `Agent tự làm, ${config?.settings?.orange_ask === false ? 'không hỏi' : 'chỉ hỏi trước khi gửi, đăng, xóa, đặt mua hoặc chạy lệnh'}. Bấm để đổi` : 'Agent hỏi trước mỗi bước. Bấm để đổi', onClick: handleToggleAutonomy },
-    chatMode === 'image_gen' && { label: imageAspect, icon: Sparkles, title: 'Tỉ lệ ảnh, bấm để đổi', onClick: handleCycleAspect },
+    chatMode === 'agent' && timePresetIdx !== DEFAULT_TIME && { label: TIME_PRESETS[timePresetIdx].label, icon: Clock, title: timeLimited ? 'Agent dừng sau thời gian này, bấm để đổi' : 'Agent chạy tới khi xong việc, bấm để đổi', onClick: handleCycleTime },
+    chatMode === 'agent' && isFullAuto && { label: 'Tự động', warn: true, icon: Shield, title: `Agent tự làm, ${config?.settings?.orange_ask === false ? 'không hỏi' : 'chỉ hỏi trước khi gửi, đăng, xóa, đặt mua hoặc chạy lệnh'}. Bấm để đổi`, onClick: handleToggleAutonomy },
+    chatMode === 'image_gen' && imageAspect !== '1:1' && { label: imageAspect, icon: Sparkles, title: 'Tỉ lệ ảnh, bấm để đổi', onClick: handleCycleAspect },
   ].filter(Boolean);
 
   function handleToggleCanvas() {
@@ -1645,6 +1692,50 @@ export default function App() {
           : 'print("Xin chào từ GlassAgent Code Studio!")',
     });
   }
+
+  // Ảnh mẫu, tệp và thư mục đang gắn: giao diện Lumi đặt phía trên để ô nhập luôn là một viên thuốc.
+  const attached = (
+    <>
+      {chatMode === 'image_gen' && refImages.length > 0 && (
+        <div className="ref-img-strip">
+          {refImages.map((rf) => (
+            <div key={rf.id} className="ref-thumb" title={rf.name}>
+              <img src={rf.dataUrl} alt={rf.name} />
+              <button
+                type="button"
+                className="ref-thumb-del"
+                onClick={() => setRefImages((prev) => prev.filter((x) => x.id !== rf.id))}
+                aria-label="Xóa ảnh tham chiếu"
+              >
+                <X size={10} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {(attachedFile || selectedFolder) && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          {selectedFolder && (
+            <div className="attach-pill" title={selectedFolder.path}>
+              <FolderOpen size={11.5} />
+              <span>{selectedFolder.name} ({selectedFolder.supported_count} tệp)</span>
+              <button onClick={() => setSelectedFolder(null)} aria-label="Bỏ thư mục">
+                <X size={11} />
+              </button>
+            </div>
+          )}
+          {attachedFile && (
+            <div className="attach-pill">
+              <span>{attachedFile.name}</span>
+              <button onClick={() => setAttachedFile(null)} aria-label="Bỏ tệp đính kèm">
+                <X size={11} />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
 
   const refImageInput = (
     <input
@@ -1749,10 +1840,10 @@ export default function App() {
             <div className="lumi-nav-side no-drag">
               {!sidebarOpen && (
                 <button className="sb-icon-btn" onClick={() => { cue('glass_slide'); setSidebarOpen(true); }} title="Mở lịch sử cuộc trò chuyện">
-                  <PanelLeft size={17} />
+                  <PanelLeft size={16} />
                 </button>
               )}
-              {hasMessages && <Lumi size={30} light={lumi.lightInk} mood={lumiMood} className="lumi-pop-in" />}
+              {hasMessages && <Lumi size={28} light={lumi.lightInk} mood={lumiMood} className="lumi-pop-in" />}
               <LumiModeMenu modes={lumiModes} current={chatMode} onPick={(id) => { cue('blink'); setChatMode(id); }} />
             </div>
             <div className="lumi-nav-side no-drag">
@@ -1761,7 +1852,7 @@ export default function App() {
               <span className="lumi-nav-sep" />
               <button className="win-btn" onClick={() => window.glassElectron?.minimize?.()} title="Thu nhỏ"><Minus size={14} /></button>
               <button className="win-btn" onClick={() => window.glassElectron?.maximize?.()} title="Phóng to"><Maximize2 size={12} /></button>
-              <button className="win-btn close" onClick={() => window.glassElectron?.close?.()} title="Đóng"><X size={14} /></button>
+              <button className="win-btn close" onClick={() => closeApp()} title="Đóng"><X size={14} /></button>
             </div>
           </header>
           ) : (
@@ -1782,7 +1873,7 @@ export default function App() {
               {isRunning && activeRunMode === 'agent' ? (
                 <>
                   <span className="timer-pill">
-                    <Clock size={12} /> {formatTime(run.remaining)}
+                    <Clock size={12} /> {clockText(run.remaining)}
                   </span>
                   {(agentStatus === 'running' || agentStatus === 'paused_user') && (
                     <button
@@ -1910,7 +2001,7 @@ export default function App() {
                 </button>
                 <button
                   className="win-btn close"
-                  onClick={() => window.glassElectron?.close?.()}
+                  onClick={() => closeApp()}
                   title="Đóng"
                 >
                   <X size={14} />
@@ -1927,7 +2018,7 @@ export default function App() {
               label={pendingApproval ? 'Lumi đang xin duyệt' : run.guard ? run.guard.title : agentStatus === 'paused_user' ? 'Lumi đang tạm dừng' : agentStatus === 'paused_quota' ? 'Đang chờ nguồn AI' : 'Lumi đang xử lý'}
               detail={run.guard ? run.guard.body : statusText}
               held={Boolean(run.guard)}
-              time={formatTime(run.remaining)}
+              time={clockText(run.remaining)}
               paused={agentStatus === 'paused_user'}
               canPause={agentStatus === 'running' || agentStatus === 'paused_user'}
               onPause={handlePauseAgent}
@@ -1939,12 +2030,14 @@ export default function App() {
 
           <div className={`workspace-split ${activeArtifact ? 'canvas-open' : ''}`}>
           <main className={`hero ${hasMessages ? 'has-messages' : ''} ${isRunning ? 'is-running' : ''}`}>
+            {/* Lumi ở đây đứng thẳng trên hình nền nên màu mắt theo hình nền, không theo màu thẻ. */}
             {isLumi ? !hasMessages && (
               <LumiHome
                 name={config?.settings?.user_name}
+                slot={slot}
                 seed={headlineIdx}
                 mode={chatMode}
-                light={lumi.lightInk}
+                light={lumi.wallpaper.light}
                 mood={lumiMood}
                 onPoke={flashLumi}
                 onSuggest={(text) => {
@@ -1998,10 +2091,10 @@ export default function App() {
                     return (
                       <div className={`msg assistant ${m.indent ? 'agent-reply' : ''}`} key={i}>
                         <span className={`avatar-orb ${roleKey}`} />
-                        <div className="bubble">
-                          <div className="agent-meta">
+                        <div className="bubble" title={isLumi ? [m.agentName, m.model].filter(Boolean).join(' · ') : undefined}>
+                          <div className={`agent-meta ${m.search_duration_sec ? '' : 'plain'}`}>
                             <span className={`agent-tag ${roleKey}`}>
-                              {m.agentName || (roleKey === 'coord' ? 'Điều phối' : roleKey === 'mcp' ? 'MCP' : 'Vision')}
+                              {(isLumi && m.agentName === 'Dựng Web' ? 'Code Web' : m.agentName) || (roleKey === 'coord' ? 'Điều phối' : roleKey === 'mcp' ? 'MCP' : 'Vision')}
                             </span>
                             {m.target && <span className="agent-to">→ @{String(m.target).replace(/^@+/, '')}</span>}
                             {m.model && <span className="agent-to">· {m.model}</span>}
@@ -2197,6 +2290,14 @@ export default function App() {
                 </div>
               )}
 
+              {isLumi && (lumiActive.length > 0 || refImages.length > 0 || attachedFile || selectedFolder) && (
+                <div className="lumi-over no-drag">
+                  {lumiActive.map(({ icon: Icon, label, title, warn, onClick }) => (
+                    <button type="button" key={label} className={warn ? 'warn' : ''} onClick={onClick} title={title}><Icon size={12} /> {label}</button>
+                  ))}
+                  {attached}
+                </div>
+              )}
               <div
                 className={`card no-drag ${chatMode === 'chat' ? 'mode-chat' : 'mode-agent'} ${dragOverCard ? 'is-drag-over' : ''}`}
                 onPointerMove={handleComposerMove}
@@ -2222,7 +2323,7 @@ export default function App() {
                 />
                 {isLumi && (
                   <>
-                    {hasMessages && <Lumi size={34} light={lumi.lightInk} mood={lumiMood} className="lumi-pop-in lumi-in-input" />}
+                    {hasMessages && <LumiInInput size={36} light={lumi.lightInk} mood={lumiMood} />}
                     <LumiPlusMenu groups={lumiPlusGroups} />
                     {attachInput}
                     {refImageInput}
@@ -2233,7 +2334,7 @@ export default function App() {
                   className="ph-input"
                   placeholder={
                     isLumi
-                      ? voiceState === 'listening' ? 'Đang nghe, nói xong thì thả nút...' : voiceState === 'writing' ? 'Đang chép lời nói...' : LUMI_HINTS[chatMode]
+                      ? voiceState === 'listening' ? 'Đang nghe, nói xong thì thả nút...' : voiceState === 'writing' ? 'Đang chép lời nói...' : LUMI_HINT
                       : chatMode === 'chat'
                       ? 'Nhắn tin bình thường (gõ @ để gắn nhanh tệp/thư mục, /compact để nén ngữ cảnh)...'
                       : chatMode === 'image_gen'
@@ -2288,53 +2389,7 @@ export default function App() {
                   }}
                 />
 
-                {chatMode === 'image_gen' && refImages.length > 0 && (
-                  <div className="ref-img-strip">
-                    {refImages.map((rf) => (
-                      <div key={rf.id} className="ref-thumb" title={rf.name}>
-                        <img src={rf.dataUrl} alt={rf.name} />
-                        <button
-                          type="button"
-                          className="ref-thumb-del"
-                          onClick={() => setRefImages((prev) => prev.filter((x) => x.id !== rf.id))}
-                          aria-label="Xóa ảnh tham chiếu"
-                        >
-                          <X size={10} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {(attachedFile || selectedFolder) && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                    {selectedFolder && (
-                      <div className="attach-pill" title={selectedFolder.path}>
-                        <FolderOpen size={11.5} />
-                        <span>{selectedFolder.name} ({selectedFolder.supported_count} tệp)</span>
-                        <button onClick={() => setSelectedFolder(null)} aria-label="Bỏ thư mục">
-                          <X size={11} />
-                        </button>
-                      </div>
-                    )}
-                    {attachedFile && (
-                      <div className="attach-pill">
-                        <span>{attachedFile.name}</span>
-                        <button onClick={() => setAttachedFile(null)} aria-label="Bỏ tệp đính kèm">
-                          <X size={11} />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {isLumi && lumiActive.length > 0 && (
-                  <div className="lumi-active">
-                    {lumiActive.map(({ icon: Icon, label, title, warn, onClick }) => (
-                      <button type="button" key={label} className={warn ? 'warn' : ''} onClick={onClick} title={title}><Icon size={12} /> {label}</button>
-                    ))}
-                  </div>
-                )}
+                {!isLumi && attached}
                 {isLumi ? sendButton : (
                 <div className="tools">
                   <div className="chips">
@@ -2380,7 +2435,7 @@ export default function App() {
                     {chatMode === 'agent' && (
                       <>
                         <button className="chip" onClick={handleCycleTime} title="Đổi giới hạn thời gian">
-                          <Clock size={11.5} /> {TIME_PRESETS[timePresetIdx]?.label || '5 phút'}
+                          <Clock size={11.5} /> {TIME_PRESETS[timePresetIdx].label}
                         </button>
                         <button
                           className={`chip ${isFullAuto ? 'active' : ''}`}
@@ -2593,6 +2648,7 @@ export default function App() {
           <button type="button" className="no-drag" onClick={undoDelete}>Hoàn tác</button>
         </div>
       )}
+      {isLumi && !intro && !pillMode && <LanMeet phones={phones} light={lumi.lightInk} />}
       {toast && !trash && <div className="toast">{toast}</div>}
     </div>
   );

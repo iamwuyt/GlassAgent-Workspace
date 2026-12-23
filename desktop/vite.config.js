@@ -13,6 +13,6 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
-    rollupOptions: { input: { main: resolve(__dirname, 'index.html'), splash: resolve(__dirname, 'splash.html') } },
+    rollupOptions: { input: { main: resolve(__dirname, 'index.html'), splash: resolve(__dirname, 'splash.html'), tray: resolve(__dirname, 'tray.html') } },
   },
 });

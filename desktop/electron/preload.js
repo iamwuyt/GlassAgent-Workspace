@@ -8,6 +8,14 @@ contextBridge.exposeInMainWorld('glassElectron', {
     ipcRenderer.send('set-pill-mode', { enabled, height }),
   resizePill: (height, width) => ipcRenderer.send('resize-pill', height, width),
   setTrayState: (state) => ipcRenderer.send('tray-state', state),
+  onTrayState: (callback) => ipcRenderer.on('tray-state', (_evt, state) => callback(state)),
+  trayAction: (name) => ipcRenderer.send('tray-action', name),
+  notify: (note) => ipcRenderer.send('notify', note),
+  onOpenSession: (callback) => {
+    const handler = (_evt, id) => callback(id);
+    ipcRenderer.on('open-session', handler);
+    return () => ipcRenderer.removeListener('open-session', handler);
+  },
   rememberSplash: (info) => ipcRenderer.send('remember-splash', info),
   triggerKillSwitch: () => ipcRenderer.send('trigger-kill-switch'),
   pickFolder: () => ipcRenderer.invoke('pick-folder'),

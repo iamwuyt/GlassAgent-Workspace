@@ -1,13 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Maximize2, Pause, Play, Square } from 'lucide-react';
+import { clockText } from '../runs.mjs';
 import Lumi from './Lumi';
 
 const FACE_KEY = 'glass.miniBarFace';
-
-const clock = (sec) => {
-  const s = Math.max(0, Number(sec) || 0);
-  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-};
 
 const FaceIcon = () => (
   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" aria-hidden="true">
@@ -51,9 +47,21 @@ function Wave({ active, light }) {
   return <canvas ref={ref} width={460} height={36} className="lumi-mini-wave" aria-hidden="true" />;
 }
 
+const SCAN = { tree: 'Đang đọc cây phần tử của trang', vision: 'Đang nhìn màn hình bằng ảnh chụp' };
+
+/** Lumi đang nhìn vào đâu: vạch sáng quét qua các dòng, chỉ hiện đúng lúc agent đọc trang hoặc chụp màn hình. */
+function Scan({ kind }) {
+  return (
+    <div className="lumi-mini-scan" role="status">
+      <div aria-hidden="true"><i /><i /><i /><b /></div>
+      <span>{SCAN[kind]}</span>
+    </div>
+  );
+}
+
 const STATE = {
   running: 'Lumi đang xử lý',
-  waiting_approval: 'Cần bạn xác nhận',
+  waiting_approval: 'Cần xác nhận',
   paused_quota: 'Tạm dừng',
   paused_user: 'Tạm dừng',
 };
@@ -88,7 +96,7 @@ export default function LumiMiniBar({ run, look, light, mood, canPause, exiting,
 
   const title = guard ? guard.title : approval ? STATE.waiting_approval : quota ? STATE.paused_quota : STATE[status] || (steps.length ? 'Đã xong việc' : 'Lumi sẵn sàng');
   const rows = steps.length ? steps.slice(asking ? -1 : -2) : [{ id: 'ready', title: 'Sẵn sàng nhận việc', desc: 'Bấm Lumi để thu nhỏ, kéo viền vòng để di chuyển.', done: true }];
-  const time = clock(run.remaining);
+  const time = clockText(run.remaining);
   const size = small ? 104 : 136;
 
   return (
@@ -117,6 +125,7 @@ export default function LumiMiniBar({ run, look, light, mood, canPause, exiting,
                 <button type="button" onClick={onStop} title="Dừng ngay (Ctrl+Alt+K)" aria-label="Dừng ngay"><Square size={9} fill="currentColor" /></button>
               </span>
             </div>
+            {!asking && run.scan && <Scan kind={run.scan} />}
             {!guard && rows.map((s) => (
               <div key={s.id} className={`lumi-mini-step ${s.done ? 'done' : ''}`}>
                 <div><b>{s.title}</b><time>{s.stamp}</time></div>
@@ -128,8 +137,8 @@ export default function LumiMiniBar({ run, look, light, mood, canPause, exiting,
                 <p>{approval.description || 'Thao tác này cần bạn xác nhận.'}</p>
                 <div>
                   <button type="button" className="main" onClick={() => onDecision('allow_once')}>Cho phép</button>
-                  {approval.can_always !== false && <button type="button" onClick={() => onDecision('allow_always')}>Luôn cho phép</button>}
-                  <button type="button" onClick={() => onDecision('deny')}>Từ chối</button>
+                  {approval.can_always !== false && <button type="button" onClick={() => onDecision('allow_always')}>Luôn phép</button>}
+                  <button type="button" className="deny" onClick={() => onDecision('deny')}>Từ chối</button>
                 </div>
               </div>
             )}
@@ -138,7 +147,7 @@ export default function LumiMiniBar({ run, look, light, mood, canPause, exiting,
                 <p><b>{quota.title}.</b> {quota.body}</p>
                 <div>
                   <button type="button" className="main" onClick={onResumeQuota}>Tiếp tục</button>
-                  <button type="button" onClick={onExpand}>Mở để đổi key</button>
+                  <button type="button" onClick={onExpand}>Đổi API Key</button>
                 </div>
               </div>
             )}

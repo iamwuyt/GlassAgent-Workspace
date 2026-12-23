@@ -16,7 +16,7 @@ import uuid
 from typing import Any, Awaitable, Callable, Dict, Iterator, List, Optional
 
 from chrome_cdp import ChromeCDPClient, format_snapshot_for_llm
-from computer_use import capture_screen_base64, describe_action, execute_action
+from computer_use import capture_screen_base64, describe_action, execute_action, forget_pointer, mark_pointer, pointer_moved
 from config_store import ConfigStore
 from file_analyzer import analyze_attachment
 from folder_agent import build_folder_context, export_result_file
@@ -480,7 +480,9 @@ def _extract_code_artifact(raw_out: str, is_web: bool) -> Optional[tuple]:
     return lang, code.strip(), start, end
 
 
-GUARD_POLL_SEC = 3.0  # nhịp xem lại pin và mạng trong lúc tạm dừng
+GUARD_POLL_SEC = 3.0  # nhịp xem lại pin, mạng và chuột trong lúc tạm dừng
+MOUSE_IDLE_SEC = 6
+AFTER_HOLD = "Lumi vừa tạm dừng, người dùng có thể đã tự thao tác nên màn hình có thể khác trước."
 
 
 class AgentEngine:
@@ -514,7 +516,7 @@ class AgentEngine:
         self._waived: set[str] = set()  # lý do Smart Stop mà người dùng đã bảo cứ làm tiếp trong lượt này
         self._current_task: Optional[asyncio.Task[Any]] = None
         self._timer_task: Optional[asyncio.Task[Any]] = None
-        self._deadline: float = 0.0
+        self._deadline: float = 0.0  # 0 là không có hạn giờ
         self._time_limit_sec: int = 300
         self._active_session_id: Optional[str] = None
         self._active_chat_mode: str = "agent"
@@ -523,15 +525,22 @@ class AgentEngine:
         # message currently being streamed to the UI: {"id","session_id","msg","chunks"}
         self._live_stream: Optional[Dict[str, Any]] = None
 
+    def _remaining_sec(self) -> Optional[int]:
+        """Số giây còn lại; None là việc chạy không giới hạn thời gian."""
+        if self._deadline <= 0:
+            return None if self.status != "idle" else 0
+        return max(0, int(self._deadline - (self._paused_at or time.time())))
+
+    def _out_of_time(self) -> bool:
+        return 0 < self._deadline <= time.time()
+
     def get_state(self) -> Dict[str, Any]:
-        now_ref = self._paused_at if self._paused_at > 0 else time.time()
-        remaining = max(0, int(self._deadline - now_ref)) if self._deadline > 0 else 0
         return {
             "status": self.status,
             "running": self.status != "idle",
             "paused": self.status == "paused_user",
             "session_id": self._active_session_id,
-            "remaining_sec": remaining,
+            "remaining_sec": self._remaining_sec(),
             "time_limit_sec": self._time_limit_sec,
             "problem": self._problem,
             "approval": self._asking if self.status == "awaiting_approval" else None,
@@ -710,6 +719,17 @@ class AgentEngine:
                 return await self._ask_for_captcha(emit)
         return True
 
+    async def _yield_mouse(self, emit: EmitFn) -> bool:
+        """Người dùng vừa di chuột thì nhường máy, chuột và phím đứng yên một lúc là làm tiếp. False nếu phải dừng hẳn."""
+        if not self.store.config["settings"].get("smart_stop_mouse", True) or not pointer_moved():
+            return True
+        going = await self._hold(
+            emit, "smart_stop", "Bạn đang dùng chuột", f"Lumi nhường máy. Chuột đứng yên {MOUSE_IDLE_SEC} giây là Lumi tự làm tiếp.",
+            still=lambda: safety.idle_seconds() < MOUSE_IDLE_SEC,
+        )
+        forget_pointer()
+        return going
+
     async def _reread(self, cdp_client: Optional[ChromeCDPClient], old: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         """Đọc lại trang sau khi người dùng vừa tự thao tác."""
         if old is None:
@@ -834,8 +854,9 @@ class AgentEngine:
         self._run_status = "done"
 
         settings = self.store.config["settings"]
-        self._time_limit_sec = int(time_limit_sec or settings.get("default_time_limit_sec", 300))
-        self._deadline = time.time() + self._time_limit_sec
+        # 0 là người dùng chọn không giới hạn: chạy tới khi xong việc hoặc bị dừng.
+        self._time_limit_sec = max(0, int(settings.get("default_time_limit_sec", 300) if time_limit_sec is None else time_limit_sec))
+        self._deadline = time.time() + self._time_limit_sec if self._time_limit_sec else 0.0
         effective_mode = autonomy_mode or settings.get("autonomy_mode", "approve_each")
 
         self.status = "running"
@@ -854,14 +875,9 @@ class AgentEngine:
     async def _countdown_loop(self, emit: EmitFn) -> None:
         try:
             while not self._stop_event.is_set() and self.status != "idle":
-                if self._paused_at > 0:
-                    remaining = max(0, int(self._deadline - self._paused_at))
-                    await emit({"type": "timer_tick", "remaining_sec": remaining, "status": self.status})
-                    await asyncio.sleep(1.0)
-                    continue
-                remaining = max(0, int(self._deadline - time.time()))
+                remaining = self._remaining_sec()
                 await emit({"type": "timer_tick", "remaining_sec": remaining, "status": self.status})
-                if remaining <= 0:
+                if self._paused_at <= 0 and remaining == 0:
                     await emit(
                         {
                             "type": "status",
@@ -1207,7 +1223,7 @@ class AgentEngine:
             await self._wait_if_paused(emit)
             if self._stop_event.is_set():
                 return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx - 1}."}
-            if time.time() >= self._deadline:
+            if self._out_of_time():
                 return {"status": "done", "summary": f"Đã hết giới hạn thời gian ({self._time_limit_sec}s) tại bước {step_idx - 1}."}
 
             holds = self._holds
@@ -1216,7 +1232,7 @@ class AgentEngine:
             if self._holds != holds:
                 current_snapshot = await self._reread(cdp_client, current_snapshot)
 
-            await emit({"type": "status", "status": "running", "message": f"Bước {step_idx}: Chrome CDP đang đọc DOM..."})
+            await emit({"type": "status", "status": "running", "scan": "tree", "message": f"Bước {step_idx}: Chrome CDP đang đọc DOM..."})
 
             snap_block = (
                 format_snapshot_for_llm(current_snapshot)
@@ -1391,6 +1407,7 @@ class AgentEngine:
         step_delay = float(self.store.config["settings"].get("step_delay_ms", 500)) / 1000.0
         same_action_sig = ""
         same_action_streak = 0
+        forget_pointer()
 
         batch, step_idx = max_steps, 0
 
@@ -1400,16 +1417,21 @@ class AgentEngine:
                 if not await self._more_steps(emit, max_steps):
                     break
                 max_steps += batch
+            if not self._pause_event.is_set():
+                forget_pointer()  # người dùng vừa bấm Tạm dừng rồi Tiếp tục
             await self._wait_if_paused(emit)
             if self._stop_event.is_set():
                 return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx - 1}."}
-            if time.time() >= self._deadline:
+            if self._out_of_time():
                 return {"status": "done", "summary": f"Đã hết giới hạn thời gian ({self._time_limit_sec}s) tại bước {step_idx - 1}."}
 
-            if not await self._smart_stop(emit):
+            holds = self._holds
+            if not await self._smart_stop(emit) or not await self._yield_mouse(emit):
                 return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx - 1}."}
 
-            await emit({"type": "status", "status": "running", "message": f"Bước {step_idx}: Vision đang quan sát màn hình..."})
+            if self._holds != holds:
+                history_lines.append(AFTER_HOLD)
+            await emit({"type": "status", "status": "running", "scan": "vision", "message": f"Bước {step_idx}: Vision đang quan sát màn hình..."})
             screenshot_b64, sw, sh = await asyncio.to_thread(capture_screen_base64)
 
             vision_prompt = (
@@ -1470,6 +1492,13 @@ class AgentEngine:
                 history_lines.append(f"Bước {step_idx}: Đổi chiến lược vì {reason}")
                 return {"status": "replan", "reason": reason}
 
+            holds = self._holds
+            if not await self._yield_mouse(emit):
+                return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx - 1}."}
+            if self._holds != holds:  # tọa độ vừa tính có thể đã sai, phải nhìn lại màn hình
+                history_lines.append(AFTER_HOLD)
+                continue
+
             action_sig = json.dumps(action, sort_keys=True, ensure_ascii=False)
             if action_sig == same_action_sig:
                 same_action_streak += 1
@@ -1482,6 +1511,7 @@ class AgentEngine:
 
             locked = await self._red_lock(emit, step_idx, action, thought, history_lines)
             if locked is not None:
+                forget_pointer()
                 if not locked:
                     return self._locked_outcome(step_idx)
                 continue
@@ -1497,6 +1527,8 @@ class AgentEngine:
                 emit=emit,
                 screenshot=screenshot_b64,
             )
+            if verdict != "auto":
+                forget_pointer()
             if verdict == "stop":
                 return {"status": "done", "summary": f"Đã dừng khi chờ duyệt bước {step_idx}."}
             if verdict == "deny":
@@ -1531,6 +1563,7 @@ class AgentEngine:
                     )
                 else:
                     result_str = await asyncio.to_thread(execute_action, action, self._cancel_actions)
+                    mark_pointer()
             except Exception as exec_err:
                 had_error = True
                 result_str = f"Lỗi thực thi: {exec_err}"

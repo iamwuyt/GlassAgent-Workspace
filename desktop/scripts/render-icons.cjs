@@ -28,7 +28,9 @@ function toIco(images) {
 (async () => {
   const browser = await chromium.launch();
   const page = await browser.newPage();
-  const source = fs.readFileSync(path.join(ROOT, 'src/lumi/drawLumi.js'), 'utf8');
+  const faces = fs.readFileSync(path.join(ROOT, 'src/lumi/faces.mjs'));
+  const source = fs.readFileSync(path.join(ROOT, 'src/lumi/drawLumi.js'), 'utf8')
+    .replace('./faces.mjs', `data:text/javascript;base64,${faces.toString('base64')}`);
   await page.setContent('<html></html>');
   await page.addScriptTag({ type: 'module', content: `${source}\nwindow.drawLumi = drawLumi;` });
   await page.waitForFunction(() => window.drawLumi);

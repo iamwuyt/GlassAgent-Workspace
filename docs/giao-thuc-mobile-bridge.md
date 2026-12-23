@@ -267,7 +267,7 @@ Luôn đi kèm đóng `4401` ngay sau đó. Android (PR A#4) hiện `message` ch
 **PC gửi:** vòng lặp đọc clipboard Windows mỗi **1 giây** khi có điện thoại kết nối và `sync_clipboard` bật. Lần đọc đầu chỉ ghi nhớ (không đẩy nội dung cũ). Bỏ qua chuỗi toàn khoảng trắng, chuỗi trùng lần trước, chuỗi > 100 000 ký tự. Gửi tới **mọi** điện thoại đang kết nối, `source` luôn là `"pc"`.
 **PC nhận:** bỏ qua nếu `source == "pc"` (thiếu `source` coi là `android`). Nếu `sync_clipboard` bật thì ghi vào clipboard Windows và nhớ để không đẩy ngược lại. Phát sự kiện `mobile_clipboard` (chữ cắt 2000 ký tự) lên giao diện PC.
 
-### 4.6. `remote_voice_cmd` — Android → PC
+### 4.6. `remote_voice_cmd` — Android, iPhone → PC
 
 ```json
 {"type":"remote_voice_cmd","payload":{"transcript":"mở Chrome tìm giá vàng hôm nay","target":"agent"}}
@@ -279,6 +279,7 @@ Luôn đi kèm đóng `4401` ngay sau đó. Android (PR A#4) hiện `message` ch
 | `target` | `"agent"` \| `"input"` | không (mặc định `agent`) | `agent` = giao lệnh cho Agent PC; `input` = gõ chữ vào ô đang chọn trên PC |
 
 **Android gửi:** khi bật "Micro cho PC"; nghe liên tục, gửi mỗi câu xong, nghỉ 300 ms rồi nghe tiếp (lỗi thì nghỉ 600 ms). Hiện luôn gửi `target: "agent"`.
+**iPhone gửi:** cũng có "Micro cho PC", nhưng mỗi câu đi bằng `agent_dispatch` (mục 7) để có tiến độ và nút duyệt; chỉ dùng `remote_voice_cmd` với PC bản cũ.
 **PC nhận:** bỏ qua chuỗi rỗng. Nếu `target == "agent"` và `accept_voice_agent` bật: tạo phiên mới "Lệnh giọng nói từ điện thoại" và chạy Agent; Agent đang bận thì từ chối. Kết quả (`{ok, session_id}` hoặc `{ok:false, reason}`) chỉ hiện trên PC qua sự kiện `mobile_voice`, **không** gửi về điện thoại.
 **Dùng để chạy playbook PC từ điện thoại (PR A#3):** nút "Chạy trên PC" trong danh sách `playbook_list` gửi:
 
@@ -290,7 +291,7 @@ Cú pháp `[Chạy quy trình đã lưu: <title>]` trùng với cú pháp nút C
 
 ⚠️ `target: "input"` chưa bên nào làm.
 
-### 4.7. `remote_camera_frame` — Android → PC
+### 4.7. `remote_camera_frame` — Android, iPhone → PC
 
 ```json
 {"type":"remote_camera_frame","payload":{"jpegBase64":"/9j/4AAQSkZJRgABAQ..."}}
@@ -300,7 +301,7 @@ Cú pháp `[Chạy quy trình đã lưu: <title>]` trùng với cú pháp nút C
 | --- | --- | --- | --- |
 | `jpegBase64` | string | PC bỏ nếu rỗng hoặc > 4 MB | ảnh JPEG mã hoá Base64 chuẩn, **không** xuống dòng, **không** có tiền tố `data:` |
 
-**Thông số ảnh từ Android:** camera sau; độ phân giải mục tiêu 1280×720; đã xoay đúng chiều theo `rotationDegrees`; JPEG chất lượng 55; tối thiểu 200 ms giữa hai khung (≤ 5 fps); chỉ gửi khi đã kết nối. Ước lượng 40–120 KB/khung sau Base64, tức khoảng 0,2–0,6 MB/s.
+**Thông số ảnh từ Android:** camera sau; độ phân giải mục tiêu 1280×720; đã xoay đúng chiều theo `rotationDegrees`; JPEG chất lượng 55; tối thiểu 200 ms giữa hai khung (≤ 5 fps); chỉ gửi khi đã kết nối. Ước lượng 40–120 KB/khung sau Base64, tức khoảng 0,2–0,6 MB/s. iPhone dùng cùng thông số và bỏ khung khi khung trước chưa gửi xong; ẩn app là tắt.
 **PC nhận:** chỉ giữ **khung mới nhất** (kèm `ts`, `device_id`); báo giao diện tối đa 1 lần/giây qua `mobile_camera_frame`; giao diện lấy ảnh qua `GET /api/mobile/camera/latest`.
 Gói không có số thứ tự hay timestamp.
 
@@ -652,7 +653,7 @@ Một gói lệnh dùng chung cho mọi máy nhận:
 - `message` tối đa 4000 ký tự. Bỏ qua `state` lạ.
 - **Máy ra lệnh mất kết nối giữa chừng** (iPhone ra nền): PC giữ trạng thái **mới nhất** của từng lệnh trong 30 phút và gửi lại ngay sau `peer_list` khi máy đó nối lại. Có thể nhận trùng một trạng thái.
 
-**Tiến độ kèm theo (chỉ khi lệnh chạy trên PC, đều có thể vắng mặt):** `step` số bước đã làm, `action` tên bước vừa làm, `remaining` và `limit` số giây còn lại và số giây cho phép, `ask` mã câu hỏi khi `state` là `approval`, `control: true` nếu điều khiển từ xa được. PC gửi lại khi xong một bước hoặc đổi trạng thái, không gửi mỗi giây; máy nhận tự đếm lùi.
+**Tiến độ kèm theo (chỉ khi lệnh chạy trên PC, đều có thể vắng mặt):** `step` số bước đã làm, `action` tên bước vừa làm, `remaining` và `limit` số giây còn lại và số giây cho phép, `ask` mã câu hỏi khi `state` là `approval`, `control: true` nếu điều khiển từ xa được, `guard` khi `state` là `paused` vì PC tự dừng: `red` (Tầng Đỏ) hoặc `smart_stop`. PC gửi lại khi xong một bước hoặc đổi trạng thái, không gửi mỗi giây; máy nhận tự đếm lùi.
 
 ### 7.5b. Điều khiển lệnh đang chạy trên PC: `cmd_control`
 
