@@ -483,6 +483,7 @@ Quy tắc (Quýt, 19/12): **bên nào bấm đồng bộ thì lấy key của b�
 
 - Bên nhận `key_sync_request` trả ngay `key_sync` với **mọi** key của nó (tối đa 200). Android trả `refused` khi tắt mục "API Key và Model" trong Tùy chọn đồng bộ LAN.
 - Bên hỏi chỉ nhận `key_sync` khi đang chờ trả lời (PC chờ 15 s, Android 15 s); gói `key_sync` tự gửi đến bị bỏ qua, nên không ai đẩy key sang máy kia được.
+- (Đợt 5) `key_sync` có thể kèm `"bugReport":{"token":"github_pat_...","repo":"chủ/kho"}` là kho góp ý riêng tư. Bên nhận chỉ lưu khi máy mình chưa nối kho nào; không bao giờ thay kho đang có. Gói `refused` không kèm trường này.
 - So trùng theo (`provider`, key đã làm sạch: bỏ khoảng trắng, "Bearer ", ký tự vô hình). Key trùng giữa các nhà cung cấp khác nhau vẫn tính là khác.
 - `provider` dùng chung id: `gemini`, `groq`, `anthropic`, `deepseek`, `openai`, `mistral`, `openrouter`, `cloudflare`. Android chỉ dùng `gemini`, `deepseek`, `anthropic`, `groq`; key nhà cung cấp khác bị bỏ qua và báo lại.
 - PC thêm key mới với nhãn `label` gửi kèm, hoặc "Từ <tên điện thoại>".
@@ -583,6 +584,7 @@ iOS: xử lý `urlSession(_:didReceive:completionHandler:)` với `NSURLAuthenti
 | `skills` | có Kĩ Năng: trả lời `skill_list_request`, chạy `agent_dispatch.skillId` |
 | `files` | nhận ảnh, video |
 | `keys` | trả lời `key_sync_request` |
+| `local` | (Đợt 5) hiểu cờ `local` của `agent_dispatch`: chạy câu lệnh bằng bộ lệnh tại máy, không gọi AI |
 | `clipboard` | nhận clipboard |
 
 Cùng `deviceKey` kết nối lần nữa: kết nối cũ bị đóng mã **`4409`**. Nhận `4409` trên kết nối đang dùng thì **không** tự nối lại.
@@ -654,6 +656,8 @@ Một gói lệnh dùng chung cho mọi máy nhận:
 - **Máy ra lệnh mất kết nối giữa chừng** (iPhone ra nền): PC giữ trạng thái **mới nhất** của từng lệnh trong 30 phút và gửi lại ngay sau `peer_list` khi máy đó nối lại. Có thể nhận trùng một trạng thái.
 
 **Tiến độ kèm theo (chỉ khi lệnh chạy trên PC, đều có thể vắng mặt):** `step` số bước đã làm, `action` tên bước vừa làm, `remaining` và `limit` số giây còn lại và số giây cho phép, `ask` mã câu hỏi khi `state` là `approval`, `control: true` nếu điều khiển từ xa được, `guard` khi `state` là `paused` vì PC tự dừng: `red` (Tầng Đỏ) hoặc `smart_stop`. PC gửi lại khi xong một bước hoặc đổi trạng thái, không gửi mỗi giây; máy nhận tự đếm lùi.
+
+**Lệnh tại máy (Đợt 5):** `agent_dispatch {cmdId, prompt, local:true}` mang một câu ngắn có trong `rules.json`, ví dụ "đổ chuông máy này", "bật không làm phiền", "chuyển giao diện tối". Chỉ gửi cho máy có `caps` `local`, vì app cũ không hiểu cờ này và sẽ đưa câu cho AI. Bên nhận chỉ chạy bằng bộ lệnh tại máy; không khớp thì trả `cmd_status` `rejected`, không chuyển sang AI. Việc Tầng Cam vẫn hỏi như thường.
 
 ### 7.5b. Điều khiển lệnh đang chạy trên PC: `cmd_control`
 

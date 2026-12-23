@@ -43,10 +43,9 @@ export function ringNote(item, now) {
   return item.kind === 'reminder' ? { title: 'Lumi nhắc bạn', body: item.label } : { title: item.label, body: item.kind === 'alarm' ? clockAt(item.at, now) : 'Hết giờ rồi' };
 }
 
-/** Ba gợi ý theo buổi và một gợi ý tùy đang nối điện thoại hay không. Khuya dùng chung gợi ý buổi tối. */
-export function chipsFor(chips, slot, linked) {
+/** Bốn gợi ý: cho đoạn vừa copy trước, rồi theo buổi, cuối cùng tùy đang nối điện thoại hay không. Khuya dùng chung gợi ý buổi tối. */
+export function chipsFor(chips, slot, linked, copied) {
   if (!chips) return [];
-  const own = (chips[slot] || chips.evening).map(([label, say]) => ({ label, say }));
-  const [label, say] = linked ? chips.linked : chips.alone;
-  return [...own, { label, say, remote: linked }];
+  const usual = [...(chips[slot] || chips.evening), linked ? chips.linked : chips.alone];
+  return [...(copied || []), ...usual].slice(0, 4).map(([label, say]) => ({ label, say }));
 }

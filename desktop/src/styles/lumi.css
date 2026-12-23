@@ -684,3 +684,26 @@
 .lumi-mini-scan b { position: absolute; left: 0; right: 0; top: 0; height: 2px; background: linear-gradient(90deg, transparent, #f97316 30%, #38bdf8 70%, transparent); box-shadow: 0 0 8px rgba(249, 115, 22, 0.6); animation: lumiScan 2.1s ease-in-out infinite alternate; }
 @keyframes lumiScan { from { transform: translateY(2px); } to { transform: translateY(26px); } }
 @media (prefers-reduced-motion: reduce) { .lumi-mini-scan b { animation: none; top: 50%; } .lumi-meet { animation: none; } }
+
+/* ---------- báo lỗi và góp ý ---------- */
+.sb-bug { flex: none; display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; margin: 8px 10px 10px; border: 1px solid rgb(var(--ink) / .14); border-radius: 12px; background: transparent; color: rgb(var(--ink) / .8); font: inherit; font-size: 12.5px; cursor: pointer; }
+.sb-bug:hover { border-color: var(--accent); color: rgb(var(--ink)); }
+.bug-stack { display: flex; flex-direction: column; gap: 12px; }
+.bug-send { display: inline-flex; align-items: center; justify-content: center; gap: 7px; align-self: flex-start; min-width: 96px; }
+.bug-head { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13px; }
+.bug-kinds { display: flex; gap: 8px; }
+.bug-stack .s-card { font-weight: 400; }
+.bug-steps { margin: 0; padding-left: 20px; font-size: 12.5px; line-height: 1.6; }
+.bug-steps a, .bug-row a { color: var(--accent); }
+.bug-shots { display: flex; flex-wrap: wrap; gap: 8px; }
+.bug-shots span { position: relative; }
+.bug-shots img { display: block; width: 74px; height: 74px; object-fit: cover; border-radius: 12px; border: 1px solid rgb(var(--ink) / .16); }
+.bug-shots span button { position: absolute; top: -6px; right: -6px; display: grid; place-items: center; width: 22px; height: 22px; border: 0; border-radius: 50%; background: #18181b; color: #fff; cursor: pointer; }
+.bug-add { display: grid; place-items: center; align-content: center; gap: 4px; width: 74px; height: 74px; border: 1px dashed rgb(var(--ink) / .35); border-radius: 12px; background: transparent; color: rgb(var(--ink) / .8); font: inherit; font-size: 11px; cursor: pointer; }
+.bug-log { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.bug-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; }
+.bug-row > span { min-width: 0; overflow-wrap: anywhere; }
+.bug-row small { display: block; color: rgb(var(--ink) / .74); }
+.bug-ok, .bug-error { padding: 9px 11px; border-radius: 11px; font-size: 12.5px; line-height: 1.5; }
+.bug-ok { background: rgba(16, 185, 129, .14); border: 1px solid rgba(16, 185, 129, .4); }
+.bug-error { background: rgba(244, 63, 94, .12); border: 1px solid rgba(244, 63, 94, .4); }

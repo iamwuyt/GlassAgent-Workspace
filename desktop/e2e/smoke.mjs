@@ -247,7 +247,7 @@ try {
       pages += Math.max(1, await subs.count());
       await shot(`02-cai-dat-${i + 1}`);
     }
-    assert.equal(pages, 14, 'đủ 13 trang cũ và trang nhật ký');
+    assert.equal(pages, 15, 'đủ 13 trang cũ, trang nhật ký và trang báo lỗi');
     await closeSettings();
   });
 
@@ -789,6 +789,42 @@ try {
     await page.getByTitle('Cuộc trò chuyện mới').first().click();
     await page.getByTestId('lumi-chips').getByRole('button').last().click();
     await page.locator('.msg.assistant').getByText(/Ổ đĩa hệ thống còn trống/).waitFor();
+  });
+
+  await step('Việc Tầng Cam tại máy: hỏi trước, từ chối thì không làm gì', async () => {
+    await page.getByTitle('Cuộc trò chuyện mới').first().click();
+    await page.locator('.ph-input').fill('gom gọn thư mục tải xuống');
+    await page.keyboard.press('Enter');
+    const bar = page.locator('.approval-bar');
+    await bar.getByText(/Chuyển 1 tệp ở thư mục Tải xuống/).waitFor();
+    assert.equal(await bar.getByRole('button', { name: 'Luôn luôn cho phép' }).count(), 0);
+    await shot('hoi-duyet-tai-may');
+    await bar.getByRole('button', { name: 'Không cho phép' }).click();
+    await page.locator('.msg.assistant').getByText(/chưa làm gì cả/).waitFor();
+    await bar.waitFor({ state: 'detached' });
+  });
+
+  await step('Báo lỗi: nối kho riêng tư, gửi kèm ảnh, hiện trong danh sách đã gửi', async () => {
+    const token = 'github_pat_' + 'a'.repeat(40);
+    if (!(await page.locator('.sb-bug').isVisible())) await page.getByTitle('Mở lịch sử cuộc trò chuyện').click();
+    await page.locator('.sb-bug').click();
+    const card = page.getByTestId('bug-card');
+    await card.getByLabel('Mô tả vấn đề').fill('Nút gửi bị lệch khi thu nhỏ cửa sổ');
+    await page.getByTestId('bug-files').setInputFiles({ name: 'lỗi.png', mimeType: 'image/png', buffer: await page.screenshot() });
+    await card.getByAltText('lỗi.png').waitFor();
+    await shot('bao-loi');
+    await card.getByRole('button', { name: 'Gửi', exact: true }).click();
+    await card.getByText(/chưa gửi được/).waitFor(); // chưa nối kho thì nằm lại trên máy
+    const connect = page.getByTestId('bug-connect');
+    await connect.getByLabel('Mã truy cập GitHub').fill('sai-ma-truy-cap-hoan-toan');
+    await connect.getByRole('button').click();
+    await connect.getByText(/sai hoặc đã hết hạn/).waitFor();
+    await connect.getByLabel('Mã truy cập GitHub').fill(token);
+    await connect.getByRole('button').click();
+    await page.getByTestId('bug-list').getByText('Đã gửi:').waitFor(); // tự gửi báo lỗi đang chờ
+    await shot('bao-loi-da-gui');
+    assert.ok(!(await page.content()).includes(token));
+    await page.keyboard.press('Escape');
   });
 
   await step('Không có lỗi JavaScript trong suốt phiên', async () => {

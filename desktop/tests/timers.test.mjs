@@ -30,6 +30,7 @@ test('lời nhắc bị lỡ thì nói rõ là đã lỡ', () => {
 test('gợi ý đổi theo buổi và theo việc có nối điện thoại', () => {
   const chips = { morning: [['A', 'a']], afternoon: [['B', 'b']], evening: [['C', 'c']], alone: ['D', 'd'], linked: ['E', 'e'] };
   assert.deepEqual(chipsFor(chips, 'morning', false).map((c) => c.label), ['A', 'D']);
-  assert.deepEqual(chipsFor(chips, 'night', true), [{ label: 'C', say: 'c' }, { label: 'E', say: 'e', remote: true }]);
+  assert.deepEqual(chipsFor(chips, 'night', true), [{ label: 'C', say: 'c' }, { label: 'E', say: 'e' }]);
+  assert.deepEqual(chipsFor(chips, 'morning', false, [['1', '1'], ['2', '2'], ['3', '3']]).map((c) => c.label), ['1', '2', '3', 'A']);
   assert.deepEqual(chipsFor(null, 'morning', false), []);
 });

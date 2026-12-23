@@ -99,6 +99,7 @@ export default function App() {
   const [chatThinking, setChatThinking] = useState(false);
   const [phones, setPhones] = useState([]);
   const [timers, setTimers] = useState(NO_TIMERS);
+  const [copiedChips, setCopiedChips] = useState(null); // gợi ý cho đoạn vừa copy, hiện hai phút
   const [localChips, setLocalChips] = useState(null); // gợi ý chạy tại máy, không tốn token AI
   const settingsRef = useRef(null);
   const [activeArtifact, setActiveArtifact] = useState(null);
@@ -295,6 +296,12 @@ export default function App() {
   useEffect(() => initGlassMotion(), []);
 
   useEffect(() => {
+    if (!copiedChips) return undefined;
+    const id = setTimeout(() => setCopiedChips(null), 120000);
+    return () => clearTimeout(id);
+  }, [copiedChips]);
+
+  useEffect(() => {
     if (wsConnected && !config) {
       refreshBootstrap();
     }
@@ -430,6 +437,8 @@ export default function App() {
           if (here) flashLumi('smile', 1600);
         } else if (evt.type === 'settings_changed') {
           setConfig(evt.config);
+        } else if (evt.type === 'copied') {
+          setCopiedChips(evt.chips);
         } else if (evt.type === 'timers') {
           setTimers(evt);
         } else if (evt.type === 'timer_ring') {
@@ -440,6 +449,7 @@ export default function App() {
           // Việc làm ngay tại máy: không đụng tới nhạc và Mini-Bar của Agent đang chạy ở phiên khác.
           sound.sfx(evt.ok ? 'done' : 'confused_tilt');
           if (here && evt.ok) flashLumi('done', 2500);
+          if (evt.ok && evt.pill && !pillModeRef.current) togglePillMode(true);
           api.listSessions().then((r) => takeSessions(r.sessions)).catch(() => {});
         } else if (evt.type === 'run_finished') {
           if (!before.broken && !evt.error) {
@@ -1131,7 +1141,7 @@ export default function App() {
     // Auto-minimize is triggered only by backend plan_created for browser tasks
   }
 
-  /** Gợi ý chạy tại máy: gửi luôn. Máy này làm thì trả lời ngay trong phiên, điện thoại làm thì chỉ báo đã gửi. */
+  /** Gợi ý chạy tại máy: gửi luôn, trả lời ngay trong phiên. */
   async function runChip(chip) {
     if (!wsConnected) {
       showToast('Đang kết nối backend Python (127.0.0.1:8765)...');
@@ -1139,11 +1149,6 @@ export default function App() {
     }
     sound.sfx('step');
     try {
-      if (chip.remote) {
-        await api.mobileSend('agent_dispatch', { prompt: chip.say });
-        showToast(`Đã gửi sang điện thoại: ${chip.label}.`);
-        return;
-      }
       const { session } = await api.createSession(chip.label);
       setSessions((prev) => [session, ...prev]);
       openSession(session.id);
@@ -1724,6 +1729,7 @@ export default function App() {
           onDeleteSession={handleDeleteSession}
           onTogglePinSession={handleTogglePinSession}
           onRenameSession={handleRenameSession}
+          onReportBug={() => { setSettingsTab('bugs'); setSettingsOpen(true); }}
         />
 
         <div className="main-pane">
@@ -1785,7 +1791,7 @@ export default function App() {
                   });
                 }}
               >
-                {(chatMode === 'agent' || chatMode === 'chat') && <LocalChips chips={chipsFor(localChips, slot, phones.length > 0)} onRun={runChip} />}
+                {(chatMode === 'agent' || chatMode === 'chat') && <LocalChips chips={chipsFor(localChips, slot, phones.length > 0, copiedChips)} onRun={runChip} />}
               </LumiHome>
             )}
 

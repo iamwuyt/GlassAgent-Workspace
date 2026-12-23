@@ -525,25 +525,25 @@
   },
   "chips": {
     "pc": {
-      "morning": [["Tập trung 25 phút", "tập trung 25 phút"], ["Lịch hôm nay", "mở lịch hôm nay"], ["Nhắc uống nước", "nhắc mình uống nước"]],
-      "afternoon": [["Nghỉ mắt 5 phút", "nghỉ mắt 5 phút"], ["Nhắc giãn cơ mỗi giờ", "nhắc mình đứng dậy giãn cơ"], ["Phát nhạc", "phát nhạc"]],
-      "evening": [["Giao diện Tối", "chuyển giao diện tối"], ["Báo thức 6:30 sáng mai", "đặt báo thức 6 giờ 30 sáng mai"], ["Giảm độ sáng", "giảm độ sáng"]],
-      "alone": ["Pin, ổ đĩa, mạng", "xem tình trạng máy"],
-      "linked": ["Đèn pin điện thoại", "bật đèn pin"]
+      "morning": [["Bắt đầu ngày mới", "bắt đầu ngày mới"], ["Tập trung 25 phút", "tập trung 25 phút"], ["Lịch hôm nay", "mở lịch hôm nay"]],
+      "afternoon": [["Chia đôi cửa sổ", "chia đôi cửa sổ"], ["Gom gọn Tải xuống", "gom gọn thư mục tải xuống"], ["Nghỉ mắt 5 phút", "nghỉ mắt 5 phút"]],
+      "evening": [["Chế độ đêm", "bật chế độ đêm"], ["Báo thức 6:30 sáng mai", "đặt báo thức 6 giờ 30 sáng mai"], ["Tan làm gọn máy", "tan làm gọn máy"]],
+      "alone": ["Khám sức khỏe máy", "khám sức khỏe máy"],
+      "linked": ["Gửi clipboard sang điện thoại", "gửi clipboard sang điện thoại"]
     },
     "android": {
-      "morning": [["Tập trung 25 phút", "tập trung 25 phút"], ["Đến cơ quan", "chỉ đường đến cơ quan"], ["Lịch hôm nay", "mở lịch hôm nay"]],
-      "afternoon": [["Nghỉ mắt 5 phút", "nghỉ mắt 5 phút"], ["Cà phê gần đây", "tìm quán cà phê gần đây"], ["Nhắc uống nước", "nhắc mình uống nước"]],
-      "evening": [["Về nhà", "chỉ đường về nhà"], ["Báo thức 6:30", "đặt báo thức 6 giờ 30 sáng mai"], ["Bật đèn pin", "bật đèn pin"]],
-      "alone": ["Pin, bộ nhớ, mạng", "xem tình trạng máy"],
-      "linked": ["Tắt tiếng máy tính", "tắt tiếng"]
+      "morning": [["Bắt đầu ngày mới", "bắt đầu ngày mới"], ["Đến cơ quan", "chỉ đường đến cơ quan"], ["Tập trung 25 phút", "tập trung 25 phút"]],
+      "afternoon": [["Cà phê gần đây", "tìm quán cà phê gần đây"], ["Gom gọn Tải xuống", "gom gọn thư mục tải xuống"], ["Nghỉ mắt 5 phút", "nghỉ mắt 5 phút"]],
+      "evening": [["Về nhà", "chỉ đường về nhà"], ["Chế độ đêm", "bật chế độ đêm"], ["Báo thức 6:30", "đặt báo thức 6 giờ 30 sáng mai"]],
+      "alone": ["Khám sức khỏe máy", "khám sức khỏe máy"],
+      "linked": ["Gửi clipboard sang máy tính", "gửi clipboard sang máy tính"]
     },
     "ios": {
-      "morning": [["Tập trung 25 phút", "tập trung 25 phút"], ["Đến cơ quan", "chỉ đường đến cơ quan"], ["Lịch hôm nay", "mở lịch hôm nay"]],
-      "afternoon": [["Nghỉ mắt 5 phút", "nghỉ mắt 5 phút"], ["Cà phê gần đây", "tìm quán cà phê gần đây"], ["Nhắc uống nước", "nhắc mình uống nước"]],
-      "evening": [["Về nhà", "chỉ đường về nhà"], ["Báo thức 6:30", "đặt báo thức 6 giờ 30 sáng mai"], ["Bật đèn pin", "bật đèn pin"]],
+      "morning": [["Bắt đầu ngày mới", "bắt đầu ngày mới"], ["Đến cơ quan", "chỉ đường đến cơ quan"], ["Tập trung 25 phút", "tập trung 25 phút"]],
+      "afternoon": [["Cà phê gần đây", "tìm quán cà phê gần đây"], ["Nghỉ mắt 5 phút", "nghỉ mắt 5 phút"], ["Nhắc uống nước", "nhắc mình uống nước"]],
+      "evening": [["Về nhà", "chỉ đường về nhà"], ["Chế độ đêm", "bật chế độ đêm"], ["Báo thức 6:30", "đặt báo thức 6 giờ 30 sáng mai"]],
       "alone": ["Pin, bộ nhớ, mạng", "xem tình trạng máy"],
-      "linked": ["Tắt tiếng máy tính", "tắt tiếng"]
+      "linked": ["Gửi clipboard sang máy tính", "gửi clipboard sang máy tính"]
     }
   }
 }

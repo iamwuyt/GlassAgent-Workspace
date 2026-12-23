@@ -37,6 +37,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from file_transfer import FileTransfers
+from bug_report import BugReports
 from mobile_hub import ALL, CMD_ACTIONS, CONTROL_ERRORS, FINAL_STATES, KNOWN_CAPS, PC_ID, Hub, cmd_id
 from mobile_tls import TlsIdentity, ensure_identity
 
@@ -272,6 +273,7 @@ class MobileBridge:
         playbook_prompt: Optional[PlaybookPromptFn] = None,
         control_agent: Optional[ControlAgentFn] = None,
         knows_local: Optional[Callable[[str], bool]] = None,
+        bug_reports: Optional[BugReports] = None,
     ) -> None:
         self.data_dir = Path(data_dir)
         self.emit = emit
@@ -282,6 +284,7 @@ class MobileBridge:
         self.key_import = key_import
         self.playbook_prompt = playbook_prompt
         self.control_agent = control_agent
+        self.bug_reports = bug_reports  # mã truy cập kho góp ý đi kèm lúc đồng bộ key
         self.knows_local = knows_local  # câu lệnh có trong bộ lệnh tại chỗ của PC không
         # Lệnh PC đang chạy hộ điện thoại: (id điện thoại, cmdId) -> phiên và câu hỏi duyệt đang chờ.
         self._commands: Dict[Tuple[str, str], Dict[str, str]] = {}
@@ -581,6 +584,8 @@ class MobileBridge:
             return {"ok": False, "error": str(payload.get("message") or "Điện thoại đang tắt đồng bộ API Key.")}
         try:
             result = self.key_import(payload.get("keys") or [], client.device_name)
+            if self.bug_reports:
+                self.bug_reports.adopt(payload.get("bugReport"))
         except Exception as exc:
             return {"ok": False, "error": f"Lỗi khi lưu key: {str(exc)[:200]}"}
         result = dict(result or {})
@@ -843,7 +848,8 @@ class MobileBridge:
                 keys = self.key_export()
             except Exception:
                 keys = []
-            await client.send("key_sync", {"source": "pc", "keys": keys})
+            bug = self.bug_reports.share() if self.bug_reports else None
+            await client.send("key_sync", {"source": "pc", "keys": keys, **({"bugReport": bug} if bug else {})})
             await self._emit_log(f"{client.device_name} lấy {len(keys)} key API từ PC")
             with contextlib.suppress(Exception):
                 await self.emit({"type": "mobile_keys", "device": client.device_name, "direction": "pc_to_phone", "result": {"sent": len(keys)}})

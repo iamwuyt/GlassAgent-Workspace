@@ -27,6 +27,7 @@ import {
 import { api } from '../services/api';
 import BackupRestoreCard from './BackupRestoreCard';
 import MobileBridgeCard from './MobileBridgeCard';
+import BugCard from './BugCard';
 import UpdateCard from './UpdateCard';
 import SafetyCard from './SafetyCard';
 import KeyRolesCard from './KeyRolesCard';
@@ -558,7 +559,8 @@ export default function SettingsModal({
                 {tab === 'mobile' && 'Kết nối điện thoại'}
                 {tab === 'keyroles' && 'Chế độ Key API'}
                 {tab === 'update' && 'Cập nhật'}
-                {tab === 'logs' && 'Việc đã chạy'}
+                {tab === 'bugs' && <BugCard lastSession={logSessions[0]} />}
+          {tab === 'logs' && 'Việc đã chạy'}
               </div>
               <div className="settings-pane-sub">
                 {tab === 'keys' && 'Kết nối nhà cung cấp AI, kiểm tra key và xem danh sách model sẵn có.'}

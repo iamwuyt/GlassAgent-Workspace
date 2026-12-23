@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import os
 import secrets
 import shutil
@@ -21,6 +22,7 @@ from pydantic import BaseModel
 
 from agent_engine import AgentEngine
 from run_pool import RunPool
+from bug_report import BugReportError, BugReports
 from local_actions import registry as local_registry
 from local_actions.runner import LocalRunner
 from local_actions.timers import TimerCenter
@@ -64,6 +66,7 @@ async def broadcast(payload: Dict[str, Any]) -> None:
 
 
 timers = TimerCenter(store.data_dir / "timers.json", broadcast)
+bug_reports = BugReports(store.data_dir / "bao-loi")
 local_runner = LocalRunner(store, timers, lambda: mobile_bridge)
 engine = RunPool(lambda: AgentEngine(store, llm, mcp_manager), local_runner)
 
@@ -156,6 +159,7 @@ async def lifespan(_app: FastAPI):
     scheduler = AgentScheduler(store, engine, broadcast)
     scheduler.start()
     timers.start()
+    bug_reports.start()
     local_runner.ctx.clips.start(lambda chips: broadcast({"type": "copied", "chips": chips}))
     _media_cache_task = asyncio.create_task(_cache_theme_media_bg())
     global mobile_bridge
@@ -169,6 +173,7 @@ async def lifespan(_app: FastAPI):
         key_import=lambda keys, device: key_sync.import_keys(store, keys, device),
         playbook_prompt=_mobile_playbook_prompt,
         control_agent=_control_mobile_run,
+        bug_reports=bug_reports,
         knows_local=lambda prompt: engine.local_match(prompt) is not None,
     )
     try:
@@ -183,6 +188,7 @@ async def lifespan(_app: FastAPI):
     if scheduler:
         await scheduler.stop()
     await timers.stop()
+    bug_reports.stop()
     local_runner.ctx.clips.stop()
     await engine.stop("Backend đang tắt.")
     await mcp_manager.shutdown_all()
@@ -800,6 +806,68 @@ async def run_schedule_now(schedule_id: str) -> Dict[str, Any]:
     if status == "busy":
         raise HTTPException(status_code=409, detail="Agent đang bận chạy tác vụ khác, hãy đợi hoàn tất rồi thử lại.")
     return {"ok": True, "schedules": store.list_schedules()}
+
+
+class BugAccountBody(BaseModel):
+    token: str
+    repo: str = ""
+
+
+class BugReportBody(BaseModel):
+    kind: str = "bug"
+    text: str
+    images: List[str] = []  # base64
+    version: str = ""
+    session_id: str = ""  # kèm nhật ký của phiên này
+
+
+@app.get("/api/bug-report")
+async def bug_report_state() -> Dict[str, Any]:
+    return bug_reports.state()
+
+
+@app.post("/api/bug-report/account")
+async def connect_bug_report(body: BugAccountBody) -> Dict[str, Any]:
+    try:
+        await bug_reports.connect(body.token, body.repo)
+    except BugReportError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    await bug_reports.flush()
+    return bug_reports.state()
+
+
+@app.delete("/api/bug-report/account")
+async def disconnect_bug_report() -> Dict[str, Any]:
+    bug_reports.disconnect()
+    return bug_reports.state()
+
+
+@app.post("/api/bug-report")
+async def send_bug_report(body: BugReportBody) -> Dict[str, Any]:
+    """Cất rồi gửi ngay. Chưa gửi được thì báo lỗi nằm lại ở `waiting` kèm lý do."""
+    try:
+        images = [base64.b64decode(i.split(",", 1)[-1], validate=True) for i in body.images]
+        log = "\n".join(f"{e.get('status', '')} {e.get('title') or e.get('prompt') or ''} {e.get('result') or ''}".strip()
+                        for e in run_log.read(body.session_id)) if body.session_id else ""
+        key = await asyncio.to_thread(bug_reports.add, body.kind, body.text, images, body.version, log)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Ảnh gửi lên bị hỏng.")
+    except BugReportError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    await bug_reports.flush()
+    return {"id": key, **bug_reports.state()}
+
+
+@app.post("/api/bug-report/retry")
+async def retry_bug_reports() -> Dict[str, Any]:
+    await bug_reports.flush()
+    return bug_reports.state()
+
+
+@app.delete("/api/bug-report/{key}")
+async def discard_bug_report(key: str) -> Dict[str, Any]:
+    bug_reports.discard(key)
+    return bug_reports.state()
 
 
 @app.get("/api/local-actions")

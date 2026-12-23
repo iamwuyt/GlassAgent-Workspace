@@ -46,7 +46,7 @@ export function LocalChips({ chips, onRun }) {
   return (
     <div className="lumi-chips" role="group" aria-label="Làm ngay, không tốn token AI" data-testid="lumi-chips">
       {chips.map((c) => (
-        <button type="button" key={c.label} onClick={() => onRun(c)} title={c.remote ? 'Điện thoại làm ngay, không tốn token AI' : 'Làm ngay tại máy, không tốn token AI'}><Zap size={12} /> {c.label}</button>
+        <button type="button" key={c.label} onClick={() => onRun(c)} title="Làm ngay tại máy, không tốn token AI"><Zap size={12} /> {c.label}</button>
       ))}
     </div>
   );

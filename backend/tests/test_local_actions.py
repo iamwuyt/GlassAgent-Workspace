@@ -76,10 +76,8 @@ def test_every_chip_runs_without_ai():
     for platform, chips in router.RULES["chips"].items():
         for part in ("morning", "afternoon", "evening"):
             assert len(chips[part]) == 3
-            for _label, say in [*chips[part], chips["alone"]]:
+            for _label, say in [*chips[part], chips["alone"], chips["linked"]]:
                 assert router.match(say, platform), (platform, say)
-        # Gợi ý khi đang nối LAN thì máy bên kia làm.
-        assert router.match(chips["linked"][1], "android" if platform == "pc" else "pc")
 
 
 # ---------- bảng đăng ký ----------

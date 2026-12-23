@@ -7,7 +7,7 @@ export const SETTINGS_GROUPS = [
   { label: 'Kĩ Năng', icon: BookOpen, pages: [['skills', 'Skill / Quy trình'], ['daily', 'Quy trình có sẵn'], ['schedules', 'Lịch chạy'], ['mcp', 'MCP Servers']] },
   { label: 'Kết nối điện thoại', icon: Smartphone, pages: [['mobile', 'Kết nối điện thoại']] },
   { label: 'Giao diện', icon: Sparkles, pages: [['appearance', 'Giao diện']] },
-  { label: 'Nhật ký', icon: ScrollText, pages: [['logs', 'Việc đã chạy'], ['memories', 'Bộ nhớ']] },
+  { label: 'Nhật ký', icon: ScrollText, pages: [['logs', 'Việc đã chạy'], ['memories', 'Bộ nhớ'], ['bugs', 'Báo lỗi']] },
   { label: 'Quyền hệ thống', icon: Shield, pages: [['safety', 'Chế độ và An toàn'], ['update', 'Cập nhật']] },
 ];
 
