@@ -6,6 +6,7 @@ import pytest
 
 import agent_engine
 import computer_use
+import context_packer
 import run_log
 import safety
 from test_agent_reliability import DONE, engine, script  # noqa: F401
@@ -199,7 +200,7 @@ def test_agent_yields_when_the_user_moves_the_mouse(engine, monkeypatch):
     ])
 
     async def ask(**kw):
-        seen.append(kw["user_prompt"])
+        seen.append(context_packer.pack(kw["system_prompt"], kw["sections"], 1400).user)
         reply = next(replies)
         if len(seen) == 2:
             here[0] = (400, 300)

@@ -9,7 +9,7 @@ import pytest
 
 import computer_use
 import llm_providers
-from agent_engine import AgentEngine, _format_history, _parse_json
+from agent_engine import AgentEngine, _parse_json
 from config_store import ConfigStore
 from llm_providers import MultiProviderLLM, QuotaLimitError, _extract_retry_after_sec
 from mcp_manager import MCPManager
@@ -60,11 +60,6 @@ def test_next_step_sees_the_whole_file(engine, tmp_path):
     asked = script(engine, [{"thought": "đọc", "action": {"type": "read_file", "path": str(f)}}, DONE])
     assert run_cdp(engine)["summary"] == DONE["final_answer"]
     assert "CUOI_TEP" in asked[1]["user_prompt"]
-
-
-def test_history_keeps_only_the_latest_long_result_in_full():
-    text = _format_history(["a" * 3000, "b" * 3000, "ngắn"], 5)
-    assert text.count("a") < 500 and text.count("b") == 3000 and text.endswith("ngắn")
 
 
 def test_cut_reply_is_asked_again_with_more_room(engine):
