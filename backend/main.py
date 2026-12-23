@@ -69,6 +69,7 @@ timers = TimerCenter(store.data_dir / "timers.json", broadcast)
 bug_reports = BugReports(store.data_dir / "bao-loi")
 local_runner = LocalRunner(store, timers, lambda: mobile_bridge)
 engine = RunPool(lambda: AgentEngine(store, llm, mcp_manager), local_runner)
+local_runner.ctx.runs, local_runner.ctx.emit = engine, broadcast
 
 THEME_MEDIA_MANIFEST: Dict[str, Dict[str, str]] = {
     "classic": {
@@ -1164,15 +1165,16 @@ async def _start_agent_from_mobile(prompt: str, on_status: Optional[StatusFn] = 
 
 def _report_run(session_id: str, on_status: StatusFn) -> Callable[[Dict[str, Any]], Awaitable[None]]:
     """Emit của một lượt chạy: vẫn đẩy lên giao diện PC, đồng thời báo tiến độ cho máy đã ra lệnh."""
-    state, answer, failed = "running", "", False
+    state, answer, failed, picture = "running", "", False, ""
     progress: Dict[str, Any] = {}
 
     async def emit(evt: Dict[str, Any]) -> None:
-        nonlocal state, answer, failed
+        nonlocal state, answer, failed, picture
         await broadcast(evt)
         kind, report, ask, guard = evt.get("type"), None, "", ""
         if kind == "agent_message":
             answer = str(evt.get("content") or "") or answer
+            picture = str(evt.get("screenshot") or "") if evt.get("local") else ""
         elif kind == "message_stream_end":
             answer = str((evt.get("message") or {}).get("content") or "") or answer
         elif kind == "error":
@@ -1204,7 +1206,7 @@ def _report_run(session_id: str, on_status: StatusFn) -> Callable[[Dict[str, Any
         if report:
             state = report[0]
             try:
-                await on_status(*report, **({} if report[0] in FINAL_STATES else {**progress, "ask": ask, "guard": guard}))
+                await on_status(*report, **({"image": picture} if report[0] in FINAL_STATES else {**progress, "ask": ask, "guard": guard}))
             except Exception:
                 pass
 

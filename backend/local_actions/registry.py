@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import functools
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
@@ -21,10 +23,14 @@ class HandOver(Exception):
 
 @dataclass
 class Reply:
-    """Câu báo kết quả, có thể kèm ảnh (JPEG base64). `pill`: thu cửa sổ về Mini-Bar."""
+    """Câu báo kết quả, có thể kèm ảnh (JPEG base64).
+
+    `pill`: thu cửa sổ về Mini-Bar. `show`: thứ giao diện cần mở, ví dụ {"what": "clock"}.
+    """
     text: str
     image: str = ""
     pill: bool = False
+    show: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -44,6 +50,8 @@ class Context:
     timers: Any
     clips: Any = None  # clipboard.History
     bridge: Callable[[], Any] = lambda: None  # MobileBridge, None khi chưa bật
+    runs: Any = None  # RunPool, để tạm dừng và chạy tiếp phiên Agent
+    emit: Optional[Callable[[Dict[str, Any]], Any]] = None  # đẩy một gói tới giao diện
     loop: Optional[asyncio.AbstractEventLoop] = None
     undos: List[Tuple[str, Optional[Callable[[], Any]]]] = field(default_factory=list)
 
@@ -61,6 +69,8 @@ class Context:
 Handler = Callable[[Match, Context], Union[str, Reply]]
 Planner = Callable[[Match, Context], Plan]
 HANDLERS: Dict[str, Handler] = {}
+SLOW: Dict[str, str] = {}  # tác vụ có thể mất vài phút: câu báo trong lúc chờ
+STOP: contextvars.ContextVar[Optional[threading.Event]] = contextvars.ContextVar("STOP", default=None)  # người dùng bấm Dừng
 PLANS: Dict[str, Planner] = {}
 
 
@@ -72,6 +82,17 @@ def action(*ids: str) -> Callable[[Handler], Handler]:
             HANDLERS[action_id] = handler
         return handler
     return register
+
+
+def slow(action_id: str, waiting: str) -> Callable[[Handler], Handler]:
+    """Tác vụ chạy lâu: làm ở nền, giao diện hiện `waiting` và nút Dừng."""
+    SLOW[action_id] = waiting
+    return action(action_id)
+
+
+def stopped() -> bool:
+    stop = STOP.get()
+    return bool(stop and stop.is_set())
 
 
 def careful(action_id: str) -> Callable[[Planner], Planner]:
@@ -107,4 +128,6 @@ def run(match: Match, ctx: Context) -> Reply:
     return call(ctx, match.name, lambda: HANDLERS[match.id](match, ctx))
 
 
-from . import apps, browser, clipboard, clocks, desktop, files, lan, macros, media, places, system, tools  # noqa: E402,F401  nạp các nhóm để chúng tự đăng ký
+from . import (  # noqa: E402,F401  nạp các nhóm để chúng tự đăng ký
+    admin, apps, browser, clipboard, clocks, comfort, daily, desktop, dev, docs, files, images, lan, macros, media, network, places, remote, system, tools, video,
+)

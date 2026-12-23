@@ -37,6 +37,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from file_transfer import FileTransfers
+from local_actions.windows import clipboard_secret
 from bug_report import BugReports
 from mobile_hub import ALL, CMD_ACTIONS, CONTROL_ERRORS, FINAL_STATES, KNOWN_CAPS, PC_ID, Hub, cmd_id
 from mobile_tls import TlsIdentity, ensure_identity
@@ -605,7 +606,7 @@ class MobileBridge:
         try:
             import pyperclip  # type: ignore
 
-            return pyperclip.paste()
+            return None if clipboard_secret() else pyperclip.paste()  # mật khẩu không được đồng bộ sang máy khác
         except Exception:
             return None
 
@@ -871,6 +872,9 @@ class MobileBridge:
 
             async def on_status(state: str, message: str = "", **extra: Any) -> None:
                 run["ask"] = str(extra.get("ask") or "")
+                if extra.get("image") and not client.secure:  # ảnh màn hình không đi qua kết nối chưa mã hóa
+                    extra.pop("image")
+                    message += " Ảnh chỉ gửi qua kết nối mã hóa, bạn quét lại mã QR trên máy tính để xem ảnh nhé."
                 if state in FINAL_STATES:
                     self._commands.pop((requester, cid), None)
                 elif self.control_agent and client.secure:

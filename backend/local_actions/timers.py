@@ -33,10 +33,12 @@ class TimerCenter:
         self._ringing: List[Dict[str, Any]] = []
         self._task: Optional[asyncio.Task] = None
         self._changed = False
+        self._focus: Dict[str, Any] = {}  # {"day", "seconds"}: thời gian tập trung của một ngày
         try:
             saved = json.loads(path.read_text(encoding="utf-8"))
             self._items = [i for i in saved["items"] if isinstance(i.get("at"), (int, float))]
             self._stopwatch = saved.get("stopwatch")
+            self._focus = dict(saved.get("focus") or {})
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass
 
@@ -55,7 +57,7 @@ class TimerCenter:
     def _save(self) -> None:
         self._changed = True
         draft = self._path.with_suffix(".tmp")
-        draft.write_text(json.dumps({"items": self._items, "stopwatch": self._stopwatch}, ensure_ascii=False), encoding="utf-8")
+        draft.write_text(json.dumps({"items": self._items, "stopwatch": self._stopwatch, "focus": self._focus}, ensure_ascii=False), encoding="utf-8")
         draft.replace(self._path)
 
     def add(self, kind: str, label: str, *, seconds: int = 0, at: float = 0, every: int = 0, wake: bool = False) -> Dict[str, Any]:
@@ -93,6 +95,15 @@ class TimerCenter:
             self._changed = self._changed or count > 0
             return count
 
+    def _today(self) -> str:
+        return time.strftime("%Y-%m-%d", time.localtime(self._now()))
+
+    def focus_seconds(self) -> int:
+        """Thời gian các phiên tập trung đã xong hôm nay, cộng phần đã qua của phiên đang chạy."""
+        with self._lock:
+            done = self._focus.get("seconds", 0) if self._focus.get("day") == self._today() else 0
+            return int(done + sum(max(0, i["total"] - (i["at"] - self._now())) for i in self._items if i["kind"] == "focus"))
+
     def start_stopwatch(self) -> None:
         with self._lock:
             self._stopwatch = self._now()
@@ -121,6 +132,9 @@ class TimerCenter:
             if not fired:
                 return []
             keep = [i for i in self._items if i["at"] > now]
+            ended = sum(f["total"] for f in fired if f["kind"] == "focus" and not f["late"])
+            if ended:
+                self._focus = {"day": self._today(), "seconds": self._focus.get("seconds", 0) * (self._focus.get("day") == self._today()) + ended}
             for item in self._items:
                 if item["at"] <= now and item["every"]:
                     keep.append({**item, "at": now + item["every"]})

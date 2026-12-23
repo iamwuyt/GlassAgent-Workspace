@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+import threading
 import time
 import uuid
-from typing import Any, Awaitable, Callable, Dict, Optional, Set
+from typing import Any, Awaitable, Callable, Coroutine, Dict, Optional, Set
 
 import run_log
 
@@ -14,14 +15,14 @@ from .clipboard import History
 
 LABEL = "Cục bộ · 0 token"
 EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
-CHANGES_SETTINGS = ("08", "10", "80", "91", "96", "97", "100")
+CHANGES_SETTINGS = ("08", "10", "80", "91", "96", "97", "100", "158", "193", "194")
 
 
 class LocalAsk:
     """Một việc Tầng Cam đang chờ người dùng duyệt. Đứng chung danh sách với AgentEngine nên có cùng các hàm RunPool cần."""
 
     def __init__(self, session_id: str, name: str, description: str) -> None:
-        self.session_id, self.status, self.was_stopped = session_id, "awaiting_approval", False
+        self.session_id, self.status, self.was_stopped, self.stopping = session_id, "awaiting_approval", False, threading.Event()
         self.asking = {"step": 1, "action": {"type": "local", "name": name}, "description": description, "can_always": False}
         self._answer: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
 
@@ -37,6 +38,7 @@ class LocalAsk:
 
     async def stop(self, _reason: str = "") -> None:
         self.was_stopped = True
+        self.stopping.set()
         self.resolve_approval("deny")
 
     async def pause(self, _emit: Any = None) -> bool:
@@ -77,9 +79,11 @@ class LocalRunner:
         """
         store, started = self.ctx.store, time.time()
         self.ctx.loop = asyncio.get_running_loop()
-        plan = None
+        plan, waiting = None, registry.SLOW.get(found.id, "")
         try:
-            if found.id in registry.PLANS:
+            if waiting:
+                pass
+            elif found.id in registry.PLANS:
                 plan, ok = await self._attempt(registry.PLANS[found.id], found, self.ctx)
                 if ok and not (plan.ask and store.config["settings"].get("orange_ask", True)):
                     plan, ok = await self._attempt(registry.call, self.ctx, found.name, plan.do)
@@ -89,6 +93,13 @@ class LocalRunner:
             return False
         store.set_session_mode(session_id, chat_mode)
         store.append_message(session_id, {"role": "user", "content": prompt, "ts": started})
+        if waiting:
+            job = LocalAsk(session_id, found.name, "")
+            job.status = "running"
+            hold(job)
+            await emit({"type": "status", "session_id": session_id, "status": "running", "message": waiting})
+            self._later(self._work(job, found, prompt, emit))
+            return True
         if isinstance(plan, registry.Reply):
             await self._report(found, session_id, prompt, emit, plan, ok, started)
             return True
@@ -96,10 +107,22 @@ class LocalRunner:
         hold(ask)
         await emit({"type": "approval_required", "session_id": session_id, "request_id": uuid.uuid4().hex[:8], "thought": "", "action_type": "local",
                     "action_desc": plan.ask, "screenshot": None, **ask.asking})
-        task = asyncio.create_task(self._after(ask, plan, found, prompt, emit))
+        self._later(self._after(ask, plan, found, prompt, emit))
+        return True
+
+    def _later(self, work: Coroutine[Any, Any, None]) -> None:
+        task = asyncio.create_task(work)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
-        return True
+
+    async def _work(self, job: LocalAsk, found: router.Match, prompt: str, emit: EmitFn) -> None:
+        started = time.time()
+        registry.STOP.set(job.stopping)  # mỗi asyncio.Task có bản riêng, luồng phụ nhận theo
+        try:
+            reply, ok = await self._attempt(registry.run, found, self.ctx)
+        finally:
+            job.status = "idle"
+        await self._report(found, job.session_id, prompt, emit, reply, ok, started)
 
     async def _after(self, ask: LocalAsk, plan: registry.Plan, found: router.Match, prompt: str, emit: EmitFn) -> None:
         try:
@@ -131,4 +154,4 @@ class LocalRunner:
         if found.id in CHANGES_SETTINGS and ok:
             await emit({"type": "settings_changed", "config": store.get_public_config()})
         await self.ctx.timers.flush()
-        await emit({"type": "run_finished", "session_id": session_id, "status": "idle", "local": found.id, "ok": ok, "pill": reply.pill})
+        await emit({"type": "run_finished", "session_id": session_id, "status": "idle", "local": found.id, "ok": ok, "pill": reply.pill, "show": reply.show if ok else {}})

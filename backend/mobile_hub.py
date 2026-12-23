@@ -33,8 +33,8 @@ KEY_TYPES = {"key_sync_request", "key_sync"}
 
 FINAL_STATES = {"done", "error", "rejected"}
 CMD_STATES = FINAL_STATES | {"queued", "running", "approval", "paused"}
-# Tiến độ gửi kèm khi lệnh chạy trên PC: số bước đã làm, tên bước, giây còn lại, giây cho phép, mã câu hỏi duyệt, có điều khiển từ xa được không, lý do tự dừng (red hoặc smart_stop).
-CMD_EXTRA = ("step", "action", "remaining", "limit", "ask", "control", "guard")
+# Tiến độ gửi kèm khi lệnh chạy trên PC: số bước đã làm, tên bước, giây còn lại, giây cho phép, mã câu hỏi duyệt, có điều khiển từ xa được không, lý do tự dừng (red hoặc smart_stop), ảnh JPEG base64 của kết quả.
+CMD_EXTRA = ("step", "action", "remaining", "limit", "ask", "control", "guard", "image")
 CMD_ACTIONS = {"pause", "resume", "stop", "allow", "deny"}
 CONTROL_ERRORS = {
     "insecure": "Chỉ duyệt và dừng từ xa được khi kết nối đã mã hóa. Hãy quét lại mã QR trên PC.",

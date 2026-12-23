@@ -65,14 +65,19 @@ def _flat(image):  # type: ignore[no-untyped-def]
     return image.convert("RGB")
 
 
-def _save(image, path: Path) -> None:  # type: ignore[no-untyped-def]
+def _save(image, path: Path, icc: Optional[bytes] = None, quality: int = 88) -> None:  # type: ignore[no-untyped-def]
+    """`icc`: hồ sơ màu của ảnh gốc. Thiếu nó thì ảnh chụp bằng iPhone bị nhạt màu."""
     kind = {".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG", ".webp": "WEBP", ".bmp": "BMP"}[path.suffix.lower()]
     if kind == "JPEG":
         image = _flat(image)
-    image.save(path, kind, **({"quality": 88} if kind in ("JPEG", "WEBP") else {}))
+    extra = {"quality": quality} if kind in ("JPEG", "WEBP") else {}
+    if icc and kind != "BMP" and image.mode in ("RGB", "RGBA"):
+        extra["icc_profile"] = icc
+    image.save(path, kind, **extra)
 
 
-def _convert(ctx: Context, label: str, folder: Path, found: List[Path], where: str, change: Callable[[object], object], suffix: str = "") -> Tuple[Path, int, int]:
+def _convert(ctx: Context, label: str, folder: Path, found: List[Path], where: str, change: Callable[[object], object], suffix: str = "",
+             quality: int = 88) -> Tuple[Path, int, int]:
     """Làm bản mới trong thư mục con `where`, ảnh gốc giữ nguyên."""
     from PIL import Image, ImageOps
 
@@ -82,7 +87,7 @@ def _convert(ctx: Context, label: str, folder: Path, found: List[Path], where: s
         out = files.free_name(target / (path.stem + (suffix or path.suffix)))
         try:
             with Image.open(path) as image:
-                _save(change(ImageOps.exif_transpose(image)), out)
+                _save(change(ImageOps.exif_transpose(image)), out, image.info.get("icc_profile"), quality)
             made.append(out)
         except (OSError, ValueError, Image.DecompressionBombError):
             out.unlink(missing_ok=True)

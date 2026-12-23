@@ -16,7 +16,7 @@ NOT_WINDOWS = "Tác vụ này chỉ chạy trên Windows."
 
 VK = {
     "play": 0xB3, "next": 0xB0, "prev": 0xB1, "ctrl": 0x11, "shift": 0x10, "win": 0x5B, "esc": 0x1B, "left": 0x25, "right": 0x27,
-    "0": 0x30, "c": 0x43, "d": 0x44, "l": 0x4C, "r": 0x52, "t": 0x54,
+    "+": 0xBB, "0": 0x30, "p": 0x50, "c": 0x43, "d": 0x44, "l": 0x4C, "r": 0x52, "t": 0x54,
 }
 EXTENDED = {"play", "next", "prev", "win", "left", "right"}
 
@@ -367,6 +367,28 @@ def open_target(target: str) -> None:
     os.startfile(target)  # type: ignore[attr-defined]
 
 
+def print_file(path: str) -> None:
+    """In tệp bằng phần mềm mặc định của nó, ra máy in mặc định."""
+    need_windows()
+    os.startfile(path, "print")  # type: ignore[attr-defined]
+
+
+def start(command: List[str], folder: Optional[str] = None, window: bool = False) -> None:
+    """Mở một chương trình rồi để nó tự chạy. `window`: chương trình dòng lệnh cần cửa sổ riêng."""
+    need_windows()
+    subprocess.Popen(command, cwd=folder, creationflags=0x10 if window else 0, close_fds=True)
+
+
+def run(command: List[str], timeout: float = 20) -> Tuple[int, str]:
+    """Chạy một lệnh không hiện cửa sổ. Trả về mã thoát và chữ lệnh in ra."""
+    done = subprocess.run(command, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    raw = done.stdout + done.stderr
+    try:
+        return done.returncode, raw.decode("utf-8")
+    except UnicodeDecodeError:  # lệnh cũ của Windows in theo bảng mã của máy
+        return done.returncode, raw.decode("oem" if sys.platform == "win32" else "latin-1", "replace")
+
+
 def shortcuts() -> List[Tuple[str, str]]:
     """Các app trong Start Menu: (tên, thứ để mở)."""
     need_windows()
@@ -600,3 +622,118 @@ def clipboard_secret() -> bool:
     user32 = ctypes.windll.user32
     return any(user32.IsClipboardFormatAvailable(user32.RegisterClipboardFormatW(name))
                for name in ("ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore"))
+
+
+SECRET_FORMATS = {"ExcludeClipboardContentFromMonitorProcessing": b"\0\0\0\0", "CanIncludeInClipboardHistory": b"\0\0\0\0", "CanUploadToCloudClipboard": b"\0\0\0\0"}
+
+
+def write_secret(text: str) -> None:
+    """Chép mật khẩu, kèm dấu hiệu để Windows và phần mềm khác không ghi vào lịch sử clipboard hay đẩy lên mạng."""
+    from ctypes import wintypes
+
+    need_windows()
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32  # type: ignore[attr-defined]
+    kernel32.GlobalAlloc.restype = kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    kernel32.GlobalLock.argtypes = kernel32.GlobalUnlock.argtypes = kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
+    user32.SetClipboardData.argtypes, user32.SetClipboardData.restype = [wintypes.UINT, ctypes.c_void_p], ctypes.c_void_p
+
+    def put(kind: int, data: bytes) -> bool:
+        block = kernel32.GlobalAlloc(2, len(data))
+        ctypes.memmove(kernel32.GlobalLock(block), data, len(data))
+        kernel32.GlobalUnlock(block)
+        if user32.SetClipboardData(kind, block):
+            return True  # từ đây Windows giữ vùng nhớ này
+        kernel32.GlobalFree(block)
+        return False
+    for _ in range(10):  # phần mềm khác có thể đang giữ clipboard
+        if user32.OpenClipboard(None):
+            break
+        time.sleep(0.05)
+    else:
+        raise OSError("Không ghi được vào clipboard lúc này.")
+    try:
+        user32.EmptyClipboard()
+        marked = all([put(user32.RegisterClipboardFormatW(name), data) for name, data in SECRET_FORMATS.items()])
+        if not marked or not put(13, text.encode("utf-16-le") + b"\0\0"):
+            user32.EmptyClipboard()
+            raise OSError("Không ghi được vào clipboard lúc này.")
+    finally:
+        user32.CloseClipboard()
+
+
+def cursor_color() -> Tuple[int, int, int]:
+    """Màu đỏ, lục, lam của điểm ảnh dưới con trỏ chuột."""
+    from ctypes import wintypes
+
+    need_windows()
+    user32, gdi32, at = ctypes.windll.user32, ctypes.windll.gdi32, wintypes.POINT()  # type: ignore[attr-defined]
+    user32.GetDC.restype = wintypes.HDC
+    user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+    gdi32.GetPixel.argtypes, gdi32.GetPixel.restype = [wintypes.HDC, ctypes.c_int, ctypes.c_int], wintypes.DWORD
+    user32.GetCursorPos(ctypes.byref(at))
+    screen = user32.GetDC(None)
+    try:
+        color = gdi32.GetPixel(screen, at.x, at.y)
+    finally:
+        user32.ReleaseDC(None, screen)
+    if color == 0xFFFFFFFF:
+        raise OSError("Không đọc được màu ở chỗ này.")
+    return color & 255, color >> 8 & 255, color >> 16 & 255
+
+
+class Awake(threading.Thread):
+    """Giữ màn hình sáng. Windows gắn yêu cầu này với luồng đã xin, luồng kết thúc thì màn hình tắt lại như thường."""
+
+    def __init__(self, seconds: float) -> None:
+        super().__init__(daemon=True)
+        self.seconds, self.done = seconds, threading.Event()
+
+    def begin(self) -> None:
+        need_windows()
+        self.start()
+
+    def run(self) -> None:
+        ask = ctypes.windll.kernel32.SetThreadExecutionState  # type: ignore[attr-defined]
+        ask.argtypes = [ctypes.c_uint]
+        ask(0x80000003)  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+        self.done.wait(self.seconds)
+        ask(0x80000000)
+
+
+def desktop_icons(show: bool) -> bool:
+    """Hiện hoặc ẩn biểu tượng ngoài màn hình nền. Trả về trạng thái trước đó."""
+    from ctypes import wintypes
+
+    user32 = _user32()
+    user32.FindWindowExW.argtypes, user32.FindWindowExW.restype = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR], wintypes.HWND
+    user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    view, parent = None, None
+    for kind in ("Progman", "WorkerW"):  # hình nền động làm khung biểu tượng chuyển sang một cửa sổ WorkerW
+        parent = user32.FindWindowExW(None, None, kind, None)
+        while parent and not view:
+            view = user32.FindWindowExW(parent, None, "SHELLDLL_DefView", None)
+            parent = user32.FindWindowExW(None, parent, kind, None)
+        if view:
+            break
+    icons = user32.FindWindowExW(view, None, "SysListView32", None) if view else None
+    if not icons:
+        raise OSError("Không tìm thấy lớp biểu tượng ngoài màn hình nền.")
+    before = bool(user32.IsWindowVisible(icons))
+    if before != show:
+        user32.SendMessageW(view, 0x111, 0x7402, 0)  # đúng lệnh của mục "Hiện biểu tượng màn hình nền"
+    return before
+
+
+def color_filter() -> Tuple[bool, bool]:
+    """Bộ lọc màu của Windows: (đang bật, phím tắt Win+Ctrl+C dùng được để bật kiểu thang xám)."""
+    need_windows()
+    import winreg
+
+    def value(name: str, default: int) -> int:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\ColorFiltering") as key:  # type: ignore[attr-defined]
+                return int(winreg.QueryValueEx(key, name)[0])  # type: ignore[attr-defined]
+        except OSError:
+            return default
+    return bool(value("Active", 0)), bool(value("HotkeyEnabled", 0)) and value("FilterType", 0) == 0

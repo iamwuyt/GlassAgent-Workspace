@@ -70,6 +70,34 @@ def explorer() -> Tuple[Path, List[Path]]:
     return Path(found[0]["folder"]), [Path(p) for p in found[0]["items"] if p and os.path.exists(p)]
 
 
+def natural(path: Path) -> List[object]:
+    """Thứ tự người dùng mong đợi: "trang 2" đứng trước "trang 10"."""
+    return [(0, int(part), "") if part.isdecimal() else (1, 0, part) for part in re.split(r"([0-9]+)", path.name.lower()) if part]
+
+
+def pick(kinds: Iterable[str], what: str) -> List[Path]:
+    """Các tệp đúng loại đang chọn trong File Explorer; chưa chọn gì thì lấy cả thư mục đang mở."""
+    folder, chosen = explorer()
+    if len(chosen) == 1 and chosen[0].is_dir():
+        folder, chosen = chosen[0], []
+    found = [p for p in chosen or _files(folder) if p.is_file() and p.suffix.lower() in kinds]
+    if not found:
+        raise LocalError(f"Không thấy {what} nào " + ("trong các mục đang chọn." if chosen else f"trong \"{folder}\"."))
+    return sorted(found, key=natural)
+
+
+def pick_one(kinds: Iterable[str], what: str) -> Path:
+    found = pick(kinds, what)
+    if len(found) > 1:
+        raise LocalError(f"Đang có {len(found)} {what}. Bạn bấm chọn đúng một tệp trong File Explorer rồi ra lệnh lại nhé.")
+    return found[0]
+
+
+def discard(*paths: Path) -> None:
+    for path in paths:
+        path.unlink(missing_ok=True)
+
+
 def _system(folder: Path) -> bool:
     """Thư mục của Windows và phần mềm: không đổi tên hàng loạt ở đây."""
     roots = [os.environ.get(k) for k in ("SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "APPDATA", "LOCALAPPDATA")]
