@@ -89,6 +89,10 @@ async def fake_transcribe(_llm: Any, wav: bytes, _client: Any = None) -> Dict[st
     return {"text": "Mở lịch hôm nay", "provider": "groq"}
 
 
+# Hàm gọi API thật, cho bài kiểm thử nào tự giả lập ở tầng HTTP.
+REAL = {name: getattr(llm_providers, name) for name in ("fetch_provider_models_detailed", "_call_single_key", "_stream_single_key")}
+
+
 def install() -> None:
     llm_providers.fetch_provider_models_detailed = fake_fetch_models
     llm_providers._call_single_key = fake_call_single_key

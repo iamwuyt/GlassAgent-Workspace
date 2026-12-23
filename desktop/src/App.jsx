@@ -38,7 +38,7 @@ import {
 } from 'lucide-react';
 import { api, buildMediaUrl, createAgentSocket } from './services/api';
 import WaterCanvas from './components/WaterCanvas';
-import ThemeBackdrop from './components/ThemeBackdrop';
+import ThemeBackdrop, { CLASSIC_VIDEO } from './components/ThemeBackdrop';
 import { initGlassMotion } from './utils/glassMotion';
 import { effectiveMaterial } from './utils/system';
 import Lumi from './lumi/Lumi';
@@ -59,9 +59,6 @@ import AtMentionMenu from './components/AtMentionMenu';
 import MarkdownView from './components/MarkdownView';
 import CanvasPanel from './components/CanvasPanel';
 import { ImageGalleryDrawer, ImageLightbox } from './components/ImageGalleryDrawer';
-
-const BG_VIDEO_URL =
-  'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260826_124724_bc041163-d651-425f-aea3-2acc1efc2c96.mp4';
 
 const TIME_PRESETS = [
   { label: '5 phút', sec: 300 },
@@ -1629,7 +1626,7 @@ export default function App() {
     chatMode === 'chat' && chatSearch && { label: 'Tìm kiếm', icon: Globe, title: 'Đang bật Tìm kiếm, bấm để tắt', onClick: () => setChatSearch(false) },
     chatMode === 'chat' && chatThinking && { label: 'Suy nghĩ', icon: Brain, title: 'Đang bật Suy nghĩ, bấm để tắt', onClick: () => setChatThinking(false) },
     chatMode === 'agent' && { label: TIME_PRESETS[timePresetIdx]?.label || '5 phút', icon: Clock, title: 'Agent dừng sau thời gian này, bấm để đổi', onClick: handleCycleTime },
-    chatMode === 'agent' && { label: isFullAuto ? 'Tự động' : 'Xin duyệt', warn: isFullAuto, icon: Shield, title: isFullAuto ? 'Agent tự làm, không hỏi. Bấm để đổi' : 'Agent hỏi trước mỗi bước. Bấm để đổi', onClick: handleToggleAutonomy },
+    chatMode === 'agent' && { label: isFullAuto ? 'Tự động' : 'Xin duyệt', warn: isFullAuto, icon: Shield, title: isFullAuto ? `Agent tự làm, ${config?.settings?.orange_ask === false ? 'không hỏi' : 'chỉ hỏi trước khi gửi, đăng, xóa, đặt mua hoặc chạy lệnh'}. Bấm để đổi` : 'Agent hỏi trước mỗi bước. Bấm để đổi', onClick: handleToggleAutonomy },
     chatMode === 'image_gen' && { label: imageAspect, icon: Sparkles, title: 'Tỉ lệ ảnh, bấm để đổi', onClick: handleCycleAspect },
   ].filter(Boolean);
 
@@ -1706,7 +1703,7 @@ export default function App() {
   return (
     <div className={`stage glass-mat-${isLumi ? 'lumi' : glassMaterial} ${isLumi ? `lumi-${lumi.look} ${lumi.lightInk ? 'lumi-ink-dark' : 'lumi-ink-light'} ${lumi.wallpaper.light ? 'lumi-wp-light' : 'lumi-wp-dark'}` : ''} theme-pack-${themePack} theme-mode-${chatMode} ${glassPrismaticRim ? 'prismatic-on' : ''} ${themeSwitching ? 'theme-switching' : ''} ${pillTransition === 'to-pill' ? 'stage-to-pill' : ''} ${pillTransition === 'stage-enter' ? 'stage-from-pill' : ''}`}>
       {isLumi ? (
-        <LumiBackdrop wallpaper={lumi.wallpaper} mediaUrls={themeMediaUrls} fallbackVideo={BG_VIDEO_URL} />
+        <LumiBackdrop wallpaper={lumi.wallpaper} mediaUrls={themeMediaUrls} fallbackVideo={CLASSIC_VIDEO} />
       ) : themePack === 'studio_trio' ? (
         <ThemeBackdrop
           themePack={themePack}
@@ -1720,7 +1717,7 @@ export default function App() {
             <video
               ref={classicVidRef}
               className="stage-video"
-              src={themeMediaUrls.classic || BG_VIDEO_URL}
+              src={themeMediaUrls.classic || CLASSIC_VIDEO}
               muted
               loop
               playsInline
@@ -2115,7 +2112,7 @@ export default function App() {
                         <button className="mini-btn peach" onClick={() => handleApprovalDecision('allow_once')}>
                           Cho phép lần này
                         </button>
-                        {pendingApproval.action?.type !== 'run_command' && pendingApproval.action?.type !== 'delete_file' && (
+                        {pendingApproval.can_always !== false && (
                           <button className="mini-btn" onClick={() => handleApprovalDecision('allow_always')}>
                             Luôn luôn cho phép
                           </button>

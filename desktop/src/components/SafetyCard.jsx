@@ -3,8 +3,8 @@ import { ShieldAlert } from 'lucide-react';
 
 const TIERS = [
   ['#34d399', 'Xanh', 'Đọc, tìm kiếm và cuộn trang thì Lumi tự làm.'],
-  ['#fb923c', 'Cam', 'Gửi, đăng, sửa và xóa thì hỏi bạn trước, khi đang để Xin duyệt.'],
-  ['#f87171', 'Đỏ', 'Chuyển tiền, OTP, mật khẩu và số thẻ thì luôn khóa. Lumi dừng lại để bạn tự làm, kể cả khi chạy Tự động.'],
+  ['#fb923c', 'Cam', 'Gửi, đăng, xóa, đặt mua và chạy lệnh thì luôn hỏi bạn trước, kể cả khi chạy Tự động.'],
+  ['#f87171', 'Đỏ', 'Chuyển tiền, thanh toán, OTP, mật khẩu và số thẻ thì luôn khóa. Lumi dừng lại để bạn tự làm, kể cả khi chạy Tự động.'],
 ];
 
 const STOPS = [
@@ -29,6 +29,10 @@ export default function SafetyCard({ settings, onChange }) {
           <span><b>{name}.</b> {text}</span>
         </div>
       ))}
+      <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, fontSize: 13 }}>
+        <span>Hỏi trước việc Tầng Cam<span style={muted}>Tắt đi thì khi chạy Tự động, Lumi tự gửi, đăng, xóa, đặt mua và chạy lệnh mà không hỏi.</span></span>
+        <input type="checkbox" data-testid="orange-ask" checked={settings.orange_ask ?? true} onChange={(e) => onChange({ orange_ask: e.target.checked })} />
+      </label>
       <div style={{ fontWeight: 600, fontSize: 13, marginTop: 6 }}>Smart Stop: Lumi tự tạm dừng khi</div>
       {STOPS.map(([key, name, text, preset]) => (
         <label key={key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, fontSize: 13 }}>

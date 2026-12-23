@@ -287,6 +287,7 @@ class SettingsBody(BaseModel):
     smart_stop_battery: Optional[bool] = None
     smart_stop_network: Optional[bool] = None
     smart_stop_captcha: Optional[bool] = None
+    orange_ask: Optional[bool] = None
     smart_stop_target: Optional[bool] = None
     computer_use_priority: Optional[str] = None
     app_mode: Optional[str] = None

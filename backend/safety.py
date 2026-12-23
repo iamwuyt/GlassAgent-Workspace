@@ -1,4 +1,4 @@
-"""Tầng Đỏ và Smart Stop: việc Lumi không được tự làm và lúc Lumi phải tự dừng.
+"""Tầng Đỏ, Tầng Cam và Smart Stop: việc Lumi không được tự làm, việc phải hỏi trước và lúc Lumi phải tự dừng.
 
 Cùng ý với bản Android (agent/RiskGuard.kt, agent/SmartStopMonitor.kt). Khác một chỗ: trên PC chữ "pin" đứng cạnh
 chữ khác thường là cục pin ("Pin dự phòng") nên chỉ tính khi rõ là mã PIN.
@@ -14,8 +14,16 @@ from urllib.parse import urlsplit
 
 RED_WORDS = (
     "otp", "mat khau", "password", "xac nhan thanh toan", "chuyen tien", "cvv",
-    "the tin dung", "so the", "thanh toan ngay",
+    "the tin dung", "so the", "thanh toan", "pay now",
 )
+# Mục chỉ để xem, mở ra không mất tiền.
+_PAYMENT_INFO = re.compile(r"\b(?:lich su|trang thai|huong dan|chinh sach|bien lai) (?:giao dich )?thanh toan\b")
+# Tầng Cam: so khớp khi còn dấu để không nhầm "đang" với "đăng". Cùng danh sách với RiskGuard.kt.
+ORANGE_WORDS = (
+    "gửi", "đăng", "xóa", "xoá", "đăng bài", "chia sẻ", "gửi email", "đặt hàng", "đặt đơn", "đặt xe", "mua ngay",
+    "place order", "post", "send", "delete", "publish", "share", "remove", "submit", "tweet",
+)
+ORANGE_ACTIONS = {"delete_file", "run_command"}
 BANKS = (
     "vietcombank", "vcb", "techcombank", "mbbank", "vpbank", "bidv", "agribank", "momo", "zalopay", "viettelmoney",
     "shinhan", "vietinbank", "sacombank", "hdbank", "tpbank", "paypal", "acb", "vnpay", "napas",
@@ -82,10 +90,23 @@ def red_reason(action: Dict[str, Any], *, label: str = "", field: str = "", url:
     bank = bank_of(urlsplit(url).hostname or "") or bank_of(window)
     if bank:
         return f"trang hoặc ứng dụng tiền bạc ({bank})"
-    flat = normalize(label)
+    flat = _PAYMENT_INFO.sub(" ", normalize(label))
     if _PIN_CODE.search(flat) or any(_has(flat, w) for w in RED_WORDS):
         return f"“{label.strip()[:60]}”"
     return ""
+
+
+def needs_approval(action: Dict[str, Any], *, label: str = "") -> bool:
+    """Thao tác thuộc Tầng Cam: gửi, đăng, xóa, đặt mua hoặc chạy lệnh. `label` là chữ trên nút hoặc ô sắp chạm."""
+    atype = action.get("type")
+    if atype in ORANGE_ACTIONS:
+        return True
+    if atype == "mcp_call":  # tên công cụ dạng delete_file, sendEmail
+        label = re.sub(r"(?<=[a-z])(?=[A-Z])|[_\W]+", " ", str(action.get("tool") or ""))
+    elif atype not in TOUCH:
+        return False
+    low = unicodedata.normalize("NFC", label.lower())
+    return any(_has(low, w) for w in ORANGE_WORDS)
 
 
 def is_captcha(text: str, title: str = "") -> bool:
