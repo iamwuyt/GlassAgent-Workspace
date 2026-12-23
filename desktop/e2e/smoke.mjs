@@ -731,7 +731,7 @@ try {
     await page.keyboard.up('Control');
     await page.waitForFunction(() => document.querySelector('textarea').value === 'Mở lịch hôm nay');
 
-    // Bắt đầu trò chuyện: Lumi giữa màn hình bay vào ô nhập chứ không biến mất rồi hiện lại.
+    // Bắt đầu trò chuyện: Lumi giữa màn hình bay vào vòng quanh nút gửi chứ không biến mất rồi hiện lại.
     const flight = page.evaluate(() => new Promise((resolve) => {
       const path = [];
       const t0 = performance.now();

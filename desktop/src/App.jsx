@@ -34,7 +34,7 @@ import {
 import { api, buildMediaUrl, createAgentSocket } from './services/api';
 import { initGlassMotion } from './utils/glassMotion';
 import Lumi from './lumi/Lumi';
-import { LumiInInput } from './lumi/LumiFly';
+import { LumiRing } from './lumi/LumiFly';
 import SendButton from './lumi/SendButton';
 import { LumiBackdrop, LumiDock, LumiHome, LumiModeMenu, LumiPlusMenu } from './lumi/LumiParts';
 import Intro, { nextIntro } from './lumi/Intro';
@@ -80,7 +80,7 @@ function formatDuration(sec) {
   return `${m}m ${r}s`;
 }
 
-const LUMI_HINT = 'Hỏi Lumi bất cứ điều gì...';
+const LUMI_HINT = 'Hỏi hoặc giao việc PC...';
 
 /** Câu chào kế tiếp, luôn khác câu đang hiện: mỗi khung giờ có 7 hoặc 8 câu nên bước 1 đến 6 không quay về chỗ cũ. */
 const nextGreeting = (seed) => seed + 1 + Math.floor(Math.random() * 6);
@@ -1692,6 +1692,7 @@ export default function App() {
   );
   const sendButton = (
     <SendButton
+      ring={<LumiRing size={44} light={lumi.lightInk} mood={lumiMood} chatting={hasMessages} />}
       running={isRunning}
       onSend={handleSend}
       onState={(state) => {
@@ -2011,6 +2012,10 @@ export default function App() {
                   {attached}
                 </div>
               )}
+              <div className="lumi-hold">
+                <span>Nhấn giữ ↑ để nói · Hoặc giữ Ctrl + phím cách</span>
+                {phones.length > 0 && <span title={`Đang nối ${phones.map((p) => p.device_name).join(', ')}`}>{phones[0].latency_ms ? `LAN ${phones[0].latency_ms} ms` : 'LAN'}</span>}
+              </div>
               <div
                 className={`card no-drag ${chatMode === 'chat' ? 'mode-chat' : 'mode-agent'} ${dragOverCard ? 'is-drag-over' : ''}`}
                 onPointerMove={handleComposerMove}
@@ -2034,7 +2039,6 @@ export default function App() {
                   onHover={setAtIndex}
                   onSelect={handleSelectAtItem}
                 />
-                {hasMessages && <LumiInInput size={36} light={lumi.lightInk} mood={lumiMood} />}
                 <LumiPlusMenu groups={lumiPlusGroups} />
                 {attachInput}
                 {refImageInput}

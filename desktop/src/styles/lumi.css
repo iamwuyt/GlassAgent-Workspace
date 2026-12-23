@@ -166,11 +166,11 @@
 
 /* ---------- Ô nhập ---------- */
 .theme-pack-lumi .chat-stage,
-.theme-pack-lumi main.hero.has-messages .chat-stage { width: min(100%, 760px); }
+.theme-pack-lumi main.hero.has-messages .chat-stage { width: min(100%, 760px); gap: 0; }
 .theme-pack-lumi .card.card {
   width: 100%; overflow: visible;
-  flex-direction: row; align-items: flex-end; gap: 8px; min-height: 50px;
-  padding: 8px 9px 8px 10px; border-radius: 25px;
+  flex-direction: row; align-items: flex-end; gap: 0; min-height: 54px;
+  padding: 4px 12px 4px 14px; border-radius: 27px;
   background: var(--pill) !important; border: 1px solid var(--chip-line);
   box-shadow: 0 8px 22px rgba(15, 23, 42, 0.08);
   backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
@@ -184,27 +184,33 @@
 .theme-pack-lumi .card > * { z-index: auto; }
 .theme-pack-lumi .card:focus-within { border-color: rgba(249, 115, 22, 0.55); box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.12), 0 8px 22px rgba(15, 23, 42, 0.08); }
 .theme-pack-lumi .ph-input {
-  flex: 1; width: auto; min-width: 0; height: 32px; max-height: 160px; field-sizing: content;
+  flex: 1; width: auto; min-width: 0; height: 32px; margin: 6px 8px 6px 0; max-height: 160px; field-sizing: content;
   padding: 6px 2px; font-size: 14px; line-height: 20px; color: var(--t1);
 }
-.theme-pack-lumi .ph-input::placeholder { color: #94a3b8; }
+.theme-pack-lumi .ph-input::placeholder { color: var(--t1); opacity: 0.8; }
 .lumi-plus {
-  width: 28px; height: 28px; margin: 2px 0; border-radius: 50%; display: grid; place-items: center;
-  color: var(--t2); background: var(--chip); cursor: pointer; transition: background 0.16s ease, transform 0.2s ease;
+  width: 21px; height: 32px; margin: 6px 0; display: grid; place-items: center start;
+  color: var(--t1); opacity: 0.8; background: none; cursor: pointer; transition: opacity 0.16s ease;
 }
-.lumi-plus:hover, .lumi-plus.open { background: rgb(var(--ink, 255 255 255) / 0.08); color: var(--t1); }
+.lumi-plus:hover, .lumi-plus.open { opacity: 1; }
 .lumi-plus.open svg { transform: rotate(45deg); }
 .lumi-plus svg { transition: transform 0.2s ease; }
-.lumi-in-input { margin: -2px -2px -2px -4px; flex-shrink: 0; }
+.lumi-hold {
+  display: flex; justify-content: space-between; gap: 12px; width: 100%; padding: 0 14px 7px;
+  font-size: 11.5px; line-height: 16px; color: var(--on-wp); opacity: 0.72; white-space: nowrap;
+}
+.lumi-hold span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.lumi-ring { position: absolute; inset: 0; }
 .lumi-fly { position: fixed; z-index: 60; pointer-events: none; }
 .lumi-pop-in { animation: lumiPopIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
 @keyframes lumiPopIn { from { opacity: 0; transform: scale(0.7); } to { opacity: 1; transform: none; } }
 .theme-pack-lumi .send-btn {
-  width: 32px; height: 32px; margin: 0; color: var(--on-accent);
-  background: var(--accent); box-shadow: none;
+  position: relative; width: 44px; height: 44px; margin: 0;
+  color: var(--t1); background: none; box-shadow: none;
 }
-.theme-pack-lumi .send-btn:hover { background: var(--accent-hover); filter: none; }
-.theme-pack-lumi .send-btn.stopping { background: #e11d48; box-shadow: none; }
+.theme-pack-lumi .send-btn > svg, .theme-pack-lumi .send-btn:hover > svg { position: relative; transform: none; }
+.theme-pack-lumi .send-btn:hover { background: none; filter: none; }
+.theme-pack-lumi .send-btn.stopping { color: #e11d48; background: none; box-shadow: none; }
 .lumi-over { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; padding: 0 12px 8px; }
 .lumi-over > button {
   display: inline-flex; align-items: center; gap: 5px;
@@ -658,7 +664,6 @@
 @media (prefers-reduced-motion: reduce) { .lumi-mini, .lumi-mini-step { animation: none; } }
 
 /* ---- Giữ nút gửi để nói ---- */
-.stage .send-btn.listening { position: relative; }
 .stage .send-btn.listening::after { content: ''; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 2px #F97316; animation: lumi-voice-ring 1.2s ease-out infinite; }
 .stage .send-btn.writing { opacity: .6; }
 @keyframes lumi-voice-ring { to { transform: scale(1.9); opacity: 0; } }

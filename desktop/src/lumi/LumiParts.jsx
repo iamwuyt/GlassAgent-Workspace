@@ -83,7 +83,7 @@ export function LumiPlusMenu({ groups }) {
   return (
     <div className="lumi-pop-anchor" ref={ref}>
       <button type="button" className={`lumi-plus ${open ? 'open' : ''}`} aria-haspopup="menu" aria-expanded={open} aria-label="Thêm" title="Thêm công cụ" onClick={() => setOpen((v) => !v)} data-testid="lumi-plus">
-        <Plus size={18} />
+        <Plus size={14} strokeWidth={1.7} />
       </button>
       {open && (
         <div className="lumi-pop up" role="menu">
