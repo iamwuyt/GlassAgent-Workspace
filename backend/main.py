@@ -21,6 +21,9 @@ from pydantic import BaseModel
 
 from agent_engine import AgentEngine
 from run_pool import RunPool
+from local_actions import registry as local_registry
+from local_actions.runner import LocalRunner
+from local_actions.timers import TimerCenter
 from computer_use import capture_screen_base64
 from folder_agent import export_result_file, inspect_folder
 from config_store import ConfigStore
@@ -44,11 +47,24 @@ _NO_WINDOW: Dict[str, Any] = {"creationflags": 0x08000000} if os.name == "nt" el
 store = ConfigStore()
 llm = MultiProviderLLM(store)
 mcp_manager = MCPManager()
-engine = RunPool(lambda: AgentEngine(store, llm, mcp_manager))
 active_sockets: Set[WebSocket] = set()
 scheduler: Optional[AgentScheduler] = None
 mobile_bridge: Optional[MobileBridge] = None
 
+
+async def broadcast(payload: Dict[str, Any]) -> None:
+    dead: List[WebSocket] = []
+    for ws in list(active_sockets):
+        try:
+            await ws.send_json(payload)
+        except Exception:
+            dead.append(ws)
+    for ws in dead:
+        active_sockets.discard(ws)
+
+
+timers = TimerCenter(store.data_dir / "timers.json", broadcast)
+engine = RunPool(lambda: AgentEngine(store, llm, mcp_manager), LocalRunner(store, timers))
 
 THEME_MEDIA_MANIFEST: Dict[str, Dict[str, str]] = {
     "classic": {
@@ -138,6 +154,7 @@ async def lifespan(_app: FastAPI):
     global scheduler, _media_cache_task
     scheduler = AgentScheduler(store, engine, broadcast)
     scheduler.start()
+    timers.start()
     _media_cache_task = asyncio.create_task(_cache_theme_media_bg())
     global mobile_bridge
     mobile_bridge = MobileBridge(
@@ -162,6 +179,7 @@ async def lifespan(_app: FastAPI):
         _media_cache_task.cancel()
     if scheduler:
         await scheduler.stop()
+    await timers.stop()
     await engine.stop("Backend đang tắt.")
     await mcp_manager.shutdown_all()
 
@@ -224,17 +242,6 @@ async def verify_local_auth(request: Request, call_next):
     return await call_next(request)
 
 
-async def broadcast(payload: Dict[str, Any]) -> None:
-    dead: List[WebSocket] = []
-    for ws in list(active_sockets):
-        try:
-            await ws.send_json(payload)
-        except Exception:
-            dead.append(ws)
-    for ws in dead:
-        active_sockets.discard(ws)
-
-
 class AddKeyBody(BaseModel):
     provider: str
     label: str = ""
@@ -294,6 +301,9 @@ class SettingsBody(BaseModel):
     lumi_wallpaper: Optional[str] = None
     lumi_wallpaper_auto: Optional[str] = None
     lumi_eyes: Optional[str] = None
+    lumi_saver: Optional[bool] = None
+    home_address: Optional[str] = None
+    work_address: Optional[str] = None
     notify_done: Optional[bool] = None
     glass_opacity: Optional[int] = None
     glass_blur: Optional[int] = None
@@ -787,6 +797,23 @@ async def run_schedule_now(schedule_id: str) -> Dict[str, Any]:
     return {"ok": True, "schedules": store.list_schedules()}
 
 
+@app.get("/api/local-actions")
+async def list_local_actions() -> Dict[str, Any]:
+    """Các tác vụ PC tự làm tại máy, không tốn token AI."""
+    return {"actions": local_registry.catalog(), "chips": local_registry.RULES["chips"][local_registry.PLATFORM]}
+
+
+@app.delete("/api/timers/{timer_id}")
+async def cancel_timer(timer_id: str) -> Dict[str, Any]:
+    """Bỏ một hẹn giờ hoặc tắt chuông của nó. `stopwatch` là đồng hồ bấm giờ."""
+    if timer_id == "stopwatch":
+        timers.stop_stopwatch()
+    else:
+        timers.cancel(item_id=timer_id)
+    await timers.flush()
+    return {"ok": True, "timers": timers.state()}
+
+
 @app.post("/api/code/run")
 async def run_code_snippet(body: CodeRunBody) -> Dict[str, Any]:
     lang = (body.language or "python").strip().lower()
@@ -1051,13 +1078,14 @@ async def resume_agent(session_id: Optional[str] = None) -> Dict[str, Any]:
 
 async def _start_agent_from_mobile(prompt: str, on_status: Optional[StatusFn] = None) -> Dict[str, Any]:
     """Lệnh giọng nói từ điện thoại -> chạy Agent trên PC trong một phiên mới."""
-    if engine.busy_reason(None):
+    if engine.busy_reason(None) and not engine.local_match(prompt):
         return {"ok": False, "reason": "Agent trên PC đang bận"}
     session = store.create_session("Lệnh giọng nói từ điện thoại")
     emit = _report_run(session["id"], on_status) if on_status else broadcast
     if on_status:
         await on_status("running", "")
-    await engine.start_run(session_id=session["id"], user_prompt=prompt, emit=emit)
+    if not await engine.start_run(session_id=session["id"], user_prompt=prompt, emit=emit):
+        return {"ok": False, "reason": "Agent trên PC đang bận"}
     return {"ok": True, "session_id": session["id"]}
 
 
@@ -1390,7 +1418,7 @@ async def ws_agent(websocket: WebSocket) -> None:
     await websocket.accept()
     active_sockets.add(websocket)
     try:
-        await websocket.send_json({"type": "state_sync", "state": engine.get_state()})
+        await websocket.send_json({"type": "state_sync", "state": engine.get_state(), "timers": timers.state()})
         while True:
             data = await websocket.receive_json()
             msg_type = data.get("type")

@@ -8,13 +8,16 @@ from __future__ import annotations
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from agent_engine import AgentEngine
+from local_actions.router import Match
+from local_actions.runner import LocalRunner
 
 EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
 MAX_PARALLEL = 4
 
 
 class RunPool:
-    def __init__(self, new_engine: Callable[[], AgentEngine]) -> None:
+    def __init__(self, new_engine: Callable[[], AgentEngine], local: Optional[LocalRunner] = None) -> None:
+        self._local = local
         self._new_engine = new_engine
         self._runs: Dict[str, AgentEngine] = {}
         self._modes: Dict[str, str] = {}
@@ -58,7 +61,17 @@ class RunPool:
         return {**main.get_state(), "runs": runs}
 
     # ---------- chạy ----------
+    def local_match(self, user_prompt: str, chat_mode: str = "agent", **options: Any) -> Optional[Match]:
+        """Câu lệnh làm được ngay tại máy, không cần AI. Có tệp hay thư mục đính kèm thì luôn để AI đọc."""
+        if not self._local or chat_mode not in ("agent", "chat") or options.get("attachment") or options.get("folder_path"):
+            return None
+        return self._local.match(user_prompt)
+
     async def start_run(self, session_id: str, user_prompt: str, emit: EmitFn, chat_mode: str = "agent", **options: Any) -> bool:
+        # Việc tại máy không giữ chuột, bàn phím nên chạy được cả khi Agent đang bận ở phiên khác.
+        found = None if session_id in self._active() else self.local_match(user_prompt, chat_mode, **options)
+        if found and await self._local.run(found, session_id, user_prompt, emit, chat_mode):
+            return True
         reason = self.busy_reason(session_id, chat_mode)
         if reason:
             await emit({"type": "error", "busy": True, "session_id": session_id, "message": reason})

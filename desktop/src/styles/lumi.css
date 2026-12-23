@@ -139,6 +139,30 @@
 }
 .lumi-suggest button:hover { border-color: var(--accent); }
 .lumi-suggest button:active { transform: scale(0.98); }
+/* Việc làm ngay tại máy: viền đứt để phân biệt với gợi ý chỉ điền ô nhập. */
+.lumi-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.lumi-chips button {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 5px 11px; border-radius: 999px; font-size: 12px; line-height: 16px; cursor: pointer;
+  color: var(--t1); background: transparent; border: 1px dashed var(--chip-line);
+  transition: border-color 0.16s ease, transform 0.12s ease;
+}
+.lumi-chips button svg { color: var(--accent); }
+.lumi-chips button:hover { border-color: var(--accent); }
+.lumi-chips button:active { transform: scale(0.98); }
+
+.lumi-timers { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-bottom: 8px; }
+.lumi-timers > div {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  padding: 4px 6px 4px 10px; border-radius: 999px; font-size: 12px; line-height: 18px;
+  color: var(--t1); background: var(--pill); border: 1px solid var(--chip-line);
+}
+.lumi-timers span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
+.lumi-timers b { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+.lumi-timers button { display: inline-flex; padding: 3px 5px; border: 0; border-radius: 999px; font-size: 12px; line-height: 14px; color: inherit; background: transparent; cursor: pointer; }
+.lumi-timers button:hover { background: var(--chip); }
+.lumi-timers .ringing { border-color: var(--accent); }
+.lumi-timers .ringing button { padding: 3px 9px; color: #fff; background: #d4470c; white-space: nowrap; }
 
 /* ---------- Ô nhập ---------- */
 .theme-pack-lumi .chat-stage,

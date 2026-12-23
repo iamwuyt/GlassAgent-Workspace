@@ -12,3 +12,4 @@ psutil>=6.0.0
 pypdf>=4.0.0
 qrcode>=7.4
 cryptography>=42.0
+tzdata>=2024.1; sys_platform == "win32"
