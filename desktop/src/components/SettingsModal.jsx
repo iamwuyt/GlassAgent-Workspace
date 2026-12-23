@@ -85,13 +85,13 @@ function pickDefaultModel(roleKey, models) {
   if (roleKey === 'image_gen') return list.find(isImage) || list[0] || '';
   const textModels = list.filter((m) => !isImage(m) && !isNonChat(m));
   if (roleKey === 'vision') {
-    return textModels.find((m) => /flash|pro|4o|4\.1|claude|vision|scout|maverick|pixtral|gemini/.test(low(m))) || textModels[0] || list[0] || '';
+    return textModels.find((m) => /flash|pro|4o|4\.1|claude|vision|scout|maverick|qwen3\.8|pixtral|gemini/.test(low(m))) || textModels[0] || list[0] || '';
   }
   if (roleKey === 'coder') {
-    return textModels.find((m) => /coder|codestral|sonnet|4\.1|pro|flash|70b/.test(low(m))) || textModels[0] || list[0] || '';
+    return textModels.find((m) => /coder|codestral|sonnet|4\.1|pro|flash|gpt-oss-120b|70b/.test(low(m))) || textModels[0] || list[0] || '';
   }
   return (
-    textModels.find((m) => /gemini-2\.5-flash$|llama-3\.3-70b|gpt-4o-mini|claude-sonnet|mistral-small|deepseek-chat/.test(low(m))) ||
+    textModels.find((m) => /gemini-2\.5-flash$|gpt-oss-120b|gpt-4o-mini|claude-sonnet|mistral-small|deepseek-flash/.test(low(m))) ||
     textModels[0] ||
     list[0] ||
     ''
@@ -161,7 +161,7 @@ export default function SettingsModal({
     if (!models.includes(testModel)) {
       const preferred =
         (savedTested && models.includes(savedTested) ? savedTested : '') ||
-        models.find((m) => /gemini-3\.5-flash$|gemini-3\.5-flash-lite$|gemini-flash-latest$|gemini-2\.5-flash$|llama-3\.3-70b|gpt-4o-mini|claude-3-5-sonnet|claude-sonnet/i.test(m)) ||
+        models.find((m) => /gemini-3\.5-flash$|gemini-3\.5-flash-lite$|gemini-flash-latest$|gemini-2\.5-flash$|gpt-oss-120b|gpt-4o-mini|claude-sonnet/i.test(m)) ||
         models[0];
       setTestModel(preferred);
     }
@@ -910,7 +910,7 @@ export default function SettingsModal({
                 title: 'Agent Điều phối (Tự chủ · Lập kế hoạch · MCP)',
                 hint: 'Dùng cho chế độ Agent tự động điều khiển trình duyệt và gọi công cụ MCP. Gợi ý: Groq hoặc Gemini Flash để phản hồi nhanh.',
                 icon: <Cpu size={15} color="#38bdf8" />,
-                fallback: { provider: 'groq', model: 'llama-3.3-70b-versatile' },
+                fallback: { provider: 'groq', model: 'openai/gpt-oss-120b' },
               },
               {
                 key: 'vision',

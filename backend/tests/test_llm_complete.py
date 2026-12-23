@@ -17,7 +17,7 @@ class Store:
                 "groq": {"keys": [key_entry("q1")], "cached_models": []},
             },
             "model_roles": {
-                "coordinator": {"provider": "groq", "model": "llama-3.3-70b-versatile"},
+                "coordinator": {"provider": "groq", "model": "openai/gpt-oss-120b"},
                 "chat": {"provider": "gemini", "model": "gemini-2.5-flash"},
                 "vision": {"provider": "gemini", "model": "gemini-2.5-pro"},
             },
@@ -57,7 +57,7 @@ def test_chat_goes_to_coordinator_key_in_key_mode():
     llm = MultiProviderLLM(Store())
     text, meta = run(llm.complete("chat", "Bạn là trợ lý.", "xin chào"))
     assert meta["key_id"] == "q1" and meta["key_role"] == "coordinator"
-    assert meta["model"] == "llama-3.3-70b-versatile"  # model dự phòng của Groq vì vai chat đang chọn Gemini
+    assert meta["model"] == "openai/gpt-oss-120b"  # model dự phòng của Groq vì vai chat đang chọn Gemini
     assert "xin chào" in text
     assert len(fake_llm.CALLS) == 1
 

@@ -29,9 +29,21 @@ def _atomic_write_json(path: Path, payload: Any) -> None:
 DEPRECATED_MODEL_MAP: Dict[tuple, str] = {
     ("groq", "qwen-qwq-32b"): "openai/gpt-oss-120b",
     ("groq", "deepseek-r1-distill-llama-70b"): "openai/gpt-oss-120b",
-    ("groq", "gemma2-9b-it"): "llama-3.1-8b-instant",
-    ("groq", "llama3-70b-8192"): "llama-3.3-70b-versatile",
-    ("groq", "llama3-8b-8192"): "llama-3.1-8b-instant",
+    ("groq", "gemma2-9b-it"): "openai/gpt-oss-20b",
+    ("groq", "llama3-70b-8192"): "openai/gpt-oss-120b",
+    ("groq", "llama3-8b-8192"): "openai/gpt-oss-20b",
+    ("groq", "llama-3.3-70b-versatile"): "openai/gpt-oss-120b",
+    ("groq", "llama-3.1-8b-instant"): "openai/gpt-oss-20b",
+    ("groq", "meta-llama/llama-4-scout-17b-16e-instruct"): "qwen/qwen3.8-27b",
+    ("anthropic", "claude-3-5-haiku-20241022"): "claude-haiku-5-5",
+    ("anthropic", "claude-3-5-haiku-latest"): "claude-haiku-5-5",
+    ("anthropic", "claude-sonnet-4-20250514"): "claude-sonnet-5-6",
+    ("anthropic", "claude-sonnet-4-0"): "claude-sonnet-5-6",
+    ("anthropic", "claude-sonnet-4-5"): "claude-sonnet-5-6",
+    ("anthropic", "claude-opus-4-1"): "claude-opus-5-6",
+    ("deepseek", "deepseek-chat"): "deepseek-flash",
+    ("deepseek", "deepseek-reasoner"): "deepseek-flash",
+    ("gemini", "gemini-2.0-flash"): "gemini-2.5-flash",
     ("gemini", "gemini-2.0-flash-exp-image-generation"): "gemini-2.5-flash-image",
     ("gemini", "gemini-2.0-flash-preview-image-generation"): "gemini-2.5-flash-image",
     ("gemini", "gemini-2.5-flash-image-preview"): "gemini-2.5-flash-image",
@@ -48,36 +60,32 @@ DEFAULT_CONFIG: Dict[str, Any] = {
                 "gemini-2.5-flash",
                 "gemini-2.5-flash-image",
                 "imagen-4.0-generate-001",
-                "gemini-2.0-flash",
             ],
             "free_models": [
                 "gemini-2.5-flash",
-                "gemini-2.0-flash",
             ],
         },
         "groq": {
             "label": "Groq",
             "keys": [],
             "cached_models": [
-                "llama-3.3-70b-versatile",
-                "llama-3.1-8b-instant",
-                "meta-llama/llama-4-scout-17b-16e-instruct",
                 "openai/gpt-oss-120b",
+                "openai/gpt-oss-20b",
+                "qwen/qwen3.8-27b",
             ],
             "free_models": [
-                "llama-3.3-70b-versatile",
-                "llama-3.1-8b-instant",
-                "meta-llama/llama-4-scout-17b-16e-instruct",
                 "openai/gpt-oss-120b",
+                "openai/gpt-oss-20b",
+                "qwen/qwen3.8-27b",
             ],
         },
         "anthropic": {
             "label": "Anthropic Claude",
             "keys": [],
             "cached_models": [
-                "claude-sonnet-4-5",
-                "claude-haiku-4-5",
-                "claude-sonnet-4-20250514",
+                "claude-sonnet-5-6",
+                "claude-haiku-5-5",
+                "claude-opus-5-6",
             ],
         },
         "openai": {
@@ -95,8 +103,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "label": "DeepSeek",
             "keys": [],
             "cached_models": [
-                "deepseek-chat",
-                "deepseek-reasoner",
+                "deepseek-flash",
+                "deepseek-v4-pro",
             ],
         },
         "mistral": {
@@ -181,7 +189,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "model_roles": {
         "chat": {
             "provider": "groq",
-            "model": "llama-3.3-70b-versatile",
+            "model": "openai/gpt-oss-120b",
         },
         "search": {
             "provider": "gemini",
@@ -197,7 +205,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         },
         "coordinator": {
             "provider": "groq",
-            "model": "llama-3.3-70b-versatile",
+            "model": "openai/gpt-oss-120b",
         },
         "vision": {
             "provider": "gemini",
@@ -211,6 +219,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "settings": {
         "default_time_limit_sec": 300,
         "autonomy_mode": "approve_each",  # "approve_each" | "full_auto"
+        # Tầng Cam (gửi, đăng, xóa, đặt mua, chạy lệnh): hỏi trước cả khi đang để Tự động
+        "orange_ask": True,
         "auto_pause_on_quota": True,
         "auto_rotate_until_done": True,
         "auto_minimize_to_pill": True,
@@ -319,6 +329,10 @@ class ConfigStore:
         for prov, pdata in (cfg.get("providers") or {}).items():
             if not isinstance(pdata, dict):
                 continue
+            tested = DEPRECATED_MODEL_MAP.get((prov, pdata.get("tested_model")))
+            if tested:
+                pdata["tested_model"] = tested
+                changed = True
             for field in ("cached_models", "free_models"):
                 lst = pdata.get(field)
                 if isinstance(lst, list):
@@ -331,6 +345,12 @@ class ConfigStore:
                         pdata[field] = new_lst
                         changed = True
         settings = cfg.get("settings") or {}
+        for slot in settings.get("subagents") or []:
+            if isinstance(slot, dict):
+                renamed = DEPRECATED_MODEL_MAP.get((str(slot.get("key") or "").split(":")[0], slot.get("model")))
+                if renamed:
+                    slot["model"] = renamed
+                    changed = True
         if settings.get("autonomy_mode") not in ("full_auto", "approve_each"):
             settings["autonomy_mode"] = "approve_each"
             changed = True
