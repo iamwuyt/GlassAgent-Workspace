@@ -5,7 +5,7 @@ import Lumi from './Lumi';
 const FLY_MS = 560;
 let home = null; // khung của Lumi giữa màn hình ngay trước khi màn hình chính nhường chỗ cho cuộc trò chuyện
 
-/** Gắn `ref` trả về vào Lumi giữa màn hình để Lumi trong ô nhập biết phải bay từ đâu tới. */
+/** Gắn `ref` trả về vào Lumi giữa màn hình để vòng quanh nút gửi biết Lumi phải bay từ đâu tới. */
 export function useLumiHome() {
   const ref = useRef(null);
   useLayoutEffect(() => {
@@ -20,18 +20,19 @@ export function useLumiHome() {
 
 const middle = (r) => [r.left + r.width / 2, r.top + r.height / 2];
 
-/** Lumi trong ô nhập. Lúc bắt đầu trò chuyện, Lumi lớn giữa màn hình bay xuống và thu nhỏ dần vào đúng chỗ này. */
-export function LumiInInput({ size, light, mood }) {
+/** Vòng Lumi quanh nút gửi. `chatting` vừa bật thì Lumi lớn giữa màn hình bay xuống và thu nhỏ dần vào đúng chỗ này. */
+export function LumiRing({ size, light, mood, chatting }) {
   const slot = useRef(null);
   const ghost = useRef(null);
   const [from, setFrom] = useState(null);
 
   useLayoutEffect(() => {
+    if (!chatting) return;
     const start = home;
     home = null;
     if (!start || performance.now() - start.at > 200 || window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return;
     setFrom(start.box);
-  }, []);
+  }, [chatting]);
 
   useEffect(() => {
     if (!from) return undefined;
@@ -54,8 +55,8 @@ export function LumiInInput({ size, light, mood }) {
   }, [from, size]);
 
   return (
-    <span ref={slot} className="lumi-in-input">
-      <Lumi size={size} light={light} mood={mood} style={{ width: size, height: size, visibility: from ? 'hidden' : 'visible' }} />
+    <span ref={slot} className="lumi-ring">
+      <Lumi size={size} light={light} mood={mood} eyes={0} style={{ width: size, height: size, visibility: from ? 'hidden' : 'visible' }} />
       {from && createPortal(
         <div ref={ghost} className="lumi-fly" data-testid="lumi-fly" style={{ left: from.left, top: from.top }} aria-hidden="true">
           <Lumi size={from.width} light={light} mood={mood} symbols={false} />
