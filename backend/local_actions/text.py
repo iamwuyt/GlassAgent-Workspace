@@ -1,9 +1,12 @@
 """Sửa đoạn chữ vừa copy. Android (LocalText.kt) và iPhone (LocalText.swift) dùng cùng quy tắc, đối chiếu bằng local_phrases.json."""
 from __future__ import annotations
 
+import base64
+import json
 import re
 import unicodedata
-from typing import Dict, List
+from typing import Dict, List, Optional, Tuple
+from urllib.parse import quote, unquote
 
 URL = re.compile(r"https?://[^\s<>\"']+", re.I)
 TRACKERS = {
@@ -95,3 +98,106 @@ def suggest(text: str) -> List[List[str]]:
             chips.append(["Xóa dòng trống", "xóa dòng trống"])
         chips += [["Bỏ định dạng", "bỏ định dạng"], ["Đếm từ", "đếm từ"]]
     return chips[:4]
+
+
+# ---------- dòng ----------
+ALPHABET = "aăâbcdđeêfghijklmnoôơpqrstuưvwxyz"
+TONES = "\u0300\u0309\u0303\u0301\u0323"  # huyền, hỏi, ngã, sắc, nặng
+
+
+def _order(line: str) -> Tuple[List[int], List[int]]:
+    """Khóa xếp theo bảng chữ cái tiếng Việt: so chữ trước, giống nhau hết mới so dấu."""
+    letters, tones = [], []
+    for c in unicodedata.normalize("NFC", line.strip().lower()):
+        parts = unicodedata.normalize("NFD", c)
+        tone = next((TONES.index(p) + 1 for p in parts if p in TONES), 0)
+        base = unicodedata.normalize("NFC", "".join(p for p in parts if p not in TONES))
+        at = ALPHABET.find(base)
+        letters.append(1000 + at if at >= 0 else ord(base[0]) if ord(base[0]) < 1000 else 2000 + ord(base[0]))
+        tones.append(tone)
+    return letters, tones
+
+
+def _lines(text: str) -> List[str]:
+    return re.split("\r\n|\r|\n", text)
+
+
+def sort_lines(text: str, down: bool = False) -> str:
+    return "\n".join(sorted((line for line in _lines(text) if line.strip()), key=_order, reverse=down))
+
+
+def unique_lines(text: str) -> str:
+    """Giữ lần gặp đầu tiên của mỗi dòng; dòng trống để nguyên."""
+    seen, out = set(), []
+    for line in _lines(text):
+        key = line.strip()
+        if key and key in seen:
+            continue
+        seen.add(key)
+        out.append(line)
+    return "\n".join(out)
+
+
+# ---------- mã ----------
+def _json(text: str, pretty_print: bool) -> str:
+    """Xếp lại khoảng trắng của JSON, giữ nguyên thứ tự khóa và cách viết số. ValueError nếu không phải JSON."""
+    text = text.strip().removeprefix("\ufeff")
+    json.loads(text)
+    out, depth = [], 0
+    tokens = re.findall(r'"(?:[^"\\]|\\.)*"|[\[\]{},:]|[^\s\[\]{},:"]+', text)
+    for i, token in enumerate(tokens):
+        after = tokens[i + 1] if i + 1 < len(tokens) else ""
+        if not pretty_print:
+            out.append(token)
+        elif token in "[{" and after not in ("]", "}"):
+            depth += 1
+            out.append(token + "\n" + "  " * depth)
+        elif token in "]}" and tokens[i - 1] not in ("[", "{"):
+            depth -= 1
+            out.append("\n" + "  " * depth + token)
+        else:
+            out.append(token + {",": "\n" + "  " * depth, ":": " "}.get(token, ""))
+    return "".join(out)
+
+
+def pretty_json(text: str) -> str:
+    return _json(text, True)
+
+
+def small_json(text: str) -> str:
+    return _json(text, False)
+
+
+def small_css(text: str) -> str:
+    """Bỏ chú thích và khoảng trắng thừa, không đụng tới chữ trong dấu nháy."""
+    out = []
+    for part in re.split(r"(\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*')", re.sub(r"/\*.*?\*/", "", text, flags=re.S)):
+        if part[:1] not in ("'", '"'):
+            part = re.sub(r"\s*([{};,>])\s*", r"\1", re.sub(r"\s+", " ", part))
+            part = re.sub(r":\s+", ":", part).replace(";}", "}")
+        out.append(part)
+    return "".join(out).strip()
+
+
+def to_base64(text: str) -> str:
+    return base64.b64encode(text.encode()).decode()
+
+
+def from_base64(text: str) -> str:
+    """ValueError nếu không phải Base64 của một đoạn chữ."""
+    packed = re.sub(r"\s", "", text).translate(str.maketrans("-_", "+/")).rstrip("=")
+    return base64.b64decode(packed + "=" * (-len(packed) % 4), validate=True).decode("utf-8")
+
+
+def to_url(text: str) -> str:
+    return quote(text, safe="-_.~")
+
+
+def from_url(text: str) -> str:
+    return unquote(text.replace("+", " "), errors="strict")
+
+
+def unix_seconds(text: str) -> Optional[float]:
+    """Mốc Unix trong đoạn chữ, nhận cả giây lẫn mili giây."""
+    m = re.fullmatch(r"\s*([0-9]{9,10}|[0-9]{12,13})(?:\.[0-9]+)?\s*", text)
+    return None if not m else int(m[1]) / (1000 if len(m[1]) > 10 else 1)

@@ -17,6 +17,7 @@ from . import calc, clock
 
 RULES: Dict[str, Any] = json.loads((Path(__file__).with_name("rules.json")).read_text(encoding="utf-8"))
 MAX_LENGTH = 120
+ASKABLE = ("167", "168")  # "việc hôm nay thế nào" là câu hỏi, không phải việc cần ghi
 
 # "khoá" và "khóa" là một chữ, chỉ khác cách đặt dấu.
 _TONES = {
@@ -65,6 +66,7 @@ def _shared(plain: bool) -> Dict[str, Pattern[str]]:
         "repeat": _compile("(?:^| )" + RULES["repeat"] + "(?: |$)", plain),
         "text_tail": _compile(RULES["text_tail"], plain),
         "not_app": _compile("(?:^| )" + RULES["not_app"] + "(?: |$)", plain),
+        "asks": _compile(RULES["asks"], plain),
         **{f"other_{k}": _compile("(?:^| )" + v + "(?: |$)", plain) for k, v in RULES["other"].items()},
     }
 
@@ -80,10 +82,13 @@ def _rules(platform: str, plain: bool) -> List[Tuple[Dict[str, Any], Dict[str, A
 
 def match(text: str, platform: str = "pc") -> Optional[Match]:
     """Tác vụ tại máy khớp với câu này, hoặc None để chuyển cho AI."""
-    link = re.fullmatch(RULES["url"], unicodedata.normalize("NFC", text).strip(), re.IGNORECASE)
-    if link:  # xét trước khi bỏ dấu câu, vì đường dẫn có dấu ? và dấu chấm
-        opener = next(a for a in RULES["actions"] if a["id"] == "59")
-        return Match("59", opener["name"], opener["tier"], "url", {"url": link[1]})
+    raw = unicodedata.normalize("NFC", text).strip()  # đường dẫn có dấu ? và dấu chấm nên xét trước khi bỏ dấu câu
+    link = re.fullmatch(RULES["url"], raw, re.IGNORECASE)
+    if link:
+        return _fixed("59", "url", {"url": link[1]})
+    site = _site(raw.rstrip("?!. "))
+    if site:
+        return _fixed("138", "", {"site": site})
     if len(text) > MAX_LENGTH or "\n" in text.strip():
         return None
     said = clean(text)
@@ -99,6 +104,20 @@ def match(text: str, platform: str = "pc") -> Optional[Match]:
             return None
         said = shorter
     return None
+
+
+def _fixed(action_id: str, op: str, args: Dict[str, str]) -> Match:
+    found = next(a for a in RULES["actions"] if a["id"] == action_id)
+    return Match(action_id, found["name"], found["tier"], op, args)
+
+
+def _site(raw: str) -> str:
+    """Tên miền trong câu "kiểm tra trang a.vn có sống không", chuỗi rỗng nếu câu nói việc khác."""
+    if len(raw) > MAX_LENGTH:
+        return ""
+    plain = calc.fold(raw) == raw.lower()
+    found = (_compile(rule, plain).fullmatch(raw) for rule in RULES["site"])
+    return next((m[1].lower() for m in found if m and re.search(r"\.[a-z]{2,}(?:/|$)", m[1].lower())), "")
 
 
 def _match(said: str, platform: str, plain: bool, shared: Dict[str, Pattern[str]]) -> Optional[Match]:
@@ -142,8 +161,31 @@ def _args(action: str, op: str, g: Dict[str, str], shared: Dict[str, Pattern[str
         if n is None or n > 100:
             return None
         out["n"] = calc.plain(n)
-    if "px" in g:
-        out["px"] = g["px"]
+    for key in ("px", "stamp"):
+        if key in g:
+            out[key] = g[key]
+    for key in ("first", "last", "port", "work", "rest"):
+        if key in g:
+            whole = calc.number(g[key])
+            if whole is None or whole != int(whole) or not 1 <= whole <= 65535:
+                return None
+            out[key] = str(int(whole))
+    for key in ("cut", "end"):
+        if key in g:
+            mark = clock.mark(g[key])
+            if mark is None:
+                return None
+            out[key] = calc.plain(mark)
+    if "vnd" in g:
+        money = calc.money(g["vnd"])
+        if money is None:
+            return None
+        out["vnd"] = str(money)
+    if "spot" in g:
+        spot = _lookup(g["spot"], RULES["spots"])
+        if not spot:
+            return None
+        out["spot"] = spot[0]
     if "a" in g:
         seconds = clock.duration(g)
         if seconds is None:
@@ -158,7 +200,7 @@ def _args(action: str, op: str, g: Dict[str, str], shared: Dict[str, Pattern[str
         if action == "283" and shared["repeat"].search(g["text"]):
             return None
         out["text"] = shared["text_tail"].sub("", g["text"]).strip()
-        if not out["text"]:
+        if not out["text"] or action in ASKABLE and shared["asks"].fullmatch(out["text"]):
             return None
     if "place" in g:
         zone = _lookup(g["place"], RULES["zones"])

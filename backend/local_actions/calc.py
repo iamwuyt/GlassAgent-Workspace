@@ -66,6 +66,20 @@ def written(text: str) -> Optional[float]:
     return float(text)
 
 
+MONEY = re.compile(r"([0-9][0-9.,]*) ?(nghin|ngan|trieu|tr|ty|ti|k|cu)?(?: ?([0-9]{1,3}))?(?: ?(?:dong|d|vnd))?")
+
+
+def money(text: str) -> Optional[int]:
+    """Số tiền: "35k", "1 triệu 2", "2tr500", "85.000đ"."""
+    m = MONEY.fullmatch(fold(text).strip())
+    amount = written(m[1].rstrip(".,")) if m else None
+    if not m or amount is None or m[3] and not m[2]:
+        return None
+    scale = {None: 1, "nghin": 1e3, "ngan": 1e3, "k": 1e3, "ty": 1e9, "ti": 1e9}.get(m[2], 1e6)
+    total = amount * scale + (int(m[3]) * scale / 10 ** len(m[3]) if m[3] else 0)
+    return round(total) if 1 <= total <= MAX_VALUE else None
+
+
 WORDS = (
     ("phan tram", "%"), ("cong", "+"), ("tru", "-"), ("nhan", "*"), ("chia", "/"), ("mu", "^"), ("cua", "*"),
     ("trieu", "M"), ("nghin", "N"), ("ngan", "N"), ("ty", "T"), ("ti", "T"), ("k", "N"), ("x", "*"), ("×", "*"), ("÷", "/"), (":", "/"),

@@ -20,7 +20,7 @@ from run_pool import RunPool
 
 DATA = json.loads((Path(__file__).with_name("local_phrases.json")).read_text(encoding="utf-8"))
 PLATFORMS = ("pc", "android", "ios")
-FIRST_HUNDRED = [f"{n:02d}" for n in range(1, 101)]
+WRITTEN = [f"{n:02d}" for n in range(1, 201)]
 
 
 # ---------- nhận câu ----------
@@ -45,7 +45,8 @@ def test_enough_sentences_on_every_platform():
 
 def test_a_command_for_another_device_is_not_done_here():
     assert router.match("tắt tiếng điện thoại", "pc") is None
-    assert router.match("tắt tiếng máy tính", "android") is None
+    assert router.match("tắt tiếng máy tính", "android").id == "182"  # nhờ máy tính làm qua LAN
+    assert router.match("chụp ảnh màn hình laptop", "android").id != "09"
     assert router.match("bật đèn pin", "pc") is None  # máy tính không có đèn pin
 
 
@@ -84,11 +85,11 @@ def test_every_chip_runs_without_ai():
 def test_registry_is_complete():
     ids = [a["id"] for a in router.RULES["actions"]]
     assert len(ids) == len(set(ids))
-    assert set(FIRST_HUNDRED) <= set(ids)
+    assert set(WRITTEN) <= set(ids)
     assert {a["id"] for a in registry.catalog("pc")} == set(registry.HANDLERS)
     tiers = {a["id"]: a["tier"] for a in router.RULES["actions"]}
     assert set(tiers.values()) <= {"green", "orange"}
-    assert {i for i, t in tiers.items() if t == "orange"} == {"19", "22", "23", "27", "28", "79", "84", "86"}
+    assert {i for i, t in tiers.items() if t == "orange"} == {"19", "22", "23", "27", "28", "79", "84", "86", "109", "139", "184"}
     # Việc Cam nào cũng phải nói rõ sắp làm gì trước khi hỏi.
     assert set(registry.PLANS) == {a["id"] for a in registry.catalog("pc") if a["tier"] == "orange"}
 
@@ -100,12 +101,19 @@ def test_every_action_is_covered_by_a_sentence():
 
 
 def _owners(text, platform):
-    """Mọi tác vụ có luật khớp câu này, không tính "mở ứng dụng" vì đó là luật vét cuối bảng."""
+    """Mọi tác vụ nhận câu này, không tính "mở ứng dụng" vì đó là luật vét cuối bảng."""
     said = router.clean(text)
     plain = calc.fold(said) == said.lower()
     shared = router._shared(plain)
     while True:
-        found = {action["id"] for action, _rule, pattern in router._rules(platform, plain) if pattern.fullmatch(said)} - {"171"}
+        elsewhere = shared[f"other_{platform}"].search(said)  # câu nhắc máy khác chỉ việc liên máy mới nhận
+        found = set()
+        for action, rule, pattern in router._rules(platform, plain):
+            m = pattern.fullmatch(said)
+            if m and action["id"] != "171" and (action.get("lan") or not elsewhere):
+                groups = {k: v for k, v in m.groupdict().items() if v}
+                if router._args(action["id"], rule.get("op", ""), groups, shared) is not None:
+                    found.add(action["id"])
         shorter = shared["after"].sub("", shared["before"].sub("", said))
         if found or shorter == said:
             return found
