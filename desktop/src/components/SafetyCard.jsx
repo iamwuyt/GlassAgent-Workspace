@@ -8,6 +8,7 @@ const TIERS = [
 ];
 
 const STOPS = [
+  ['smart_stop_mouse', 'Bạn di chuột', 'Khi Lumi đang điều khiển máy. Chuột đứng yên 6 giây là tự làm tiếp.', true],
   ['smart_stop_battery', 'Pin dưới 20%', 'Cắm sạc là tự làm tiếp.', true],
   ['smart_stop_network', 'Mất mạng', 'Có mạng lại là tự làm tiếp.', true],
   ['smart_stop_captcha', 'Gặp Captcha hoặc bước xác minh', 'Chờ bạn tự xác minh.', true],

@@ -765,7 +765,9 @@ class MobileBridge:
             except Exception:
                 ts = 0
             if ts > 0:
-                client.latency_ms = max(1, int(time.time() * 1000) - ts)
+                before, client.latency_ms = client.latency_ms, max(1, int(time.time() * 1000) - ts)
+                if before is None or abs(before - client.latency_ms) >= 5:  # số nhích vài ms thì không cần báo lại
+                    await self._emit_status()
                 self.hub.on_pong(client, ts)
         elif msg_type == "clipboard_sync":
             if p.get("source", "android") == "pc":

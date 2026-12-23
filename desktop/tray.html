@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <title>GlassAgent</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; }
+      html, body { height: 100%; overflow: hidden; background: transparent; user-select: none; }
+      body { --ink: 15 23 42; font: 12.5px/1.4 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; color: rgb(var(--ink)); }
+      body.dark { --ink: 248 250 252; }
+      main { height: 100%; padding: 14px; display: flex; flex-direction: column; gap: 10px; border-radius: 12px; background: #fff; border: 1px solid rgb(var(--ink) / 0.12); }
+      .dark main { background: #0d111a; }
+      /* Windows 11 có kính mờ Acrylic phía sau thì chỉ phủ một lớp mỏng cho chữ dễ đọc. */
+      .acrylic main { background: rgba(255, 255, 255, 0.72); border-color: transparent; }
+      .dark.acrylic main { background: rgba(13, 17, 26, 0.62); }
+      header { display: flex; align-items: center; gap: 12px; }
+      canvas { width: 64px; height: 64px; margin: -4px; flex-shrink: 0; }
+      h1 { font-size: 14px; font-weight: 600; }
+      header div { min-width: 0; }
+      header p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: rgb(var(--ink) / 0.72); }
+      #lan { color: #047857; }
+      .dark #lan { color: #6ee7b7; }
+      nav { margin-top: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+      button { height: 34px; border: 1px solid rgb(var(--ink) / 0.12); border-radius: 10px; font: inherit; font-weight: 600; color: inherit; background: rgb(var(--ink) / 0.06); cursor: pointer; }
+      button:hover:not(:disabled) { background: rgb(var(--ink) / 0.12); }
+      button:disabled { opacity: 0.42; cursor: default; }
+      button:focus-visible { outline: 2px solid #f97316; outline-offset: 1px; }
+      button.main { color: #fff; background: #d4470c; border-color: transparent; }
+      button.main:hover { background: #b93d09; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <canvas width="128" height="128" aria-hidden="true"></canvas>
+        <div><h1 id="name">GlassAgent</h1><p id="text" role="status"></p><p id="lan"></p></div>
+      </header>
+      <nav>
+        <button type="button" class="main" data-act="open">Mở GlassAgent</button>
+        <button type="button" id="pause" data-act="pause">Tạm dừng</button>
+        <button type="button" id="stop" data-act="stop">Dừng ngay</button>
+        <button type="button" data-act="quit">Thoát</button>
+      </nav>
+    </main>
+    <script type="module" src="/src/tray.js"></script>
+  </body>
+</html>

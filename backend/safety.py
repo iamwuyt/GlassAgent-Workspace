@@ -117,6 +117,21 @@ def offline() -> bool:
     return True
 
 
+def idle_seconds() -> float:
+    """Số giây kể từ lần cuối có ai chạm chuột hoặc bàn phím (chỉ Windows, nơi khác coi như đã lâu)."""
+    if sys.platform != "win32":
+        return 3600.0
+    import ctypes
+
+    class LastInput(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_uint), ("tick", ctypes.c_uint)]
+
+    info = LastInput(ctypes.sizeof(LastInput), 0)
+    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+        return 3600.0
+    return ((ctypes.windll.kernel32.GetTickCount() - info.tick) & 0xFFFFFFFF) / 1000.0
+
+
 def front_window() -> str:
     """Tiêu đề cửa sổ đang ở trên cùng (chỉ Windows)."""
     if sys.platform != "win32":

@@ -1,9 +1,11 @@
 """Tầng Đỏ khóa cứng kể cả khi chạy tự động; Smart Stop tự dừng đúng lúc và tự chạy tiếp khi hết lý do."""
 import asyncio
+import time
 
 import pytest
 
 import agent_engine
+import computer_use
 import run_log
 import safety
 from test_agent_reliability import DONE, engine, script  # noqa: F401
@@ -165,3 +167,67 @@ def test_step_target_asks_before_doing_more(engine):
     engine.store.config["settings"]["smart_stop_target"] = False
     events, _, done, _ = play(engine, [*steps, DONE])
     assert len(done) == 2 and not [e for e in events if e.get("guard")]
+
+
+def test_agent_yields_when_the_user_moves_the_mouse(engine, monkeypatch):
+    """Người dùng di chuột: dừng, chờ chuột đứng yên, rồi nhìn lại màn hình chứ không bấm theo tọa độ cũ."""
+    here, idle = [(0, 0)], [0.0]
+    clicks = []
+
+    class Mouse:
+        @staticmethod
+        def position():
+            return here[0]
+
+    def act(action, _cancel=None):
+        clicks.append(action["x"])
+        here[0] = (action["x"], 0)
+        return "ok"
+
+    monkeypatch.setattr(computer_use, "pyautogui", Mouse)
+    monkeypatch.setattr(agent_engine, "execute_action", act)
+    monkeypatch.setattr(agent_engine, "capture_screen_base64", lambda: ("", 100, 100))
+    monkeypatch.setattr(safety, "idle_seconds", lambda: idle[0])
+    engine.store.config["settings"]["step_delay_ms"] = 0
+
+    events, seen = [], []
+    replies = iter([
+        {"action": {"type": "click", "x": 10, "y": 1}},
+        {"action": {"type": "click", "x": 50, "y": 1}},  # chuột bị di trong lúc AI nghĩ, thao tác này phải bỏ
+        {"action": {"type": "click", "x": 60, "y": 1}},
+        {"done": True, "final_answer": "xong"},
+    ])
+
+    async def ask(**kw):
+        seen.append(kw["user_prompt"])
+        reply = next(replies)
+        if len(seen) == 2:
+            here[0] = (400, 300)
+        return {"data": reply, "meta": {"provider": "x", "model": "y"}}
+    engine._ask_json = ask
+
+    async def emit(evt):
+        events.append(evt)
+        if evt.get("guard"):
+            asyncio.get_running_loop().call_later(0.12, idle.__setitem__, 0, 60.0)
+
+    async def main():
+        sid = engine.store.create_session()["id"]
+        engine._deadline = time.time() + 60
+        return await asyncio.wait_for(engine._run_vision_loop(sid, "Bấm", [], "full_auto", [], emit), 10)
+    out = asyncio.run(main())
+    assert out["summary"] == "xong" and clicks == [10, 60]
+    assert [e["guard"]["title"] for e in events if e.get("guard")] == ["Bạn đang dùng chuột"]
+    assert "có thể khác trước" in seen[2]
+
+
+def test_small_jitter_and_button_presses_are_not_the_user(monkeypatch):
+    here = [(100, 100)]
+    monkeypatch.setattr(computer_use, "pyautogui", type("M", (), {"position": staticmethod(lambda: here[0])}))
+    computer_use.mark_pointer()
+    here[0] = (108, 95)
+    assert not computer_use.pointer_moved()
+    here[0] = (160, 95)
+    assert computer_use.pointer_moved()
+    computer_use.forget_pointer()
+    assert not computer_use.pointer_moved()

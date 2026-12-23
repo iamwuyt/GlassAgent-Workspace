@@ -30,44 +30,91 @@ export const LUMI_WALLPAPERS = [
 
 export const wallpaperOf = (id) => LUMI_WALLPAPERS.find((w) => w.id === id) || LUMI_WALLPAPERS[0];
 
-export function lumiSettings(settings = {}) {
-  const look = LUMI_LOOKS.some((l) => l.id === settings.lumi_look) ? settings.lumi_look : 'light';
-  const wallpaper = wallpaperOf(settings.lumi_wallpaper);
+/** Hình nền tự đổi theo khung giờ và theo chế độ làm việc (bảng theo chế độ giống bản Android). */
+const BY_TIME = { morning: 'peach', afternoon: 'blue', evening: 'sunset', night: 'lumen' };
+const BY_MODE = { chat: 'v_classic', image_gen: 'v_consentinel', agent: 'v_lumen', web_builder: 'v_equilibrium', code_studio: 'v_equilibrium' };
+
+export const WALLPAPER_AUTO = [
+  { id: 'off', name: 'Tự chọn', desc: 'Giữ nguyên hình bạn chọn' },
+  { id: 'time', name: 'Theo giờ', desc: 'Sáng, chiều, tối và đêm' },
+  { id: 'mode', name: 'Theo chế độ', desc: 'Mỗi chế độ một hình nền' },
+];
+
+export const LUMI_EYES = [
+  { id: 'auto', name: 'Tự động', desc: 'Theo nền sáng hoặc tối' },
+  { id: 'white', name: 'Trắng', desc: 'Luôn là mắt trắng' },
+  { id: 'black', name: 'Đen', desc: 'Luôn là mắt đen' },
+];
+
+const oneOf = (list, id) => (list.some((x) => x.id === id) ? id : list[0].id);
+
+export function lumiSettings(settings = {}, { slot = 'morning', mode = 'chat' } = {}) {
+  const look = oneOf(LUMI_LOOKS, settings.lumi_look);
+  const auto = oneOf(WALLPAPER_AUTO, settings.lumi_wallpaper_auto);
+  const wallpaper = wallpaperOf(auto === 'time' ? BY_TIME[slot] : auto === 'mode' ? BY_MODE[mode] : settings.lumi_wallpaper);
   // Kính lỏng để lộ hình nền nên chữ phải theo hình nền; hai màu còn lại có thẻ đặc.
   const lightInk = look === 'light' || (look === 'liquid' && wallpaper.light);
-  return { look, wallpaper, lightInk };
+  return { look, wallpaper, auto, lightInk, eyes: oneOf(LUMI_EYES, settings.lumi_eyes) };
 }
 
-const GREETINGS = {
+/** 30 câu chào, cùng danh sách với Android (data/Greetings.kt) và iPhone (GlassCore/Lumi.swift). */
+export const GREETINGS = {
   morning: [
-    (n) => `Chào buổi sáng${n}, hôm nay mình bắt đầu từ việc nào trước?`,
-    (n) => `Chào buổi sáng${n}, bắt đầu ngày mới thật gọn nhé`,
+    'Chào buổi sáng {name}, hôm nay mình bắt đầu từ việc nào trước?',
+    'Sáng nay {name} muốn ưu tiên việc gì trước?',
+    'Chào sáng tốt lành {name}, mọi công cụ đã sẵn sàng',
+    '{name} ơi, mở đầu buổi sáng thật mượt nào',
+    'Một buổi sáng tràn năng lượng cùng {name}',
+    'Chào {name}, sáng nay có kế hoạch gì mới không?',
+    'Khởi động nhẹ nhàng rồi vào việc thôi {name}',
+    'Chào buổi sáng {name}, bắt đầu ngày mới thật gọn nhé',
   ],
   afternoon: [
-    (n) => `Buổi chiều vui vẻ nhé${n}, Lumi luôn sẵn sàng khi bạn cần.`,
-    (n) => `Chào buổi chiều${n}, mình tiếp tục việc nào?`,
+    'Buổi chiều vui vẻ nhé {name}, Lumi luôn sẵn sàng khi bạn cần.',
+    'Chiều nay {name} cần mình phụ một tay việc gì?',
+    'Giữ nhịp thật tốt cho buổi chiều nhé {name}',
+    'Chào {name}, chiều nay tập trung hoàn thành mục tiêu nào?',
+    '{name} ơi, xử lý gọn nốt đầu việc chiều nay nhé',
+    'Một buổi chiều thật hiệu quả cùng {name}',
+    'Chào {name}, mọi ý tưởng chiều nay bắt đầu từ đây',
+    'Sẵn sàng tăng tốc buổi chiều cùng {name}',
   ],
   evening: [
-    (n) => `Chào buổi tối${n}, cần Lumi phụ việc gì không?`,
-    (n) => `Chào buổi tối${n}, làm nốt việc thật nhẹ nhàng nhé`,
+    'Chào buổi tối {name}, cần Lumi phụ việc gì không?',
+    'Tối nay {name} muốn tổng kết hay lên lịch cho ngày mai?',
+    'Chào {name}, một buổi tối thật thư thái và gọn việc',
+    '{name} ơi, để Lumi phụ bạn nốt phần việc tối nay nhé',
+    'Chào buổi tối {name}, mình đang lắng nghe bạn đây',
+    'Tối nay {name} có ý tưởng nào muốn thử nhanh không?',
+    'Khép lại ngày thật êm và hiệu quả nhé {name}',
   ],
   night: [
-    (n) => `Khuya rồi${n}, cần Lumi phụ nốt việc gì không?`,
-    (n) => `Đêm muộn rồi${n}, làm nhanh gọn rồi nghỉ ngơi nhé`,
+    'Khuya rồi {name}, cần Lumi phụ nốt việc gì không?',
+    'Chào {name}, không gian đêm yên tĩnh rất hợp lên ý tưởng',
+    '{name} ơi, việc lặp lại cứ giao Lumi chạy thay cho nhẹ',
+    'Đêm muộn rồi {name}, làm nhanh gọn rồi nghỉ ngơi nhé',
+    'Một phiên làm việc đêm thật êm cùng {name}',
+    'Chào {name}, cần ghi nhanh ý tưởng trước khi nghỉ không?',
+    'Luôn sẵn sàng đồng hành cùng {name} dù đã về khuya',
   ],
 };
 
 export const slotOf = (hour) => (hour >= 5 && hour < 12 ? 'morning' : hour >= 12 && hour < 18 ? 'afternoon' : hour >= 18 && hour < 22 ? 'evening' : 'night');
 
-export function useGreeting(name, seed) {
+export function greetingFor(slot, name, seed) {
+  const list = GREETINGS[slot];
+  const text = list[Math.abs(seed) % list.length].replaceAll('{name}', String(name || '').trim() || 'bạn');
+  return text[0].toUpperCase() + text.slice(1);
+}
+
+/** Khung giờ hiện tại, tự cập nhật khi đồng hồ sang khung khác. */
+export function useSlot() {
   const [slot, setSlot] = useState(() => slotOf(new Date().getHours()));
   useEffect(() => {
     const id = setInterval(() => setSlot(slotOf(new Date().getHours())), 60000);
     return () => clearInterval(id);
   }, []);
-  const list = GREETINGS[slot];
-  const clean = String(name || '').trim();
-  return list[Math.abs(seed) % list.length](clean ? ` ${clean}` : '');
+  return slot;
 }
 
 /** Gợi ý ở màn hình trống. Bấm vào chỉ điền ô nhập, chưa gửi, để còn sửa trước. */

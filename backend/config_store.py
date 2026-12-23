@@ -217,11 +217,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "kill_switch_hotkey": "Ctrl+Alt+K",
         "step_delay_ms": 500,
         "max_steps": 60,
-        # Smart Stop: Agent tự tạm dừng khi pin dưới 20%, mất mạng, gặp Captcha ; đủ số bước thì hỏi trước khi dừng hẳn
+        # Smart Stop: Agent tự tạm dừng khi pin dưới 20%, mất mạng, gặp Captcha; đủ số bước thì hỏi trước khi dừng hẳn
         "smart_stop_battery": True,
         "smart_stop_network": True,
         "smart_stop_captcha": True,
         "smart_stop_target": False,
+        "smart_stop_mouse": True,  # người dùng di chuột lúc Agent đang điều khiển máy thì nhường ngay
         "computer_use_priority": "pure_computer_use",
         "app_mode": "basic",
         "ai_profile": "thorough",
@@ -229,6 +230,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "theme_pack": "lumi",  # "lumi" | "classic" | "studio_trio"
         "lumi_look": "light",  # "light" | "liquid" | "dark"
         "lumi_wallpaper": "white",
+        "lumi_wallpaper_auto": "off",  # "off" | "time" (4 khung giờ) | "mode" (theo chế độ làm việc)
+        "lumi_eyes": "auto",  # "auto" | "white" | "black"
+        "notify_done": True,
         "glass_material": "video",
         "glass_opacity": 100,
         "glass_blur": 14,

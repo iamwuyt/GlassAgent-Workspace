@@ -14,7 +14,7 @@ const ctx = document.querySelector('canvas').getContext('2d');
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const paint = (now) => {
   const blink = still ? 0 : Math.max(0, 1 - Math.max(0, now - 420) / 160); // mở mắt ở mốc 420 ms
-  drawLumi(ctx, still ? 0 : now / 1000, { mood: 'happy', light: look === 'light', blink });
+  drawLumi(ctx, still ? 0 : now / 1000, { mood: 'happy', light: look === 'light', lid: [1 + blink * 0.14, 1 - blink * 0.92] });
   if (!still) requestAnimationFrame(paint);
 };
 requestAnimationFrame(paint);

@@ -3,7 +3,7 @@ import { PanelLeft, Plus, Trash2, Pin, Pencil, Search, Check, X } from 'lucide-r
 import appLogo from '../assets/logo-glass-agent.png';
 import { isLive, runBadge, sessionMode } from '../runs.mjs';
 
-const MODE_LABEL = { chat: 'Chat', agent: 'Agent', image_gen: 'Tạo ảnh', web_builder: 'Dựng Web', code_studio: 'Viết Code' };
+const MODE_LABEL = { chat: 'Chat', agent: 'Agent', image_gen: 'Tạo ảnh', web_builder: 'Code Web', code_studio: 'Viết Code' };
 const FILTERS = [
   ['all', 'Tất cả'],
   ['chat', 'Chat', ['chat']],

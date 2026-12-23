@@ -1,32 +1,23 @@
 import React, { useEffect, useRef } from 'react';
 import { drawLumi } from './drawLumi';
+import { LumiMotion } from './faces.mjs';
 
-const IDLE_CHAIN = ['happy', 'blink_calm', 'look_left', 'zen', 'sleepy', 'smile'];
 const NEAR_PX = 150;
-const CLOSE_MS = 95;
-const OPEN_MS = 155;
-const SLEEP_AFTER_MS = 5 * 60 * 1000;
 
 const reducedMotion = () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
 
-const speedOf = (mood, near) => {
-  if (mood === 'agent_timer' || mood === 'resume') return 1.45;
-  if (mood === 'voice') return 2;
-  if (mood === 'pause') return 0.14;
-  if (mood === 'sleep') return 0.35;
-  if (near || mood === 'think') return 1.02;
-  const h = new Date().getHours();
-  return h >= 22 || h < 5 ? 0.42 : 0.65;
-};
+let eyeColor = 'auto';
+/** Màu mắt dùng chung cho mọi Lumi trong app: auto theo nền, white hoặc black. */
+export const setLumiEyes = (value) => { eyeColor = value; };
 
 /**
- * Lumi. Không truyền `mood` thì Lumi tự đổi nét mặt khi rảnh; `follow` cho mắt nhìn theo chuột khi chuột ở gần.
- * Mỗi lần đổi nét mặt đều chớp mắt để hai nét không nhảy cóc.
+ * Lumi. Không truyền `mood` thì Lumi tự đi theo các chuỗi 30 nét mặt; `follow` cho mắt nhìn theo chuột khi chuột ở gần.
+ * Mỗi lần đổi nét đều chớp mắt và nảy nhẹ để hai nét không nhảy cóc.
  */
-export default function Lumi({ size = 126, mood = null, light = true, follow = false, symbols = true, eyes = 1, className = '', ...rest }) {
+export default function Lumi({ size = 126, mood = null, light = true, follow = false, symbols = true, eyes = 1, onSleep, className = '', ...rest }) {
   const canvasRef = useRef(null);
   const propsRef = useRef({});
-  propsRef.current = { mood, light, follow, symbols, eyes };
+  propsRef.current = { mood, light, follow, symbols, eyes, onSleep };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -40,34 +31,19 @@ export default function Lumi({ size = 126, mood = null, light = true, follow = f
     const gaze = [0, 0];
     const target = [0, 0];
     let near = false;
-    let shown = propsRef.current.mood || 'happy';
-    let pending = null;
-    let blinkAt = -Infinity;
-    let idleIdx = 0;
-    let nextIdle = performance.now() + 6500;
-    let lastActive = performance.now();
+    const motion = new LumiMotion(performance.now());
     let lastFrame = 0;
     let raf = 0;
 
-    const wanted = (now) => {
-      const p = propsRef.current;
-      if (p.mood) return p.mood;
-      if (near) return 'curious';
-      if (now - lastActive > SLEEP_AFTER_MS) return 'sleep';
-      return IDLE_CHAIN[idleIdx];
-    };
-
-    const paint = (now, blink) => {
+    const paint = (now, extra) => {
       const p = propsRef.current;
       drawLumi(ctx, still ? 0 : now / 1000, {
-        mood: shown,
         light: p.light,
-        speed: speedOf(shown, near),
-        glow: shown === 'agent_timer' ? 1.15 : 1,
         gaze: p.follow ? gaze : [0, 0],
-        blink,
         symbols: p.symbols && !small,
         eyes: p.eyes,
+        eyeColor,
+        ...extra,
       });
     };
 
@@ -76,32 +52,27 @@ export default function Lumi({ size = 126, mood = null, light = true, follow = f
       // Lumi nhỏ trên đầu trang và trong ô nhập chỉ cần 30 hình mỗi giây.
       if (now - lastFrame < (small ? 32 : 15)) return;
       lastFrame = now;
-      if (now >= nextIdle && !near) {
-        idleIdx = (idleIdx + 1) % IDLE_CHAIN.length;
-        nextIdle = now + 6500 + Math.random() * 3500;
-      }
-      const next = wanted(now);
-      if (next !== shown && pending === null) {
-        pending = next;
-        blinkAt = now;
-      }
-      let blink = 0;
-      const dt = now - blinkAt;
-      if (dt < CLOSE_MS) blink = dt / CLOSE_MS;
-      else {
-        if (pending !== null) {
-          shown = pending;
-          pending = null;
-        }
-        if (dt < CLOSE_MS + OPEN_MS) blink = 1 - (dt - CLOSE_MS) / OPEN_MS;
-      }
+      const m = motion;
+      const awake = m.mood !== 'sleep';
+      m.step(now, propsRef.current.mood, near, new Date().getHours());
+      if (awake && m.mood === 'sleep') propsRef.current.onSleep?.();
       gaze[0] += (target[0] - gaze[0]) * 0.14;
       gaze[1] += (target[1] - gaze[1]) * 0.14;
-      paint(now, blink);
+      paint(now, {
+        mood: m.mood,
+        face: m.face,
+        flow: m.flow,
+        glow: m.mood === 'agent_timer' ? 1.15 : 1,
+        lid: [m.lidX, m.lidY],
+        squash: m.squash,
+        look: [m.lookX, m.lookY, m.tilt],
+        symbol: m.symbol,
+        age: m.age,
+      });
     }
 
     function onMove(e) {
-      lastActive = performance.now();
+      motion.wake(performance.now());
       if (!propsRef.current.follow) return;
       const r = canvas.getBoundingClientRect();
       const dx = e.clientX - (r.left + r.width / 2);
@@ -110,7 +81,8 @@ export default function Lumi({ size = 126, mood = null, light = true, follow = f
       target[0] = near ? Math.max(-1, Math.min(1, dx / 90)) : 0;
       target[1] = near ? Math.max(-1, Math.min(1, dy / 90)) : 0;
     }
-    const onKey = () => { lastActive = performance.now(); };
+    const onKey = () => motion.wake(performance.now());
+    const onTap = () => motion.kick();
     const onLeave = () => { near = false; target[0] = 0; target[1] = 0; };
     const onVisible = () => {
       cancelAnimationFrame(raf);
@@ -119,12 +91,14 @@ export default function Lumi({ size = 126, mood = null, light = true, follow = f
 
     if (still) {
       // Người dùng bật giảm chuyển động: vẽ một hình tĩnh, chỉ vẽ lại khi nét mặt hoặc màu đổi.
-      canvas.lumiRepaint = () => { shown = propsRef.current.mood || 'happy'; paint(0, 0); };
+      canvas.lumiRepaint = () => paint(0, { mood: propsRef.current.mood || 'happy' });
       canvas.lumiRepaint();
       return undefined;
     }
     window.addEventListener('pointermove', onMove);
     window.addEventListener('keydown', onKey);
+    const tapArea = canvas.closest('button');
+    tapArea?.addEventListener('pointerdown', onTap);
     document.documentElement.addEventListener('pointerleave', onLeave);
     document.addEventListener('visibilitychange', onVisible);
     raf = requestAnimationFrame(frame);
@@ -132,6 +106,7 @@ export default function Lumi({ size = 126, mood = null, light = true, follow = f
       cancelAnimationFrame(raf);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('keydown', onKey);
+      tapArea?.removeEventListener('pointerdown', onTap);
       document.documentElement.removeEventListener('pointerleave', onLeave);
       document.removeEventListener('visibilitychange', onVisible);
     };

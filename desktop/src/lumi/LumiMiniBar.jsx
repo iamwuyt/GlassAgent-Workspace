@@ -51,6 +51,18 @@ function Wave({ active, light }) {
   return <canvas ref={ref} width={460} height={36} className="lumi-mini-wave" aria-hidden="true" />;
 }
 
+const SCAN = { tree: 'Đang đọc cây phần tử của trang', vision: 'Đang nhìn màn hình bằng ảnh chụp' };
+
+/** Lumi đang nhìn vào đâu: vạch sáng quét qua các dòng, chỉ hiện đúng lúc agent đọc trang hoặc chụp màn hình. */
+function Scan({ kind }) {
+  return (
+    <div className="lumi-mini-scan" role="status">
+      <div aria-hidden="true"><i /><i /><i /><b /></div>
+      <span>{SCAN[kind]}</span>
+    </div>
+  );
+}
+
 const STATE = {
   running: 'Lumi đang xử lý',
   waiting_approval: 'Cần bạn xác nhận',
@@ -117,6 +129,7 @@ export default function LumiMiniBar({ run, look, light, mood, canPause, exiting,
                 <button type="button" onClick={onStop} title="Dừng ngay (Ctrl+Alt+K)" aria-label="Dừng ngay"><Square size={9} fill="currentColor" /></button>
               </span>
             </div>
+            {!asking && run.scan && <Scan kind={run.scan} />}
             {!guard && rows.map((s) => (
               <div key={s.id} className={`lumi-mini-step ${s.done ? 'done' : ''}`}>
                 <div><b>{s.title}</b><time>{s.stamp}</time></div>

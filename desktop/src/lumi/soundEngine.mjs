@@ -155,6 +155,8 @@ export function createSound(data, makeContext) {
       return start('music', s.play, options.musicVolume);
     },
     stopMusic() { halt('music'); },
+    /** Người dùng kéo nhạc nền về 0 nhưng vẫn để tiếng. */
+    musicOff() { return options.enabled && options.musicVolume <= 0.01; },
     stop() { halt('sfx'); halt('music'); },
   };
 }

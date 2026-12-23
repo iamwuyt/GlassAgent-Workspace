@@ -7,6 +7,7 @@ export const IDLE = Object.freeze({
   steps: [],
   phase: '',
   phaseTs: 0,
+  scan: '', // Agent đang nhìn vào đâu: 'tree' = cây phần tử của trang, 'vision' = ảnh chụp màn hình
   startTs: 0,
   remaining: 300,
   approval: null,
@@ -42,7 +43,7 @@ const quotaOf = (problem) => ({ provider: problem.provider, message: `${problem.
 export function finished(run, text) {
   return {
     ...run,
-    status: 'idle', phase: '', phaseTs: 0, approval: null, guard: null, quota: null,
+    status: 'idle', phase: '', phaseTs: 0, scan: '', approval: null, guard: null, quota: null,
     problem: run.problem?.paused ? null : run.problem,
     text: text ?? run.text,
     steps: run.steps.map((s) => ({ ...s, done: true })),
@@ -60,7 +61,7 @@ export function reduceRun(run, evt, now) {
     case 'timer_tick':
       return { ...run, remaining: evt.remaining_sec ?? 0 };
     case 'status': {
-      const next = { ...run, status: evt.status || run.status };
+      const next = { ...run, status: evt.status || run.status, scan: evt.scan || '' };
       if (evt.status) next.guard = evt.guard || null;
       if (evt.message) Object.assign(next, { text: evt.message, steps: addStep(run, evt, now) });
       if (evt.phase) Object.assign(next, { phase: evt.phase, phaseTs: now });

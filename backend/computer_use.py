@@ -73,6 +73,37 @@ def capture_screen_base64(max_width: int = 1024, quality: int = 65) -> Tuple[str
         return b64, orig_w, orig_h
 
 
+# Vị trí chuột sau lần Agent thao tác gần nhất; chuột nằm chỗ khác nghĩa là người dùng vừa tự di.
+_pointer: Optional[Tuple[int, int]] = None
+POINTER_SLACK_PX = 12
+
+
+def mark_pointer() -> None:
+    """Ghi nhớ vị trí chuột lúc này để lần sau so lại."""
+    global _pointer
+    try:
+        _pointer = tuple(pyautogui.position()) if pyautogui is not None else None
+    except Exception:  # máy không có màn hình
+        _pointer = None
+
+
+def forget_pointer() -> None:
+    """Bỏ qua vị trí cũ: người dùng vừa có lý do chính đáng để chạm chuột, ví dụ bấm nút duyệt."""
+    global _pointer
+    _pointer = None
+
+
+def pointer_moved() -> bool:
+    """Người dùng có vừa di chuột kể từ lần `mark_pointer` gần nhất không."""
+    if pyautogui is None or _pointer is None:
+        return False
+    try:
+        x, y = pyautogui.position()
+    except Exception:
+        return False
+    return max(abs(x - _pointer[0]), abs(y - _pointer[1])) > POINTER_SLACK_PX
+
+
 def _norm_to_px(x_norm: float, y_norm: float) -> Tuple[int, int]:
     """Convert normalized 0..1000 coordinates to actual Windows physical pixels."""
     screen_w, screen_h = get_screen_size()

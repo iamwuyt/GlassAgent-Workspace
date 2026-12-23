@@ -288,6 +288,7 @@ class SettingsBody(BaseModel):
     smart_stop_network: Optional[bool] = None
     smart_stop_captcha: Optional[bool] = None
     smart_stop_target: Optional[bool] = None
+    smart_stop_mouse: Optional[bool] = None
     computer_use_priority: Optional[str] = None
     app_mode: Optional[str] = None
     ai_profile: Optional[str] = None
@@ -295,6 +296,9 @@ class SettingsBody(BaseModel):
     theme_pack: Optional[str] = None
     lumi_look: Optional[str] = None
     lumi_wallpaper: Optional[str] = None
+    lumi_wallpaper_auto: Optional[str] = None
+    lumi_eyes: Optional[str] = None
+    notify_done: Optional[bool] = None
     glass_material: Optional[str] = None
     glass_opacity: Optional[int] = None
     glass_blur: Optional[int] = None

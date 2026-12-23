@@ -10,6 +10,8 @@ const SHOWN_KEY = 'lumi-intro-shown';
 const LINGER_MS = 1600;
 const SIZE = 200;
 
+const STINGS = { minimal: 'intro_zen', dynamic: 'intro_pulse', cute: 'intro_cute', cinematic: 'intro_cine', interactive: 'intro_zen' };
+
 /** Đoạn mở đầu cho lần mở app này; null khi đã xem, khi tắt trong Cài đặt hoặc khi máy bật giảm chuyển động. */
 export function nextIntro(enabled) {
   try {
@@ -40,6 +42,7 @@ export default function Intro({ intro, onDone }) {
 
   useEffect(() => {
     sound.track(intro.track);
+    if (sound.musicOff()) sound.sfx(STINGS[intro.id]); // tắt nhạc nền thì vẫn có một tiếng chào ngắn
     const ctx = canvasRef.current.getContext('2d');
     const px = Math.round(SIZE * Math.min(2, Math.max(1.5, window.devicePixelRatio || 1)));
     canvasRef.current.width = px;

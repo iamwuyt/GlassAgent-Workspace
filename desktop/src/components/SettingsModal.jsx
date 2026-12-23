@@ -37,7 +37,7 @@ import SafetyCard from './SafetyCard';
 import KeyRolesCard from './KeyRolesCard';
 import DailyPlaybooksCard from './DailyPlaybooksCard';
 import { effectiveMaterial, getSystemInfo, supportsSeeThroughGlass } from '../utils/system';
-import { LUMI_LOOKS, LUMI_WALLPAPERS, lumiSettings } from '../lumi/looks';
+import { LUMI_EYES, LUMI_LOOKS, LUMI_WALLPAPERS, WALLPAPER_AUTO, lumiSettings } from '../lumi/looks';
 import { sound } from '../lumi/sound';
 import SoundCard from '../lumi/SoundCard';
 import { LogList, SettingsTabs } from '../lumi/settingsTabs';
@@ -95,6 +95,23 @@ function pickDefaultModel(roleKey, models) {
     textModels[0] ||
     list[0] ||
     ''
+  );
+}
+
+/** Hàng ba lựa chọn cùng kiểu thẻ với phần Màu giao diện. */
+function LookChoice({ title, items, value, onPick }) {
+  return (
+    <>
+      <div style={{ fontWeight: 600, fontSize: 13.5, margin: '14px 0 8px' }}>{title}</div>
+      <div className="mode-choice-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+        {items.map((x) => (
+          <button key={x.id} type="button" className={`mode-choice-card ${value === x.id ? 'active' : ''}`} aria-pressed={value === x.id} onClick={() => onPick(x.id)}>
+            <div style={{ fontWeight: 600, fontSize: 12.5 }}>{x.name}</div>
+            <div style={{ fontSize: 11, color: 'rgb(var(--ink, 255 255 255) / .78)', marginTop: 2 }}>{x.desc}</div>
+          </button>
+        ))}
+      </div>
+    </>
   );
 }
 
@@ -976,7 +993,7 @@ export default function SettingsModal({
                   >
                     <div style={{ fontWeight: 600, fontSize: 13 }}>Cơ bản</div>
                     <div style={{ fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .78)', marginTop: 3 }}>
-                      Trò chuyện · Tạo ảnh · Agent
+                      Trò chuyện · Tạo ảnh · Agent{lumiOn ? ' · Code Web' : ''}
                     </div>
                   </button>
                   <button
@@ -986,7 +1003,7 @@ export default function SettingsModal({
                   >
                     <div style={{ fontWeight: 600, fontSize: 13 }}>Chuyên nghiệp</div>
                     <div style={{ fontSize: 11.5, color: 'rgb(var(--ink, 255 255 255) / .78)', marginTop: 3 }}>
-                      Trò chuyện · Tạo ảnh · Agent · Dựng Web · Viết Code
+                      Trò chuyện · Tạo ảnh · Agent · {lumiOn ? 'Code Web' : 'Dựng Web'} · Viết Code
                     </div>
                   </button>
                 </div>
@@ -1066,6 +1083,15 @@ export default function SettingsModal({
                     type="checkbox"
                     checked={Boolean(config.settings.auto_minimize_to_pill)}
                     onChange={(e) => handleSettingPatch({ auto_minimize_to_pill: e.target.checked })}
+                  />
+                </label>
+
+                <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13 }}>
+                  <span>Thông báo Windows khi xong việc hoặc cần bạn duyệt</span>
+                  <input
+                    type="checkbox"
+                    checked={config.settings.notify_done !== false}
+                    onChange={(e) => handleSettingPatch({ notify_done: e.target.checked })}
                   />
                 </label>
 
@@ -1848,12 +1874,14 @@ export default function SettingsModal({
                 <div style={{ fontWeight: 600, fontSize: 13.5, margin: '14px 0 8px' }}>Hình nền</div>
                 <div className="lumi-wp-grid">
                   {LUMI_WALLPAPERS.map((w) => (
-                    <button key={w.id} type="button" className={lumi.wallpaper.id === w.id ? 'active' : ''} aria-pressed={lumi.wallpaper.id === w.id} onClick={() => handleSettingPatch({ lumi_wallpaper: w.id })}>
+                    <button key={w.id} type="button" className={lumi.auto === 'off' && lumi.wallpaper.id === w.id ? 'active' : ''} aria-pressed={lumi.auto === 'off' && lumi.wallpaper.id === w.id} onClick={() => handleSettingPatch({ lumi_wallpaper: w.id, lumi_wallpaper_auto: 'off' })}>
                       <span style={{ background: w.css }} />
                       {w.name}
                     </button>
                   ))}
                 </div>
+                <LookChoice title="Tự đổi hình nền" items={WALLPAPER_AUTO} value={lumi.auto} onPick={(id) => handleSettingPatch({ lumi_wallpaper_auto: id })} />
+                <LookChoice title="Màu mắt Lumi" items={LUMI_EYES} value={lumi.eyes} onPick={(id) => { sound.sfx('blink'); handleSettingPatch({ lumi_eyes: id }); }} />
               </div>
               ) : (
               <div className="role-card">
