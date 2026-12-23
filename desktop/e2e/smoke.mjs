@@ -840,9 +840,56 @@ try {
     await page.locator('.ph-input').waitFor();
   });
 
+  await step('Tác vụ 351 đến 500: giãn cơ, đếm nhịp, che màn hình, phiên tạm, ảnh Lumi, khóa Windows Hello', async () => {
+    const say = async (text) => { await page.locator('.ph-input').fill(text); await page.keyboard.press('Enter'); };
+    const calm = page.getByTestId('lumi-calm');
+    await page.getByTitle('Cuộc trò chuyện mới').first().click();
+    await say('tập giãn cổ và vai');
+    await calm.getByText('Động tác 1 trên 8').waitFor();
+    await shot('gian-co');
+    await page.keyboard.press('Escape');
+    await calm.waitFor({ state: 'detached' });
+    await say('bật máy đếm nhịp 90');
+    const strip = page.getByTestId('lumi-timers');
+    await strip.getByText('Máy đếm nhịp').waitFor();
+    await strip.getByRole('button', { name: 'Tắt máy đếm nhịp' }).click();
+    await strip.waitFor({ state: 'detached' });
+
+    const veil = page.getByTestId('lumi-veil');
+    await say('che mờ GlassAgent');
+    await veil.waitFor();
+    await shot('che-man-hinh');
+    await page.keyboard.press('Control+Shift+H');
+    await veil.waitFor({ state: 'detached' });
+
+    await say('bật phiên tạm');
+    await page.locator('.msg').first().waitFor({ state: 'detached' });
+    await say('xuất ảnh lumi nét cao');
+    await page.getByText(/Đã lưu ảnh Lumi: .*Lumi 1000\.png/).waitFor();
+    await say('tắt phiên tạm');
+    await page.locator('.msg').first().waitFor({ state: 'detached' });
+    await page.getByText('Phiên tạm', { exact: true }).waitFor({ state: 'detached' });
+
+    await say('nghe thử hiệu ứng âm thanh');
+    await page.getByTestId('lumi-sound').getByText('Nhạc theo tác vụ, phát một lần').waitFor();
+    await page.keyboard.press('Escape');
+    await say('khóa GlassAgent bằng vân tay');
+    await page.locator('.msg.assistant').getByText(/Từ lần mở app sau/).waitFor();
+    await page.reload();
+    const lock = page.getByTestId('lumi-lock');
+    await lock.getByText(/chưa xác nhận được bạn/).waitFor();
+    await shot('khoa-app');
+    await lock.getByRole('button', { name: 'Mở khóa' }).click();
+    await lock.waitFor({ state: 'detached' });
+    await page.locator('.ph-input').waitFor();
+    await say('tắt khóa ứng dụng');
+    await page.locator('.msg.assistant').getByText('Đã bỏ khóa GlassAgent.').waitFor();
+  });
+
   await step('Báo lỗi: nối kho riêng tư, gửi kèm ảnh, hiện trong danh sách đã gửi', async () => {
     const token = 'github_pat_' + 'a'.repeat(40);
-    if (!(await page.locator('.sb-bug').isVisible())) await page.getByTitle('Mở lịch sử cuộc trò chuyện').click();
+    const openHistory = page.getByTitle('Mở lịch sử cuộc trò chuyện'); // chỉ có khi thanh bên đang thu lại
+    if (await openHistory.isVisible()) await openHistory.click();
     await page.locator('.sb-bug').click();
     const card = page.getByTestId('bug-card');
     await card.getByLabel('Mô tả vấn đề').fill('Nút gửi bị lệch khi thu nhỏ cửa sổ');

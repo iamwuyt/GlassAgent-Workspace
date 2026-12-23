@@ -156,6 +156,7 @@ textarea:focus, textarea:focus-visible, input:focus, input:focus-visible { outli
 }
 
 .sb-item {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;

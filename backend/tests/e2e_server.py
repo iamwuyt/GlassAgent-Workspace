@@ -37,5 +37,18 @@ _clip = [""]  # máy chạy thử không có clipboard
 windows.read_clipboard = lambda: _clip[0]
 windows.write_clipboard = lambda text: _clip.__setitem__(0, text)
 
+_unlocks = []  # Windows Hello giả: lần mở khóa đầu tiên lắc đầu, từ lần sau thì nhận
+
+
+def _hello(reason: str) -> bool:
+    if reason.startswith("Mở khóa"):
+        _unlocks.append(reason)
+        return len(_unlocks) > 1
+    return True
+
+
+windows.hello_ready = lambda: True
+windows.hello = _hello
+
 if __name__ == "__main__":
     uvicorn.run(main.app, host="127.0.0.1", port=int(os.environ.get("GLASS_PORT", "8765")), log_level="warning")

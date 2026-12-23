@@ -82,3 +82,14 @@ test('tiếng nền phát mãi tới khi tắt, chuông gọi đích danh vẫn 
   assert.equal(ctx.started[1].until, 0);
   assert.equal(sound.ring(CHIME), true);
 });
+
+test('máy đếm nhịp lặp một ô nhịp, đổi tốc độ thì nhịp cũ dừng', () => {
+  const { ctx, sound } = setup({ enabled: false });
+  assert.equal(sound.beat(90), true);
+  const slow = ctx.started[0];
+  assert.ok(slow.loop && slow.until === undefined);
+  assert.equal(sound.beat(120), true);
+  assert.equal(slow.until, 0);
+  assert.equal(sound.beat(), false);
+  assert.equal(ctx.started[1].until, 0);
+});

@@ -248,6 +248,7 @@
 .lumi-hold span:first-child { overflow: hidden; text-overflow: ellipsis; }
 .lumi-ring { position: absolute; inset: 0; }
 .lumi-fly { position: fixed; z-index: 60; pointer-events: none; }
+body:has(.lumi-calm, .lumi-veil) .lumi-fly { visibility: hidden; }
 .lumi-pop-in { animation: lumiPopIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
 @keyframes lumiPopIn { from { opacity: 0; transform: scale(0.7); } to { opacity: 1; transform: none; } }
 .theme-pack-lumi .send-btn {
