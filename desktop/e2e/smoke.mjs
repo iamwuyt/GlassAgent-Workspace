@@ -712,8 +712,45 @@ try {
     await page.mouse.up();
     await page.waitForFunction(() => document.querySelector('textarea').value === 'Mở lịch hôm nay');
     assert.equal(await page.locator('.send-btn.stopping').count(), 0);
+
+    await box.fill('');
+    await page.keyboard.down('Control');
+    await page.keyboard.down('Space');
+    await page.locator('.send-btn.listening').waitFor();
+    await page.waitForTimeout(1200);
+    await page.keyboard.up('Space');
+    await page.keyboard.up('Control');
+    await page.waitForFunction(() => document.querySelector('textarea').value === 'Mở lịch hôm nay');
+
+    // Bắt đầu trò chuyện: Lumi giữa màn hình bay vào ô nhập chứ không biến mất rồi hiện lại.
+    const flight = page.evaluate(() => new Promise((resolve) => {
+      const path = [];
+      const t0 = performance.now();
+      const look = () => {
+        const r = document.querySelector('[data-testid=lumi-fly]')?.getBoundingClientRect();
+        if (r) path.push([r.top + r.height / 2, r.width]);
+        if ((!r && path.length) || performance.now() - t0 > 4000) resolve(path); else requestAnimationFrame(look);
+      };
+      look();
+    }));
     await page.getByTitle('Gửi lệnh').click();
+    const path = await flight;
+    assert.ok(path.length > 3, `Lumi không bay: ${path.length} khung hình`);
+    assert.ok(path[0][1] > 140 && path.at(-1)[1] < 60 && path.at(-1)[0] > path[0][0], JSON.stringify([path[0], path.at(-1)]));
     await page.getByText('Mở lịch hôm nay').first().waitFor();
+  });
+
+  await step('Agent chạy không giới hạn thời gian: đồng hồ hiện vô cực', async () => {
+    await newChat();
+    await setMode('Agent');
+    for (let i = 0; i < 6 && !(await page.getByTitle('Agent chạy tới khi xong việc, bấm để đổi').count()); i += 1) {
+      await page.getByTitle('Agent dừng sau thời gian này, bấm để đổi').click();
+      await page.waitForTimeout(200);
+    }
+    await page.getByText('Không giới hạn', { exact: true }).waitFor();
+    assert.equal((await api('/api/config')).settings.default_time_limit_sec, 0);
+    await page.getByTitle('Agent chạy tới khi xong việc, bấm để đổi').click();
+    await page.getByText('5 phút', { exact: true }).waitFor();
   });
 
   await step('Không có lỗi JavaScript trong suốt phiên', async () => {

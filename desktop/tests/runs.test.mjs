@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { IDLE, desktopRunId, isLive, reduceRun, runBadge, sessionMode, syncRuns } from '../src/runs.mjs';
+import { IDLE, clockText, desktopRunId, isLive, reduceRun, runBadge, sessionMode, syncRuns } from '../src/runs.mjs';
 
 const play = (events, run = IDLE) => events.reduce((r, e, i) => reduceRun(r, e, 1000 * (i + 1)), run);
 const quota = { kind: 'quota', provider: 'groq', title: 'Groq hết lượt', body: 'Chờ một chút.' };
@@ -19,6 +19,14 @@ test('một lượt chạy bình thường: bắt đầu, từng bước, xong',
   assert.equal(end.status, 'idle');
   assert.equal(end.broken, false);
   assert.ok(end.steps.every((s) => s.done));
+});
+
+test('không giới hạn thời gian: đồng hồ hiện vô cực, không về 00:00', () => {
+  const run = play([{ type: 'run_started', chat_mode: 'agent', time_limit_sec: 0 }]);
+  assert.equal(run.remaining, null);
+  assert.equal(clockText(reduceRun(run, { type: 'timer_tick', remaining_sec: null }, 2).remaining), '∞');
+  assert.equal(clockText(3600), '60:00');
+  assert.equal(clockText(0), '00:00');
 });
 
 test('hết lượt thì tạm dừng, chạy lại được thì thẻ lỗi biến mất', () => {

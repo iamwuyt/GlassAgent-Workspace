@@ -516,7 +516,7 @@ class AgentEngine:
         self._waived: set[str] = set()  # lý do Smart Stop mà người dùng đã bảo cứ làm tiếp trong lượt này
         self._current_task: Optional[asyncio.Task[Any]] = None
         self._timer_task: Optional[asyncio.Task[Any]] = None
-        self._deadline: float = 0.0
+        self._deadline: float = 0.0  # 0 là không có hạn giờ
         self._time_limit_sec: int = 300
         self._active_session_id: Optional[str] = None
         self._active_chat_mode: str = "agent"
@@ -525,15 +525,22 @@ class AgentEngine:
         # message currently being streamed to the UI: {"id","session_id","msg","chunks"}
         self._live_stream: Optional[Dict[str, Any]] = None
 
+    def _remaining_sec(self) -> Optional[int]:
+        """Số giây còn lại; None là việc chạy không giới hạn thời gian."""
+        if self._deadline <= 0:
+            return None if self.status != "idle" else 0
+        return max(0, int(self._deadline - (self._paused_at or time.time())))
+
+    def _out_of_time(self) -> bool:
+        return 0 < self._deadline <= time.time()
+
     def get_state(self) -> Dict[str, Any]:
-        now_ref = self._paused_at if self._paused_at > 0 else time.time()
-        remaining = max(0, int(self._deadline - now_ref)) if self._deadline > 0 else 0
         return {
             "status": self.status,
             "running": self.status != "idle",
             "paused": self.status == "paused_user",
             "session_id": self._active_session_id,
-            "remaining_sec": remaining,
+            "remaining_sec": self._remaining_sec(),
             "time_limit_sec": self._time_limit_sec,
             "problem": self._problem,
             "approval": self._asking if self.status == "awaiting_approval" else None,
@@ -839,8 +846,9 @@ class AgentEngine:
         self._run_status = "done"
 
         settings = self.store.config["settings"]
-        self._time_limit_sec = int(time_limit_sec or settings.get("default_time_limit_sec", 300))
-        self._deadline = time.time() + self._time_limit_sec
+        # 0 là người dùng chọn không giới hạn: chạy tới khi xong việc hoặc bị dừng.
+        self._time_limit_sec = max(0, int(settings.get("default_time_limit_sec", 300) if time_limit_sec is None else time_limit_sec))
+        self._deadline = time.time() + self._time_limit_sec if self._time_limit_sec else 0.0
         effective_mode = autonomy_mode or settings.get("autonomy_mode", "approve_each")
 
         self.status = "running"
@@ -859,14 +867,9 @@ class AgentEngine:
     async def _countdown_loop(self, emit: EmitFn) -> None:
         try:
             while not self._stop_event.is_set() and self.status != "idle":
-                if self._paused_at > 0:
-                    remaining = max(0, int(self._deadline - self._paused_at))
-                    await emit({"type": "timer_tick", "remaining_sec": remaining, "status": self.status})
-                    await asyncio.sleep(1.0)
-                    continue
-                remaining = max(0, int(self._deadline - time.time()))
+                remaining = self._remaining_sec()
                 await emit({"type": "timer_tick", "remaining_sec": remaining, "status": self.status})
-                if remaining <= 0:
+                if self._paused_at <= 0 and remaining == 0:
                     await emit(
                         {
                             "type": "status",
@@ -1205,7 +1208,7 @@ class AgentEngine:
             await self._wait_if_paused(emit)
             if self._stop_event.is_set():
                 return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx - 1}."}
-            if time.time() >= self._deadline:
+            if self._out_of_time():
                 return {"status": "done", "summary": f"Đã hết giới hạn thời gian ({self._time_limit_sec}s) tại bước {step_idx - 1}."}
 
             holds = self._holds
@@ -1403,7 +1406,7 @@ class AgentEngine:
             await self._wait_if_paused(emit)
             if self._stop_event.is_set():
                 return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx - 1}."}
-            if time.time() >= self._deadline:
+            if self._out_of_time():
                 return {"status": "done", "summary": f"Đã hết giới hạn thời gian ({self._time_limit_sec}s) tại bước {step_idx - 1}."}
 
             holds = self._holds

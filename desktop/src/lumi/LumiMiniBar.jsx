@@ -1,13 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Maximize2, Pause, Play, Square } from 'lucide-react';
+import { clockText } from '../runs.mjs';
 import Lumi from './Lumi';
 
 const FACE_KEY = 'glass.miniBarFace';
-
-const clock = (sec) => {
-  const s = Math.max(0, Number(sec) || 0);
-  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-};
 
 const FaceIcon = () => (
   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" aria-hidden="true">
@@ -100,7 +96,7 @@ export default function LumiMiniBar({ run, look, light, mood, canPause, exiting,
 
   const title = guard ? guard.title : approval ? STATE.waiting_approval : quota ? STATE.paused_quota : STATE[status] || (steps.length ? 'Đã xong việc' : 'Lumi sẵn sàng');
   const rows = steps.length ? steps.slice(asking ? -1 : -2) : [{ id: 'ready', title: 'Sẵn sàng nhận việc', desc: 'Bấm Lumi để thu nhỏ, kéo viền vòng để di chuyển.', done: true }];
-  const time = clock(run.remaining);
+  const time = clockText(run.remaining);
   const size = small ? 104 : 136;
 
   return (

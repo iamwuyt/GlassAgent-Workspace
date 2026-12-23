@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Minimize2, Pause, Play, Plus, Square } from 'lucide-react';
 import Lumi from './Lumi';
 import { LUMI_SUGGESTIONS, greetingFor } from './looks';
+import { useLumiHome } from './LumiFly';
 import { sound } from './sound';
 
 /** Chạm vào Lumi: mỗi lần một phản ứng khác nhau. */
@@ -102,6 +103,7 @@ export function LumiPlusMenu({ groups }) {
 export function LumiHome({ name, slot, seed, mode, light, mood, onSuggest, onPoke }) {
   const greeting = greetingFor(slot, name, seed);
   const pokes = useRef(0);
+  const lumiRef = useLumiHome();
   function poke() {
     const [face, tone, ms] = POKES[pokes.current++ % POKES.length];
     onPoke(face, ms);
@@ -109,7 +111,7 @@ export function LumiHome({ name, slot, seed, mode, light, mood, onSuggest, onPok
   }
   return (
     <div className="lumi-home no-drag">
-      <button type="button" className="lumi-float" onClick={poke} aria-label="Chạm vào Lumi" data-testid="lumi-poke"><Lumi size={150} light={light} mood={mood} follow onSleep={() => document.hasFocus() && sound.sfx('yawn_idle')} /></button>
+      <button ref={lumiRef} type="button" className="lumi-float" onClick={poke} aria-label="Chạm vào Lumi" data-testid="lumi-poke"><Lumi size={150} light={light} mood={mood} follow onSleep={() => document.hasFocus() && sound.sfx('yawn_idle')} /></button>
       <h1 className="lumi-greeting">{greeting}</h1>
       <div className="lumi-suggest">
         {(LUMI_SUGGESTIONS[mode] || LUMI_SUGGESTIONS.chat).map(([label, text]) => (

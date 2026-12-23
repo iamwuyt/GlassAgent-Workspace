@@ -45,6 +45,12 @@
 /* Kính lỏng: thẻ trong mờ để thấy hình nền; bảng có nhiều chữ vẫn đủ đặc để đọc. */
 .lumi-liquid.lumi-ink-dark { --panel-soft: rgba(255, 255, 255, 0.62); --field: rgba(255, 255, 255, 0.55); --line: rgba(15, 23, 42, 0.14); }
 .lumi-liquid.lumi-ink-light { --panel-soft: rgba(12, 18, 32, 0.52); --field: rgba(255, 255, 255, 0.12); --line: rgba(255, 255, 255, 0.28); }
+/* Windows tắt hiệu ứng trong suốt (kể cả khi bật Tiết kiệm pin) thì kính lỏng thành thẻ đặc. */
+@media (prefers-reduced-transparency: reduce) {
+  .lumi-liquid.lumi-ink-dark { --panel-soft: #f1f5f9; --field: #ffffff; }
+  .lumi-liquid.lumi-ink-light { --panel-soft: #161c28; --field: #0b0f17; }
+  .stage.theme-pack-lumi.lumi-liquid .card.card, .stage.theme-pack-lumi.lumi-liquid .bubble { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+}
 
 /* Chữ nằm thẳng trên hình nền theo độ sáng của hình nền, không theo màu của thẻ. */
 .lumi-wp-light { --on-wp: #0f172a; --on-wp-2: #475569; }
@@ -156,7 +162,8 @@
 .lumi-plus:hover, .lumi-plus.open { background: rgb(var(--ink, 255 255 255) / 0.08); color: var(--t1); }
 .lumi-plus.open svg { transform: rotate(45deg); }
 .lumi-plus svg { transition: transform 0.2s ease; }
-.lumi-in-input { margin: 2px 0 2px 2px; }
+.lumi-in-input { margin: 2px 0 2px 2px; flex-shrink: 0; }
+.lumi-fly { position: fixed; z-index: 60; pointer-events: none; }
 .lumi-pop-in { animation: lumiPopIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
 @keyframes lumiPopIn { from { opacity: 0; transform: scale(0.7); } to { opacity: 1; transform: none; } }
 .theme-pack-lumi .send-btn {
@@ -571,7 +578,9 @@
 .lumi-mini-head button { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; color: var(--t2); background: rgb(var(--ink, 255 255 255) / 0.07); }
 .lumi-mini-head button:hover { background: rgb(var(--ink, 255 255 255) / 0.14); }
 .lumi-mini-head button[aria-pressed="true"] { color: var(--accent-ink); background: rgba(249, 115, 22, 0.16); }
-.lumi-mini-step { padding: 7px 10px; border-radius: 12px; font-size: 11.5px; line-height: 1.4; background: var(--panel); border: 1px solid rgba(249, 115, 22, 0.42); animation: lumiStep 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.lumi-mini-step { padding: 7px 10px; border-radius: 12px; font-size: 11.5px; line-height: 1.4; background: var(--panel); border: 1px solid rgba(249, 115, 22, 0.42); animation: lumiStep 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; transition: border-color 0.38s ease; }
+/* Bước vừa xong dịu dần chứ không đổi màu đột ngột. */
+.lumi-mini-step b, .lumi-mini-step time, .lumi-mini-step p { transition: color 0.38s ease; }
 .lumi-mini-step.done { border-color: var(--line); }
 .lumi-mini-step div { display: flex; justify-content: space-between; gap: 8px; }
 .lumi-mini-step b { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

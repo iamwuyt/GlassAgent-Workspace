@@ -208,3 +208,14 @@ def test_agent_time_limit_stops_counting_while_waiting(monkeypatch):
     asyncio.run(main())
     assert engine._deadline == 5350.0
     assert "5 lần gọi/phút" in msgs[0]["message"]
+
+
+def test_no_time_limit_never_runs_out():
+    engine = object.__new__(agent_engine.AgentEngine)
+    engine._deadline, engine._paused_at, engine.status = 0.0, 0.0, "running"
+    assert engine._remaining_sec() is None
+    assert not engine._out_of_time()
+    engine.status = "idle"
+    assert engine._remaining_sec() == 0
+    engine._deadline = agent_engine.time.time() - 1
+    assert engine._out_of_time()

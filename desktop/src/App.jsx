@@ -42,12 +42,13 @@ import ThemeBackdrop from './components/ThemeBackdrop';
 import { initGlassMotion } from './utils/glassMotion';
 import { effectiveMaterial } from './utils/system';
 import Lumi from './lumi/Lumi';
+import { LumiInInput } from './lumi/LumiFly';
 import SendButton from './lumi/SendButton';
 import { LumiBackdrop, LumiDock, LumiHome, LumiModeMenu, LumiPlusMenu } from './lumi/LumiParts';
 import Intro, { nextIntro } from './lumi/Intro';
 import ProblemCard from './lumi/ProblemCard';
 import LogPanel from './lumi/LogPanel';
-import { IDLE, desktopRunId, finished, isLive, reduceRun, sessionMode, syncRuns } from './runs.mjs';
+import { IDLE, clockText, desktopRunId, finished, isLive, reduceRun, sessionMode, syncRuns } from './runs.mjs';
 import Tour from './lumi/Tour';
 import { lumiSettings, useSlot } from './lumi/looks';
 import { setLumiEyes } from './lumi/Lumi';
@@ -70,14 +71,8 @@ const TIME_PRESETS = [
   { label: '15 phút', sec: 900 },
   { label: '30 phút', sec: 1800 },
   { label: '60 phút', sec: 3600 },
+  { label: 'Không giới hạn', sec: 0 }, // chỉ giao diện Lumi có nấc này
 ];
-
-function formatTime(sec) {
-  const s = Math.max(0, Number(sec) || 0);
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
-}
 
 function genImgSrc(gi) {
   if (!gi) return '';
@@ -811,7 +806,7 @@ export default function App() {
   }
 
   async function handleCycleTime() {
-    const nextIdx = (timePresetIdx + 1) % TIME_PRESETS.length;
+    const nextIdx = (timePresetIdx + 1) % (isLumi ? TIME_PRESETS.length : TIME_PRESETS.length - 1);
     setTimePresetIdx(nextIdx);
     const sec = TIME_PRESETS[nextIdx].sec;
     if (config) {
@@ -861,7 +856,7 @@ export default function App() {
       openSession(sid);
       appendMessageToSession(sid, { role: 'user', content: fullPrompt, ts: Date.now() });
 
-      const timeLimitSec = TIME_PRESETS[timePresetIdx]?.sec || 300;
+      const timeLimitSec = TIME_PRESETS[timePresetIdx].sec;
       const autonomyMode = config?.settings?.autonomy_mode || 'approve_each';
       socketRef.current?.send({
         type: 'start_run',
@@ -1178,7 +1173,7 @@ export default function App() {
     setAttachedFile(null);
     if (chatMode === 'image_gen') setRefImages([]);
 
-    const timeLimitSec = TIME_PRESETS[timePresetIdx]?.sec || 300;
+    const timeLimitSec = TIME_PRESETS[timePresetIdx].sec;
     const autonomyMode = config?.settings?.autonomy_mode || 'approve_each';
 
     const ok = socketRef.current?.send({
@@ -1511,7 +1506,7 @@ export default function App() {
         type: 'start_run',
         session_id: sid,
         prompt: fullPrompt,
-        time_limit_sec: TIME_PRESETS[timePresetIdx]?.sec || 300,
+        time_limit_sec: TIME_PRESETS[timePresetIdx].sec,
         autonomy_mode: config?.settings?.autonomy_mode || 'approve_each',
         chat_mode: 'chat',
         chat_search: chatSearch,
@@ -1538,12 +1533,13 @@ export default function App() {
     }
   }, [isProMode, canBuildWeb, chatMode]);
 
+  const timeLimited = TIME_PRESETS[timePresetIdx].sec > 0;
   const lumiMood = pendingApproval ? 'ask'
     : problem ? (problem.retrying ? 'think' : problem.kind === 'auth' ? 'red_lock' : 'ask')
     : run.guard ? (run.guard.kind === 'red' ? 'red_lock' : 'freeze')
     : voiceState ? 'voice'
     : agentStatus === 'paused_user' || agentStatus === 'paused_quota' ? 'pause'
-      : lumiFlash || (isRunning && activeRunMode === 'agent' ? 'agent_timer' : isRunning ? 'think' : null);
+      : lumiFlash || (isRunning && activeRunMode === 'agent' ? (run.remaining === null ? 'infinite' : 'agent_timer') : isRunning ? 'think' : null);
   useEffect(() => {
     window.glassElectron?.setTrayState?.({
       text: run.guard ? run.guard.title : pendingApproval ? 'Lumi đang xin duyệt' : agentStatus === 'paused_user' ? 'Lumi đang tạm dừng' : isRunning ? 'Lumi đang xử lý' : 'Lumi đang rảnh',
@@ -1656,7 +1652,7 @@ export default function App() {
       { label: 'Tìm kiếm', icon: Globe, toggle: true, active: chatSearch, onClick: () => setChatSearch((v) => !v), title: 'Tìm kiếm sâu thông tin mới nhất trên web' },
       { label: 'Suy nghĩ', icon: Brain, toggle: true, active: chatThinking, onClick: () => { if (!chatThinking) cue('ambient_zen_bg'); setChatThinking(!chatThinking); }, title: 'Suy nghĩ chuyên sâu từng bước trước khi trả lời' },
     ] : chatMode === 'agent' ? [
-      { label: 'Giới hạn thời gian', icon: Clock, stay: true, value: TIME_PRESETS[timePresetIdx]?.label || '5 phút', onClick: handleCycleTime, title: 'Đổi giới hạn thời gian' },
+      { label: 'Giới hạn thời gian', icon: Clock, stay: true, value: TIME_PRESETS[timePresetIdx].label, onClick: handleCycleTime, title: 'Đổi giới hạn thời gian' },
       { label: 'Cách duyệt', icon: Shield, stay: true, value: isFullAuto ? 'Tự động' : 'Xin duyệt', onClick: handleToggleAutonomy, title: 'Chuyển chế độ Tự động / Xin duyệt' },
     ] : chatMode === 'image_gen' ? [
       { label: 'Ảnh mẫu', icon: ImageIcon, value: refImages.length ? `${refImages.length}/4` : '', onClick: () => refInputRef.current?.click(), title: 'Tải ảnh tham chiếu (tối đa 4 ảnh, hỗ trợ dán Ctrl+V)' },
@@ -1684,7 +1680,7 @@ export default function App() {
   const lumiActive = !isLumi ? [] : [
     chatMode === 'chat' && chatSearch && { label: 'Tìm kiếm', icon: Globe, title: 'Đang bật Tìm kiếm, bấm để tắt', onClick: () => setChatSearch(false) },
     chatMode === 'chat' && chatThinking && { label: 'Suy nghĩ', icon: Brain, title: 'Đang bật Suy nghĩ, bấm để tắt', onClick: () => setChatThinking(false) },
-    chatMode === 'agent' && { label: TIME_PRESETS[timePresetIdx]?.label || '5 phút', icon: Clock, title: 'Agent dừng sau thời gian này, bấm để đổi', onClick: handleCycleTime },
+    chatMode === 'agent' && { label: TIME_PRESETS[timePresetIdx].label, icon: Clock, title: timeLimited ? 'Agent dừng sau thời gian này, bấm để đổi' : 'Agent chạy tới khi xong việc, bấm để đổi', onClick: handleCycleTime },
     chatMode === 'agent' && { label: isFullAuto ? 'Tự động' : 'Xin duyệt', warn: isFullAuto, icon: Shield, title: isFullAuto ? 'Agent tự làm, không hỏi. Bấm để đổi' : 'Agent hỏi trước mỗi bước. Bấm để đổi', onClick: handleToggleAutonomy },
     chatMode === 'image_gen' && { label: imageAspect, icon: Sparkles, title: 'Tỉ lệ ảnh, bấm để đổi', onClick: handleCycleAspect },
   ].filter(Boolean);
@@ -1841,7 +1837,7 @@ export default function App() {
               {isRunning && activeRunMode === 'agent' ? (
                 <>
                   <span className="timer-pill">
-                    <Clock size={12} /> {formatTime(run.remaining)}
+                    <Clock size={12} /> {clockText(run.remaining)}
                   </span>
                   {(agentStatus === 'running' || agentStatus === 'paused_user') && (
                     <button
@@ -1986,7 +1982,7 @@ export default function App() {
               label={pendingApproval ? 'Lumi đang xin duyệt' : run.guard ? run.guard.title : agentStatus === 'paused_user' ? 'Lumi đang tạm dừng' : agentStatus === 'paused_quota' ? 'Đang chờ nguồn AI' : 'Lumi đang xử lý'}
               detail={run.guard ? run.guard.body : statusText}
               held={Boolean(run.guard)}
-              time={formatTime(run.remaining)}
+              time={clockText(run.remaining)}
               paused={agentStatus === 'paused_user'}
               canPause={agentStatus === 'running' || agentStatus === 'paused_user'}
               onPause={handlePauseAgent}
@@ -2283,7 +2279,7 @@ export default function App() {
                 />
                 {isLumi && (
                   <>
-                    {hasMessages && <Lumi size={34} light={lumi.lightInk} mood={lumiMood} className="lumi-pop-in lumi-in-input" />}
+                    {hasMessages && <LumiInInput size={34} light={lumi.lightInk} mood={lumiMood} />}
                     <LumiPlusMenu groups={lumiPlusGroups} />
                     {attachInput}
                     {refImageInput}
@@ -2441,7 +2437,7 @@ export default function App() {
                     {chatMode === 'agent' && (
                       <>
                         <button className="chip" onClick={handleCycleTime} title="Đổi giới hạn thời gian">
-                          <Clock size={11.5} /> {TIME_PRESETS[timePresetIdx]?.label || '5 phút'}
+                          <Clock size={11.5} /> {TIME_PRESETS[timePresetIdx].label}
                         </button>
                         <button
                           className={`chip ${isFullAuto ? 'active' : ''}`}
