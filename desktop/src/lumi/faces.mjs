@@ -18,6 +18,8 @@ export const CHAINS = [
 ];
 
 const LIVELY = [6, 19, 21, 27];
+/** Xong việc và cảnh báo thì nảy mạnh như lúc được chạm. */
+const LOUD = ['done', 'ask', 'red_lock'];
 const SLOW = [9, 18, 20, 22];
 const FAST = [19, 21, 27];
 
@@ -180,7 +182,7 @@ export class LumiMotion {
     if (!this.pending && (mood !== this.mood || face !== this.face)) {
       this.pending = { mood, face };
       this.changedAt = now;
-      this.kick(LIVELY.includes(face) ? 0.085 : 0.032);
+      this.kick(LIVELY.includes(face) || LOUD.includes(mood) ? 0.085 : 0.032);
     }
     const age = now - this.changedAt;
     if (this.pending && age >= CLOSE) {
