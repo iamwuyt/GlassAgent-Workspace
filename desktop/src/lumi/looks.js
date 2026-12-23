@@ -21,7 +21,7 @@ export const LUMI_WALLPAPERS = [
   { id: 'tea', name: 'Trà ấm', light: false, css: 'radial-gradient(circle at 72% 24%, rgba(244,63,94,.52), transparent 48%), linear-gradient(160deg, #1f1218, #2e1509, #0f172a)' },
   { id: 'lumen', name: 'Đêm LŪMEN', light: false, css: 'radial-gradient(circle at 50% 82%, rgba(249,115,22,.42), transparent 48%), linear-gradient(180deg, #05070c, #0f172a, #1c1010)' },
   { id: 'obsidian', name: 'Obsidian', light: false, css: 'radial-gradient(circle at 80% 16%, rgba(56,189,248,.22), transparent 44%), linear-gradient(180deg, #020307, #090b10)' },
-  { id: 'v_classic', name: 'Video hồ hoàng hôn', light: false, css: 'linear-gradient(180deg, #1b2a4a, #3d4d6e, #a67458, #1c283e)', video: 'classic' },
+  { id: 'v_classic', name: 'Video hồ hoàng hôn', light: false, css: 'linear-gradient(180deg, #1b2a4a, #3d4d6e, #a67458, #1c283e)', video: 'classic', url: `${CDN}hf_20260826_124724_bc041163-d651-425f-aea3-2acc1efc2c96.mp4` },
   { id: 'v_terranova', name: 'Video Terranova', light: true, css: 'linear-gradient(180deg, #eef4fc, #f8fafc, #e2ebf7)', video: 'terranova', url: `${CDN}hf_20260816_125506_3a597378-ec85-4ebd-bd22-03b45508ac62.mp4` },
   { id: 'v_consentinel', name: 'Video ConSentinel', light: false, css: 'linear-gradient(180deg, #130b24, #24123d, #0e172a)', video: 'consentinel', url: `${CDN}hf_20260912_105953_21ad8049-9088-4a00-bad3-aee6b5575a2b.mp4` },
   { id: 'v_equilibrium', name: 'Video Equilibrium', light: false, css: 'linear-gradient(180deg, #07131a, #0d2230, #09111e)', video: 'equilibrium', url: `${CDN}hf_20260511_230229_7c9bc431-46cf-489a-948d-e8144d8eb5d4.mp4` },

@@ -19,11 +19,9 @@ import key_roles
 import rate_limiter
 
 ANTHROPIC_FALLBACK_MODELS = [
-    "claude-sonnet-4-5",
-    "claude-haiku-4-5",
-    "claude-opus-4-1",
-    "claude-sonnet-4-20250514",
-    "claude-3-5-haiku-20241022",
+    "claude-sonnet-5-6",
+    "claude-haiku-5-5",
+    "claude-opus-5-6",
 ]
 
 _THINK_BLOCK_RE = re.compile(r"<think(?:ing)?>[\s\S]*?</think(?:ing)?>\s*", re.I)
@@ -138,6 +136,12 @@ def _openai_compat_params(provider: str, model: str, max_tokens: int, temperatur
         mult = {"low": 2, "medium": 4, "high": 6}.get(effort, 4)
         return {"max_completion_tokens": max(max_tokens * mult, 2048), "reasoning_effort": effort}
     params: Dict[str, Any] = {"temperature": temperature, "max_tokens": max_tokens}
+    if provider == "deepseek":
+        # DeepSeek bật suy nghĩ sẵn; chỉ để bật khi chọn Cẩn trọng hoặc dùng bản Pro, còn lại tắt cho nhanh và rẻ.
+        deep = effort == "high" or "pro" in (model or "").lower()
+        params["thinking"] = {"type": "enabled" if deep else "disabled"}
+        if deep:
+            params["max_tokens"] = max_tokens + 8192
     if _supports_reasoning_effort(provider, model):
         params["max_tokens"] = max_tokens + {"low": 512, "medium": 2048, "high": 6144}.get(effort, 2048)
         if provider == "openrouter":
@@ -145,6 +149,18 @@ def _openai_compat_params(provider: str, model: str, max_tokens: int, temperatur
         else:
             params["reasoning_effort"] = effort
     return params
+
+
+def _anthropic_params(model: str, max_tokens: int) -> Dict[str, Any]:
+    """Không gửi temperature: Claude từ 4.7 trở lên báo lỗi 400. Claude 5 luôn suy nghĩ nên cần chừa thêm token."""
+    effort = current_effort()
+    generation = re.match(r"claude-[a-z]+-(\d+)", (model or "").lower())
+    if generation and 5 <= int(generation.group(1)) < 100:
+        return {
+            "max_tokens": max_tokens + {"low": 2048, "medium": 4096, "high": 8192}.get(effort, 4096),
+            "output_config": {"effort": effort},
+        }
+    return {"max_tokens": int(max_tokens * (1.5 if effort == "high" else 1))}
 
 
 def gemini_generation_config(model: str, max_tokens: int, temperature: float = 0.2) -> Dict[str, Any]:
@@ -218,7 +234,7 @@ def _raise_for_provider_error(provider: str, model: str, status_code: int, body:
     if _is_quota_error(status_code, body):
         raise QuotaLimitError(provider, f"{label} hết hạn mức/rate limit: {body[:900]}")
     if (provider == "gemini" and _gemini_auth_error(status_code, body)) or status_code in (401, 403):
-        raise ProviderAuthError(f"{label} key không hợp lệ ({status_code}): {body[:220]}")
+        raise ProviderAuthError(f"{label} key không hợp lệ ({status_code}): {body[:220]}", status_code)
     if status_code == 400 and "tool_use_failed" in body:
         raise ProviderQuirkError(f"{provider}/{model} gọi nhầm native tool: {body[:180]}")
     if _is_transient_error(status_code, body):
@@ -241,6 +257,10 @@ class QuotaLimitError(Exception):
 
 class ProviderAuthError(Exception):
     """Raised when an API key is invalid or unauthorized."""
+
+    def __init__(self, message: str, status_code: int = 401) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class ProviderQuirkError(Exception):
@@ -448,7 +468,7 @@ async def fetch_provider_models_detailed(provider: str, api_key: str) -> Tuple[L
                 _raise_for_provider_error("deepseek", "models", resp.status_code, resp.text)
             data = resp.json()
             models = [m["id"] for m in data.get("data", []) if m.get("id")]
-            uniq = sorted(set(models)) or ["deepseek-chat", "deepseek-reasoner"]
+            uniq = sorted(set(models)) or ["deepseek-flash", "deepseek-v4-pro"]
             return uniq, []
 
         if provider == "openai":
@@ -657,8 +677,7 @@ async def _call_single_key(
 
             payload = {
                 "model": model,
-                "max_tokens": int(max_tokens * (1.5 if current_effort() == "high" else 1)),
-                "temperature": 0.2,
+                **_anthropic_params(model, max_tokens),
                 "messages": [{"role": "user", "content": content}],
             }
             if system_prompt:
@@ -889,8 +908,7 @@ async def _stream_single_key(
             )
             payload = {
                 "model": model,
-                "max_tokens": int(max_tokens * (1.5 if current_effort() == "high" else 1)),
-                "temperature": 0.2,
+                **_anthropic_params(model, max_tokens),
                 "stream": True,
                 "messages": [{"role": "user", "content": content}],
             }
@@ -936,18 +954,15 @@ async def _stream_single_key(
         raise ValueError(f"Unsupported provider: {provider}")
 
 
-def _pick_test_model(provider: str, models: List[str]) -> Optional[str]:
-    """Pick a cheap, plain text model for the connection test (never an image/tts/embedding model)."""
-    if not models:
-        return None
-    preferred = DEFAULT_FALLBACK_MODELS.get(provider, {}).get("chat", "")
-    if preferred and preferred in models:
-        return preferred
+def _test_candidates(provider: str, models: List[str]) -> List[str]:
+    """Model để thử kết nối, theo thứ tự: model app hay dùng, rồi các model chữ khác mà key đang có."""
     skip = ("image", "tts", "audio", "embed", "whisper", "guard", "flux", "vision", "realtime", "transcribe", "veo", "imagen")
-    for m in models:
-        if not any(s in m.lower() for s in skip):
-            return m
-    return models[0]
+    known = [m for m in DEFAULT_FALLBACK_MODELS.get(provider, {}).values() if m in models]
+    text = [m for m in models if not any(s in m.lower() for s in skip)]
+    return list(dict.fromkeys(known + text)) or models[:1]
+
+
+MAX_TEST_MODELS = 4
 
 
 async def test_api_connection(provider: str, api_key: str, model: Optional[str] = None) -> Dict[str, Any]:
@@ -975,38 +990,38 @@ async def test_api_connection(provider: str, api_key: str, model: Optional[str] 
                 "free_count": len(free_models),
                 "reply": "OK (Miễn phí · Không cần Key)",
             }
-        chosen_model = model or _pick_test_model(provider, models)
+        # Key đã tải được danh sách model. Model đầu tiên không trả lời (đã ngừng, không trò chuyện được, key không
+        # được cấp riêng model đó...) thì thử model kế tiếp thay vì báo oan là key hỏng.
+        candidates = list(dict.fromkeys(([model] if model else []) + _test_candidates(provider, models)))[:MAX_TEST_MODELS]
+        chosen_model = candidates[0] if candidates else ""
         reply = ""
         warning = ""
-        if chosen_model:
+        failure: Optional[Exception] = None
+        for candidate in candidates:
             try:
                 reply = await _call_single_key(
                     provider=provider,
                     api_key=api_key,
-                    model=chosen_model,
+                    model=candidate,
                     system_prompt="Reply with only OK.",
                     user_prompt="Ping",
                     max_tokens=16,
                 )
-            except (ProviderAuthError, QuotaLimitError):
+            except (QuotaLimitError, httpx.TransportError):
                 raise
-            except Exception as model_exc:
-                # The key works (model list loaded) but this particular model cannot chat
-                # (image/tts model, retired id...). Verify the key with a plain text model instead
-                # of wrongly flagging the key as invalid.
-                fallback = _pick_test_model(provider, [m for m in models if m != chosen_model])
-                if not model or not fallback:
+            except Exception as exc:
+                if isinstance(exc, ProviderAuthError) and exc.status_code == 401:
                     raise
-                reply = await _call_single_key(
-                    provider=provider,
-                    api_key=api_key,
-                    model=fallback,
-                    system_prompt="Reply with only OK.",
-                    user_prompt="Ping",
-                    max_tokens=16,
-                )
-                warning = f"Key hợp lệ, nhưng model '{chosen_model}' không trò chuyện được: {str(model_exc)[:160]}"
-                chosen_model = fallback
+                failure = failure or exc
+                continue
+            if failure and model:
+                warning = f"Key hợp lệ, nhưng model '{model}' không trò chuyện được: {str(failure)[:160]}"
+            chosen_model, failure = candidate, None
+            break
+        if isinstance(failure, (ProviderAuthError, TransientServerError)):
+            raise failure
+        if failure:
+            raise TransientServerError(str(failure))
         latency_ms = int((time.perf_counter() - started) * 1000)
         out: Dict[str, Any] = {
             "ok": True,
@@ -1027,7 +1042,7 @@ async def test_api_connection(provider: str, api_key: str, model: Optional[str] 
             "ok": False,
             "status_hint": "busy",
             "latency_ms": latency_ms,
-            "error": f"Model đang quá tải tạm thời (key vẫn hợp lệ — hãy chọn model khác rồi test lại): {exc}",
+            "error": f"Key tải được danh sách model nhưng chưa model nào trả lời. Hãy thử lại sau hoặc chọn model khác: {exc}",
         }
     except httpx.TransportError as exc:
         # Mất mạng thì chưa biết key đúng hay sai, không được đánh dấu key hỏng.
@@ -1056,6 +1071,7 @@ async def test_api_connection(provider: str, api_key: str, model: Optional[str] 
 
 
 FALLBACK_PROVIDER_ORDER = ("gemini", "groq", "openrouter", "mistral", "deepseek", "cloudflare", "openai", "anthropic")
+GROQ_PLAIN_MODEL = "qwen/qwen3.8-27b"  # dùng thay khi gpt-oss cứ gọi công cụ thay vì trả lời bằng chữ
 DEFAULT_FALLBACK_MODELS = {
     "gemini": {
         "chat": "gemini-2.5-flash",
@@ -1066,12 +1082,12 @@ DEFAULT_FALLBACK_MODELS = {
         "vision": "gemini-2.5-flash",
     },
     "groq": {
-        "chat": "llama-3.3-70b-versatile",
-        "search": "llama-3.3-70b-versatile",
+        "chat": "openai/gpt-oss-120b",
+        "search": "openai/gpt-oss-120b",
         "thinking": "openai/gpt-oss-120b",
-        "coder": "llama-3.3-70b-versatile",
-        "coordinator": "llama-3.3-70b-versatile",
-        "vision": "meta-llama/llama-4-scout-17b-16e-instruct",
+        "coder": "openai/gpt-oss-120b",
+        "coordinator": "openai/gpt-oss-120b",
+        "vision": "qwen/qwen3.8-27b",
     },
     "openrouter": {
         "chat": "meta-llama/llama-3.3-70b-instruct:free",
@@ -1090,11 +1106,11 @@ DEFAULT_FALLBACK_MODELS = {
         "vision": "pixtral-large-latest",
     },
     "deepseek": {
-        "chat": "deepseek-chat",
-        "search": "deepseek-chat",
-        "thinking": "deepseek-reasoner",
-        "coder": "deepseek-chat",
-        "coordinator": "deepseek-chat",
+        "chat": "deepseek-flash",
+        "search": "deepseek-flash",
+        "thinking": "deepseek-v4-pro",
+        "coder": "deepseek-flash",
+        "coordinator": "deepseek-flash",
         "vision": "",
     },
     "cloudflare": {
@@ -1114,12 +1130,12 @@ DEFAULT_FALLBACK_MODELS = {
         "vision": "gpt-4o",
     },
     "anthropic": {
-        "chat": "claude-3-5-haiku-20241022",
-        "search": "claude-3-5-haiku-20241022",
-        "thinking": "claude-sonnet-4-20250514",
-        "coder": "claude-sonnet-4-20250514",
-        "coordinator": "claude-sonnet-4-20250514",
-        "vision": "claude-sonnet-4-20250514",
+        "chat": "claude-haiku-5-5",
+        "search": "claude-haiku-5-5",
+        "thinking": "claude-sonnet-5-6",
+        "coder": "claude-sonnet-5-6",
+        "coordinator": "claude-sonnet-5-6",
+        "vision": "claude-sonnet-5-6",
     },
 }
 
@@ -1268,7 +1284,7 @@ class MultiProviderLLM:
         if role == "vision":
             for m in cached:
                 ml = m.lower()
-                if any(tag in ml for tag in ("flash", "pro", "4o", "gpt-4.1", "claude", "vision", "scout", "maverick")):
+                if any(tag in ml for tag in ("flash", "pro", "4o", "gpt-4.1", "claude", "vision", "scout", "maverick", "qwen3.8")):
                     return m
         elif role == "coder":
             for m in cached:
@@ -1293,11 +1309,11 @@ class MultiProviderLLM:
         if preferred and preferred != failed_model and preferred not in cands:
             cands.append(preferred)
         if provider == "gemini":
-            for m in ("gemini-flash-latest", "gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-2.0-flash"):
+            for m in ("gemini-flash-latest", "gemini-2.5-flash", "gemini-flash-lite-latest"):
                 if m != failed_model and (not cached or m in cached) and m not in cands:
                     cands.append(m)
-        elif provider == "groq":
-            for m in ("llama-3.3-70b-versatile", "llama-3.1-8b-instant"):
+        elif provider == "groq" and role != "vision":  # hai model này không đọc được ảnh
+            for m in ("openai/gpt-oss-120b", "openai/gpt-oss-20b"):
                 if m != failed_model and m not in cands:
                     cands.append(m)
         return cands[:2]
@@ -1567,11 +1583,11 @@ class MultiProviderLLM:
                     continue
                 except ProviderQuirkError as qkerr:
                     last_err = qkerr
-                    if provider == "groq" and model != "llama-3.3-70b-versatile":
+                    if provider == "groq" and model != GROQ_PLAIN_MODEL:
                         try:
                             await _extra()
-                            text = await _attempt(provider, api_key, "llama-3.3-70b-versatile")
-                            return text, _success(provider, key_entry, "llama-3.3-70b-versatile", started, rotated_from=f"{provider}/{model}")
+                            text = await _attempt(provider, api_key, GROQ_PLAIN_MODEL)
+                            return text, _success(provider, key_entry, GROQ_PLAIN_MODEL, started, rotated_from=f"{provider}/{model}")
                         except Exception:
                             pass
                     skipped_providers.add(provider)

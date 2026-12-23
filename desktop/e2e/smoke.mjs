@@ -697,6 +697,13 @@ try {
     await page.waitForTimeout(400);
     await shot('19-an-toan');
     assert.equal((await api('/api/config')).settings.smart_stop_target, true);
+    const orange = card.getByTestId('orange-ask');
+    assert.equal(await orange.isChecked(), true);
+    await orange.click();
+    await page.waitForTimeout(400);
+    assert.equal((await api('/api/config')).settings.orange_ask, false);
+    await orange.click();
+    await page.waitForTimeout(400);
     await page.keyboard.press('Escape');
   });
 

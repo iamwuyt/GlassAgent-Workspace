@@ -254,7 +254,7 @@ async def _gemini_google_search_grounding(
             if ml.startswith("gemini-") and "flash" in ml and not any(x in ml for x in ("omni", "tts", "image", "audio", "lite-preview")):
                 if m not in cand_models:
                     cand_models.append(m)
-        for fb in ("gemini-flash-latest", "gemini-2.5-flash", "gemini-2.0-flash"):
+        for fb in ("gemini-flash-latest", "gemini-2.5-flash"):
             if fb not in cand_models:
                 cand_models.append(fb)
         for model_name in cand_models[:5]:
@@ -753,6 +753,13 @@ class AgentEngine:
             return False
         return await self._hold(emit, "smart_stop", f"Đã đủ {done_steps} bước", "Bấm Tiếp tục để Lumi làm thêm, hoặc Dừng nếu vậy là đủ.")
 
+    @staticmethod
+    def _label_for(action: Dict[str, Any], thought: str, page: Optional[Dict[str, Any]]) -> str:
+        """Chữ trên nút hoặc ô sắp chạm; nhìn màn hình mà AI không ghi chữ trên nút thì dùng lời giải thích của bước."""
+        if str(action.get("type")).startswith("cdp_"):
+            return safety.label_of(safety.element_of(page, action))
+        return str(action.get("label") or thought)
+
     async def _red_lock(
         self, emit: EmitFn, step_idx: int, action: Dict[str, Any], thought: str, history_lines: List[str], page: Optional[Dict[str, Any]] = None
     ) -> Optional[bool]:
@@ -760,12 +767,13 @@ class AgentEngine:
 
         Áp dụng cả khi chạy tự động và khi thao tác đã được "luôn cho phép".
         """
+        label = self._label_for(action, thought, page)
         if str(action.get("type")).startswith("cdp_"):
-            element = safety.element_of(page, action)
-            reason = safety.red_reason(action, label=safety.label_of(element), field=element.get("field", ""), url=str((page or {}).get("url") or ""))
+            field = safety.element_of(page, action).get("field", "")
+            reason = safety.red_reason(action, label=label, field=field, url=str((page or {}).get("url") or ""))
         else:
             window = await asyncio.to_thread(safety.front_window)
-            reason = safety.red_reason(action, label=str(action.get("label") or thought), window=window)
+            reason = safety.red_reason(action, label=label, window=window)
         if not reason:
             return None
         masked = run_log.title_of(action)
@@ -1039,11 +1047,17 @@ class AgentEngine:
         action_desc: str,
         emit: EmitFn,
         screenshot: Optional[str] = None,
+        page: Optional[Dict[str, Any]] = None,
     ) -> str:
+        # Tầng Cam luôn hỏi, kể cả khi chạy Tự động hoặc loại thao tác này đã được "luôn cho phép".
+        orange = self.store.config["settings"].get("orange_ask", True) and safety.needs_approval(
+            action, label=self._label_for(action, thought, page)
+        )
         always_allowed = self.store.config.get("always_allowed_actions", [])
         safe_readonly_actions = {"cdp_goto", "cdp_read", "cdp_scroll", "scroll", "wait", "screenshot", "cdp_back"}
-        if autonomy_mode == "full_auto" or atype in always_allowed or atype in safe_readonly_actions:
+        if not orange and (autonomy_mode == "full_auto" or atype in always_allowed or atype in safe_readonly_actions):
             return "auto"
+        can_always = not orange and atype not in safety.ORANGE_ACTIONS
 
         async with self._approval_lock:
             if self._stop_event.is_set():
@@ -1051,7 +1065,7 @@ class AgentEngine:
             self.status = "awaiting_approval"
             self._approval_event.clear()
             self._approval_decision = None
-            self._asking = {"step": step_idx, "action": action, "description": action_desc}
+            self._asking = {"step": step_idx, "action": action, "description": action_desc, "can_always": can_always}
             await emit(
                 {
                     "type": "approval_required",
@@ -1062,6 +1076,7 @@ class AgentEngine:
                     "action_type": atype,
                     "description": action_desc,
                     "action_desc": action_desc,
+                    "can_always": can_always,
                     "screenshot": screenshot,
                 }
             )
@@ -1071,7 +1086,7 @@ class AgentEngine:
                 return "stop"
             self.status = "running"
             if self._approval_decision == "allow_always":
-                if atype not in ("run_command", "delete_file"):
+                if can_always:
                     self.store.add_always_allowed(atype)
                 return "allow"
             if self._approval_decision == "allow_once":
@@ -1322,6 +1337,7 @@ class AgentEngine:
                 atype=atype,
                 action_desc=action_desc,
                 emit=emit,
+                page=current_snapshot,
             )
             if verdict == "stop":
                 return {"status": "done", "summary": f"Đã dừng khi chờ duyệt bước {step_idx}."}

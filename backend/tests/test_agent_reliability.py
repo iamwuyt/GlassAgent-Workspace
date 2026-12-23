@@ -94,6 +94,7 @@ def _writes_later(marker, delay):
 
 def test_stop_kills_the_running_command(engine, tmp_path):
     marker = tmp_path / "van_chay.txt"
+    engine.store.config["settings"]["orange_ask"] = False
     script(engine, [{"mode": "browser_cdp", "action": {"type": "run_command", "command": _writes_later(marker, 3)}}])
 
     async def main():

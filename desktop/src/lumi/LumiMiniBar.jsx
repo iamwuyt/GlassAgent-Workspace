@@ -137,7 +137,7 @@ export default function LumiMiniBar({ run, look, light, mood, canPause, exiting,
                 <p>{approval.description || 'Thao tác này cần bạn xác nhận.'}</p>
                 <div>
                   <button type="button" className="main" onClick={() => onDecision('allow_once')}>Cho phép</button>
-                  {!['run_command', 'delete_file'].includes(approval.action?.type) && <button type="button" onClick={() => onDecision('allow_always')}>Luôn phép</button>}
+                  {approval.can_always !== false && <button type="button" onClick={() => onDecision('allow_always')}>Luôn phép</button>}
                   <button type="button" className="deny" onClick={() => onDecision('deny')}>Từ chối</button>
                 </div>
               </div>

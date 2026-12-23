@@ -465,7 +465,7 @@ export default function FloatingMiniBar({
                   >
                     Cho phép
                   </button>
-                  {pendingApproval.action?.type !== 'run_command' && pendingApproval.action?.type !== 'delete_file' && (
+                  {pendingApproval.can_always !== false && (
                     <button
                       type="button"
                       className="lmb-app-btn"
