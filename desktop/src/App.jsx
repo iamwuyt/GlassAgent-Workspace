@@ -1827,7 +1827,7 @@ export default function App() {
                       <div className={`msg assistant ${m.indent ? 'agent-reply' : ''}`} key={i}>
                         <span className={`avatar-orb ${roleKey}`} />
                         <div className="bubble" title={[m.agentName, m.model].filter(Boolean).join(' · ')}>
-                          <div className={`agent-meta ${m.search_duration_sec ? '' : 'plain'}`}>
+                          <div className={`agent-meta ${m.search_duration_sec || m.local ? '' : 'plain'}`}>
                             <span className={`agent-tag ${roleKey}`}>
                               {(m.agentName === 'Dựng Web' ? 'Code Web' : m.agentName) || (roleKey === 'coord' ? 'Điều phối' : roleKey === 'mcp' ? 'MCP' : 'Vision')}
                             </span>
