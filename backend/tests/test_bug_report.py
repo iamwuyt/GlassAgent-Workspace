@@ -3,13 +3,14 @@ import asyncio
 import base64
 import io
 import json
+from pathlib import Path
 
 import pytest
 from PIL import Image
 
 import bug_report
 import mobile_bridge
-from bug_report import BugReportError, BugReports
+from bug_report import BugReportError, BugReports, page
 from fake_github import TOKEN, FakeGitHub
 
 
@@ -150,3 +151,10 @@ def test_api(monkeypatch, tmp_path, hub):
         assert client.post("/api/bug-report", json={"text": "Lỗi", "images": ["###"]}).status_code == 400
         assert TOKEN not in client.get("/api/bug-report").text + client.get("/api/config").text
         assert client.delete("/api/bug-report/account").json()["connected"] is False
+
+
+def test_page_matches_the_phones():
+    """bug_pages.json giống hệt lumi-doi-chieu/bug_pages.json ở repo điện thoại."""
+    data = json.loads((Path(__file__).parent / "bug_pages.json").read_text(encoding="utf-8"))
+    for row in data["pages"]:
+        assert page(row["report"], row["images"]) == row["out"]
