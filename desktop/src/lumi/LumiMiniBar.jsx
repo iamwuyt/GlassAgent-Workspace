@@ -61,7 +61,7 @@ function Scan({ kind }) {
 
 const STATE = {
   running: 'Lumi đang xử lý',
-  waiting_approval: 'Cần bạn xác nhận',
+  waiting_approval: 'Cần xác nhận',
   paused_quota: 'Tạm dừng',
   paused_user: 'Tạm dừng',
 };
@@ -137,8 +137,8 @@ export default function LumiMiniBar({ run, look, light, mood, canPause, exiting,
                 <p>{approval.description || 'Thao tác này cần bạn xác nhận.'}</p>
                 <div>
                   <button type="button" className="main" onClick={() => onDecision('allow_once')}>Cho phép</button>
-                  {!['run_command', 'delete_file'].includes(approval.action?.type) && <button type="button" onClick={() => onDecision('allow_always')}>Luôn cho phép</button>}
-                  <button type="button" onClick={() => onDecision('deny')}>Từ chối</button>
+                  {!['run_command', 'delete_file'].includes(approval.action?.type) && <button type="button" onClick={() => onDecision('allow_always')}>Luôn phép</button>}
+                  <button type="button" className="deny" onClick={() => onDecision('deny')}>Từ chối</button>
                 </div>
               </div>
             )}
@@ -147,7 +147,7 @@ export default function LumiMiniBar({ run, look, light, mood, canPause, exiting,
                 <p><b>{quota.title}.</b> {quota.body}</p>
                 <div>
                   <button type="button" className="main" onClick={onResumeQuota}>Tiếp tục</button>
-                  <button type="button" onClick={onExpand}>Mở để đổi key</button>
+                  <button type="button" onClick={onExpand}>Đổi API Key</button>
                 </div>
               </div>
             )}

@@ -91,11 +91,11 @@ export default function Tour({ light, onDone }) {
     <div className={`lumi-tour ${spot ? '' : 'plain'}`} ref={frameRef} role="dialog" aria-modal="true" aria-label="Hướng dẫn sử dụng" data-testid="lumi-tour">
       {spot && <div className="lumi-tour-spot" style={spot} />}
       <div className="lumi-tour-card" ref={cardRef} style={place || { visibility: 'hidden' }}>
-        <Lumi size={92} light={light} mood={step.mood} />
+        <Lumi size={78} light={light} mood={step.mood} />
         <div className="lumi-tour-body" aria-live="polite">
-          <div className="lumi-tour-head"><h2>{step.title}</h2><span>{at + 1}/{steps.length}</span></div>
+          <div className="lumi-tour-head"><h2>{at + 1}. {step.title}</h2><span>{at + 1}/{steps.length}</span></div>
           <p>{step.body}</p>
-          <small>{step.tip}</small>
+          <small>Mẹo: {step.tip}</small>
           <div className="lumi-tour-bar"><i style={{ transform: `scaleX(${(at + 1) / steps.length})` }} /></div>
           <div className="lumi-tour-foot">
             <button type="button" onClick={() => finish(false)}>Bỏ qua</button>

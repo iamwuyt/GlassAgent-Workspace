@@ -73,6 +73,7 @@ const TIME_PRESETS = [
   { label: '60 phút', sec: 3600 },
   { label: 'Không giới hạn', sec: 0 }, // chỉ giao diện Lumi có nấc này
 ];
+const DEFAULT_TIME = 0; // 5 phút: đang ở mức này thì giao diện Lumi không hiện nhãn thời gian
 
 function genImgSrc(gi) {
   if (!gi) return '';
@@ -112,13 +113,7 @@ function playCrystalSound(enabled, freq = 1220, dur = 0.13) {
   } catch (_) {}
 }
 
-const LUMI_HINTS = {
-  chat: 'Hỏi Lumi bất cứ điều gì...',
-  image_gen: 'Mô tả ảnh muốn tạo...',
-  agent: 'Giao việc cho Lumi làm trên máy...',
-  web_builder: 'Mô tả trang web muốn dựng...',
-  code_studio: 'Mô tả đoạn mã cần viết...',
-};
+const LUMI_HINT = 'Hỏi Lumi bất cứ điều gì...';
 
 const HEADLINE_TEMPLATES = [
   (n) => (n ? `Bắt đầu công việc nào, ${n}` : 'Bắt đầu công việc nào'),
@@ -1676,13 +1671,13 @@ export default function App() {
       { label: 'Thu gọn thành Mini-Bar', icon: Minimize2, onClick: handleMinimizeToPill, title: 'Thu gọn thành thanh Mini-Bar nổi' },
     ],
   ] : [];
-  // Lựa chọn đang có hiệu lực hiện ngay trên ô nhập, vì nút + che chúng đi.
+  // Lựa chọn khác mặc định hiện ngay phía trên ô nhập, vì nút + che chúng đi.
   const lumiActive = !isLumi ? [] : [
     chatMode === 'chat' && chatSearch && { label: 'Tìm kiếm', icon: Globe, title: 'Đang bật Tìm kiếm, bấm để tắt', onClick: () => setChatSearch(false) },
     chatMode === 'chat' && chatThinking && { label: 'Suy nghĩ', icon: Brain, title: 'Đang bật Suy nghĩ, bấm để tắt', onClick: () => setChatThinking(false) },
-    chatMode === 'agent' && { label: TIME_PRESETS[timePresetIdx].label, icon: Clock, title: timeLimited ? 'Agent dừng sau thời gian này, bấm để đổi' : 'Agent chạy tới khi xong việc, bấm để đổi', onClick: handleCycleTime },
-    chatMode === 'agent' && { label: isFullAuto ? 'Tự động' : 'Xin duyệt', warn: isFullAuto, icon: Shield, title: isFullAuto ? 'Agent tự làm, không hỏi. Bấm để đổi' : 'Agent hỏi trước mỗi bước. Bấm để đổi', onClick: handleToggleAutonomy },
-    chatMode === 'image_gen' && { label: imageAspect, icon: Sparkles, title: 'Tỉ lệ ảnh, bấm để đổi', onClick: handleCycleAspect },
+    chatMode === 'agent' && timePresetIdx !== DEFAULT_TIME && { label: TIME_PRESETS[timePresetIdx].label, icon: Clock, title: timeLimited ? 'Agent dừng sau thời gian này, bấm để đổi' : 'Agent chạy tới khi xong việc, bấm để đổi', onClick: handleCycleTime },
+    chatMode === 'agent' && isFullAuto && { label: 'Tự động', warn: true, icon: Shield, title: 'Agent tự làm, không hỏi. Bấm để đổi', onClick: handleToggleAutonomy },
+    chatMode === 'image_gen' && imageAspect !== '1:1' && { label: imageAspect, icon: Sparkles, title: 'Tỉ lệ ảnh, bấm để đổi', onClick: handleCycleAspect },
   ].filter(Boolean);
 
   function handleToggleCanvas() {
@@ -1700,6 +1695,50 @@ export default function App() {
           : 'print("Xin chào từ GlassAgent Code Studio!")',
     });
   }
+
+  // Ảnh mẫu, tệp và thư mục đang gắn: giao diện Lumi đặt phía trên để ô nhập luôn là một viên thuốc.
+  const attached = (
+    <>
+      {chatMode === 'image_gen' && refImages.length > 0 && (
+        <div className="ref-img-strip">
+          {refImages.map((rf) => (
+            <div key={rf.id} className="ref-thumb" title={rf.name}>
+              <img src={rf.dataUrl} alt={rf.name} />
+              <button
+                type="button"
+                className="ref-thumb-del"
+                onClick={() => setRefImages((prev) => prev.filter((x) => x.id !== rf.id))}
+                aria-label="Xóa ảnh tham chiếu"
+              >
+                <X size={10} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {(attachedFile || selectedFolder) && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          {selectedFolder && (
+            <div className="attach-pill" title={selectedFolder.path}>
+              <FolderOpen size={11.5} />
+              <span>{selectedFolder.name} ({selectedFolder.supported_count} tệp)</span>
+              <button onClick={() => setSelectedFolder(null)} aria-label="Bỏ thư mục">
+                <X size={11} />
+              </button>
+            </div>
+          )}
+          {attachedFile && (
+            <div className="attach-pill">
+              <span>{attachedFile.name}</span>
+              <button onClick={() => setAttachedFile(null)} aria-label="Bỏ tệp đính kèm">
+                <X size={11} />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
 
   const refImageInput = (
     <input
@@ -1804,10 +1843,10 @@ export default function App() {
             <div className="lumi-nav-side no-drag">
               {!sidebarOpen && (
                 <button className="sb-icon-btn" onClick={() => { cue('glass_slide'); setSidebarOpen(true); }} title="Mở lịch sử cuộc trò chuyện">
-                  <PanelLeft size={17} />
+                  <PanelLeft size={16} />
                 </button>
               )}
-              {hasMessages && <Lumi size={30} light={lumi.lightInk} mood={lumiMood} className="lumi-pop-in" />}
+              {hasMessages && <Lumi size={28} light={lumi.lightInk} mood={lumiMood} className="lumi-pop-in" />}
               <LumiModeMenu modes={lumiModes} current={chatMode} onPick={(id) => { cue('blink'); setChatMode(id); }} />
             </div>
             <div className="lumi-nav-side no-drag">
@@ -2055,8 +2094,8 @@ export default function App() {
                     return (
                       <div className={`msg assistant ${m.indent ? 'agent-reply' : ''}`} key={i}>
                         <span className={`avatar-orb ${roleKey}`} />
-                        <div className="bubble">
-                          <div className="agent-meta">
+                        <div className="bubble" title={isLumi ? [m.agentName, m.model].filter(Boolean).join(' · ') : undefined}>
+                          <div className={`agent-meta ${m.search_duration_sec ? '' : 'plain'}`}>
                             <span className={`agent-tag ${roleKey}`}>
                               {(isLumi && m.agentName === 'Dựng Web' ? 'Code Web' : m.agentName) || (roleKey === 'coord' ? 'Điều phối' : roleKey === 'mcp' ? 'MCP' : 'Vision')}
                             </span>
@@ -2254,6 +2293,14 @@ export default function App() {
                 </div>
               )}
 
+              {isLumi && (lumiActive.length > 0 || refImages.length > 0 || attachedFile || selectedFolder) && (
+                <div className="lumi-over no-drag">
+                  {lumiActive.map(({ icon: Icon, label, title, warn, onClick }) => (
+                    <button type="button" key={label} className={warn ? 'warn' : ''} onClick={onClick} title={title}><Icon size={12} /> {label}</button>
+                  ))}
+                  {attached}
+                </div>
+              )}
               <div
                 className={`card no-drag ${chatMode === 'chat' ? 'mode-chat' : 'mode-agent'} ${dragOverCard ? 'is-drag-over' : ''}`}
                 onPointerMove={handleComposerMove}
@@ -2279,7 +2326,7 @@ export default function App() {
                 />
                 {isLumi && (
                   <>
-                    {hasMessages && <LumiInInput size={34} light={lumi.lightInk} mood={lumiMood} />}
+                    {hasMessages && <LumiInInput size={36} light={lumi.lightInk} mood={lumiMood} />}
                     <LumiPlusMenu groups={lumiPlusGroups} />
                     {attachInput}
                     {refImageInput}
@@ -2290,7 +2337,7 @@ export default function App() {
                   className="ph-input"
                   placeholder={
                     isLumi
-                      ? voiceState === 'listening' ? 'Đang nghe, nói xong thì thả nút...' : voiceState === 'writing' ? 'Đang chép lời nói...' : LUMI_HINTS[chatMode]
+                      ? voiceState === 'listening' ? 'Đang nghe, nói xong thì thả nút...' : voiceState === 'writing' ? 'Đang chép lời nói...' : LUMI_HINT
                       : chatMode === 'chat'
                       ? 'Nhắn tin bình thường (gõ @ để gắn nhanh tệp/thư mục, /compact để nén ngữ cảnh)...'
                       : chatMode === 'image_gen'
@@ -2345,53 +2392,7 @@ export default function App() {
                   }}
                 />
 
-                {chatMode === 'image_gen' && refImages.length > 0 && (
-                  <div className="ref-img-strip">
-                    {refImages.map((rf) => (
-                      <div key={rf.id} className="ref-thumb" title={rf.name}>
-                        <img src={rf.dataUrl} alt={rf.name} />
-                        <button
-                          type="button"
-                          className="ref-thumb-del"
-                          onClick={() => setRefImages((prev) => prev.filter((x) => x.id !== rf.id))}
-                          aria-label="Xóa ảnh tham chiếu"
-                        >
-                          <X size={10} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {(attachedFile || selectedFolder) && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                    {selectedFolder && (
-                      <div className="attach-pill" title={selectedFolder.path}>
-                        <FolderOpen size={11.5} />
-                        <span>{selectedFolder.name} ({selectedFolder.supported_count} tệp)</span>
-                        <button onClick={() => setSelectedFolder(null)} aria-label="Bỏ thư mục">
-                          <X size={11} />
-                        </button>
-                      </div>
-                    )}
-                    {attachedFile && (
-                      <div className="attach-pill">
-                        <span>{attachedFile.name}</span>
-                        <button onClick={() => setAttachedFile(null)} aria-label="Bỏ tệp đính kèm">
-                          <X size={11} />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {isLumi && lumiActive.length > 0 && (
-                  <div className="lumi-active">
-                    {lumiActive.map(({ icon: Icon, label, title, warn, onClick }) => (
-                      <button type="button" key={label} className={warn ? 'warn' : ''} onClick={onClick} title={title}><Icon size={12} /> {label}</button>
-                    ))}
-                  </div>
-                )}
+                {!isLumi && attached}
                 {isLumi ? sendButton : (
                 <div className="tools">
                   <div className="chips">

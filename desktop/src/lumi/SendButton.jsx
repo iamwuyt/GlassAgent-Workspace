@@ -104,7 +104,7 @@ export default function SendButton({ running, onSend, onText, onState, onError }
   const hint = running ? 'Dừng ngay' : state === 'listening' ? 'Thả nút khi nói xong' : state === 'writing' ? 'Đang chép lời nói' : 'Gửi lệnh (giữ nút hoặc giữ Ctrl + phím cách để nói)';
   return (
     <button type="button" className={`send-btn ${running ? 'stopping' : ''} ${state}`} onPointerDown={down} onPointerUp={up} onPointerCancel={() => { up(); hold.current.spoke = false; }} onContextMenu={(e) => e.preventDefault()} onClick={click} title={hint} aria-label={hint} data-testid="lumi-send">
-      {running ? <Square size={11} color="currentColor" fill="currentColor" /> : <ArrowUp size={17} color="currentColor" strokeWidth={2.2} />}
+      {running ? <Square size={11} color="currentColor" fill="currentColor" /> : <ArrowUp size={16} color="currentColor" strokeWidth={2.8} />}
     </button>
   );
 }

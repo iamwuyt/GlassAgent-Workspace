@@ -100,9 +100,22 @@ export function LumiPlusMenu({ groups }) {
   );
 }
 
+/** Lumi giữa màn hình: 126 px như maket, lớn dần theo chiều cao cửa sổ để giữ đúng tỉ lệ. */
+const homeSize = () => Math.round(Math.max(126, Math.min(168, window.innerHeight * 0.19)));
+function useHomeSize() {
+  const [size, setSize] = useState(homeSize);
+  useEffect(() => {
+    const fit = () => setSize(homeSize());
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, []);
+  return size;
+}
+
 export function LumiHome({ name, slot, seed, mode, light, mood, onSuggest, onPoke }) {
   const greeting = greetingFor(slot, name, seed);
   const pokes = useRef(0);
+  const size = useHomeSize();
   const lumiRef = useLumiHome();
   function poke() {
     const [face, tone, ms] = POKES[pokes.current++ % POKES.length];
@@ -111,7 +124,7 @@ export function LumiHome({ name, slot, seed, mode, light, mood, onSuggest, onPok
   }
   return (
     <div className="lumi-home no-drag">
-      <button ref={lumiRef} type="button" className="lumi-float" onClick={poke} aria-label="Chạm vào Lumi" data-testid="lumi-poke"><Lumi size={150} light={light} mood={mood} follow onSleep={() => document.hasFocus() && sound.sfx('yawn_idle')} /></button>
+      <button ref={lumiRef} type="button" className="lumi-float" onClick={poke} aria-label="Chạm vào Lumi" data-testid="lumi-poke"><Lumi size={size} light={light} mood={mood} follow onSleep={() => document.hasFocus() && sound.sfx('yawn_idle')} /></button>
       <h1 className="lumi-greeting">{greeting}</h1>
       <div className="lumi-suggest">
         {(LUMI_SUGGESTIONS[mode] || LUMI_SUGGESTIONS.chat).map(([label, text]) => (

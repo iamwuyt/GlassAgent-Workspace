@@ -743,14 +743,21 @@ try {
   await step('Agent chạy không giới hạn thời gian: đồng hồ hiện vô cực', async () => {
     await newChat();
     await setMode('Agent');
-    for (let i = 0; i < 6 && !(await page.getByTitle('Agent chạy tới khi xong việc, bấm để đổi').count()); i += 1) {
-      await page.getByTitle('Agent dừng sau thời gian này, bấm để đổi').click();
+    await page.getByTestId('lumi-plus').click();
+    const limit = page.getByTitle('Đổi giới hạn thời gian');
+    for (let i = 0; i < 6 && !(await limit.getByText('Không giới hạn', { exact: true }).count()); i += 1) {
+      await limit.click();
       await page.waitForTimeout(200);
     }
-    await page.getByText('Không giới hạn', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    const chip = page.getByTitle('Agent chạy tới khi xong việc, bấm để đổi');
+    await chip.getByText('Không giới hạn', { exact: true }).waitFor();
     assert.equal((await api('/api/config')).settings.default_time_limit_sec, 0);
-    await page.getByTitle('Agent chạy tới khi xong việc, bấm để đổi').click();
-    await page.getByText('5 phút', { exact: true }).waitFor();
+    await chip.click();
+    await chip.waitFor({ state: 'detached' }); // về mức mặc định 5 phút thì ô nhập không còn nhãn
+    await page.getByTestId('lumi-plus').click();
+    await limit.getByText('5 phút', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
   });
 
   await step('Không có lỗi JavaScript trong suốt phiên', async () => {
