@@ -632,6 +632,9 @@ def test_monthly_day(day, now, next_):
 
 def test_packing_and_shopping(clock):
     assert "Đồ đi công tác" in said(clock, "xem danh sách đồ đi công tác")
+    said(clock, "đã xếp quần áo vào vali")
+    said(clock, "hoàn tác")
+    assert "(đã xếp)" not in said(clock, "xem danh sách đồ đi công tác")
     said(clock, "thêm sạc dự phòng vào đồ đi công tác")
     said(clock, "thêm sữa vào danh sách mua")
     assert "Đã chép 1 món" in said(clock, "chép danh sách cần mua") and clock.clip[0].lower() == "cần mua:\n- sữa"
@@ -681,3 +684,7 @@ def test_steps_and_delayed_steps(desk, monkeypatch):
 
 def test_clean_name():
     assert folders.clean_name('a/b:c*?"<>|. ') == "a b c"
+
+
+def test_later_says_when(clock):
+    assert said(clock, "chụp màn hình sau 3 giây") == "3 giây nữa mình chụp màn hình."

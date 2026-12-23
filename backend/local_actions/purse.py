@@ -177,7 +177,9 @@ def drop_last(m: Match, ctx: Context) -> str:
 @action("343")
 def packing(m: Match, ctx: Context) -> str:
     def edit(book: Dict[str, Any]) -> str:
-        items = book["trip"] = book["trip"] or [{"text": name, "done": False} for name in RULES["trip"]]
+        items = book["trip"] or [{"text": name, "done": False} for name in RULES["trip"]]
+        if m.op != "view":  # chỉ xem thì không tính là một việc để hoàn tác
+            book["trip"] = items
         names = [i["text"] for i in items]
         if m.op == "add":
             if _find(names, m.args["text"]) >= 0 and fold(m.args["text"]) in map(fold, names):

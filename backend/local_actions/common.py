@@ -65,6 +65,8 @@ def do(m: Match, ctx: Context) -> Reply:
         ctx.timers.add("later", m.name, seconds=int(m.args["sec"]), then=m.data["then"])
         if steps:
             lines.append(f"{_length(m)} nữa mình làm tiếp: {m.data['then']}.")
+        elif not lines:
+            lines.append(f"{_length(m)} nữa mình {m.data['then']}.")
     return Reply("\n".join(lines), out.image, out.pill, out.show)
 
 
