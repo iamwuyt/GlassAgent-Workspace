@@ -260,21 +260,24 @@ def test_long_task_uses_gemma_then_flash_lite_each_minute(clock, google):
 
 def test_strong_model_is_saved_for_steps_only_on_free_keys(clock, google):
     llm = make(clock)
-    entry = llm.store.config["providers"]["gemini"]["keys"][0]
+    llm.store.config["model_roles"]["chat"] = {"provider": "gemini", "model": "gemini-helium", "user_overridden": True}
 
     def first(kind):
-        return llm._spread_models([("gemini", "gemini-helium", entry)], kind, lambda _p: 2000, False, False)[0][1]
-    assert [first(k) for k in (mq.TAP, mq.STEP, mq.DEEP, mq.CHAT)] == ["gemma-4-31b-it", "gemini-3.5-flash-lite", "gemini-helium", "gemini-helium"]
-    entry["billing_tier"] = "paid"
+        return asyncio.run(ask(llm, kind=kind))[0]
+    assert [first(k) for k in (mq.TAP, mq.STEP, mq.PLAN, mq.DEEP, mq.CHAT)] == [
+        "gemma-4-31b-it", "gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-helium", "gemini-helium",
+    ]
+    llm.store.config["providers"]["gemini"]["keys"][0]["billing_tier"] = "paid"
     assert first(mq.TAP) == "gemini-helium"
 
 
 def test_a_stuck_step_climbs_to_better_models(clock, google):
     llm, used = make(clock), []
-    for _ in range(4):
+    for _ in range(7):
         _text, meta = asyncio.run(llm.complete(role="coordinator", system_prompt="s", user_prompt="x", json_example="{}", kind=mq.TAP, avoid=mq.outgrown(used)))
         used.append(meta["model"])
-    assert used == ["gemma-4-31b-it", "gemini-3.5-flash-lite", "gemini-helium", "gemini-4-hydrogen"]
+    assert used == ["gemma-4-31b-it", "gemini-3.5-flash-lite", *mq.HARD_ORDER]
+    assert mq.outgrown(["gemini-3.5-flash-lite"]) >= {"gemma-4-31b-it"}
 
 
 def test_rotation_off_keeps_the_key_but_still_changes_models(clock, google):

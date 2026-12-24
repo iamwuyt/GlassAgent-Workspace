@@ -1269,13 +1269,11 @@ class MultiProviderLLM:
         self, attempts: List[Tuple[str, str, Dict[str, Any]]], kind: str, sizes: Callable[[str], int], media: bool, image: bool
     ) -> List[Tuple[str, str, Dict[str, Any]]]:
         """Mỗi key Gemini, Groq, OpenRouter được thử lần lượt nhiều model, kể cả khi tắt đổi key. Model người dùng tự chọn
-        đứng trước thang, trừ khi model_quota.saves_picked."""
+        đứng trước thang."""
         out: List[Tuple[int, Tuple[str, str, Dict[str, Any]]]] = []
         for provider, model, entry in attempts:
-            picked = model not in model_quota.AUTO_IDS
-            if picked:
-                saved = entry.get("billing_tier") != "paid" and model_quota.saves_picked(provider, kind, model)
-                out.append((1 if saved else 0, (provider, model, entry)))
+            if model not in model_quota.AUTO_IDS:
+                out.append((0, (provider, model, entry)))
             if provider in model_quota.AUTO:
                 out.extend(
                     (stage, (provider, m, entry))
@@ -1453,7 +1451,7 @@ class MultiProviderLLM:
 
         wide_prompt: bản câu hỏi đủ chữ hơn user_prompt, chỉ gửi cho nguồn AI có cửa sổ lớn.
         json_example khác None: câu trả lời phải là JSON (xem context_packer.format_guard).
-        kind: loại việc để chọn model miễn phí (model_quota: deep, chat, step, tap, quick); để trống thì tự suy ra từ vai trò.
+        kind: loại việc để chọn model miễn phí (model_quota: deep, chat, plan, step, tap, quick); để trống thì tự suy ra từ vai trò.
         avoid: model vừa thử mà chưa được việc, chỉ dùng lại khi không còn model nào khác.
         """
         effort = effort_from_profile(self.store.config.get("settings", {}).get("ai_profile"))
@@ -1552,6 +1550,10 @@ class MultiProviderLLM:
             return narrow if context_packer.is_small_window(prov) else wide
 
         self._revive_keys()
+        # Agent dùng key miễn phí thì theo thang, không dồn mọi bước vào model mạnh người dùng chọn.
+        attempts = [
+            (p, model_quota.AUTO[p] if k.get("billing_tier") != "paid" and model_quota.saves_picked(p, kind, m) else m, k) for p, m, k in attempts
+        ]
         picked_models = {(k.get("id"), m) for _p, m, k in attempts if m not in model_quota.AUTO_IDS}
         attempts = self._spread_models(attempts, kind, sizes, bool(media_base64), bool(image_base64))
         attempts.sort(key=lambda a: a[1] in avoid)

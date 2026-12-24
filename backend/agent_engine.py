@@ -559,6 +559,7 @@ class AgentEngine:
         # Các bước đã làm được trong lượt này, để lưu thành Kĩ Năng. None: lượt này không lưu được.
         self._trace: Optional[List[Dict[str, Any]]] = None
         self._tokens = 0  # ước lượng token đã gửi cho AI trong lượt này
+        self._planners: set[str] = set()  # model đã gỡ kẹt trong lượt này, còn kẹt nữa thì hỏi model khác
         # message currently being streamed to the UI: {"id","session_id","msg","chunks"}
         self._live_stream: Optional[Dict[str, Any]] = None
 
@@ -898,6 +899,7 @@ class AgentEngine:
         self._log = run_log.RunLog(session_id, user_prompt) if chat_mode == "agent" else None
         self._run_status = "done"
         self._trace, self._tokens = [], 0
+        self._planners = set()
 
         settings = self.store.config["settings"]
         # 0 là người dùng chọn không giới hạn: chạy tới khi xong việc hoặc bị dừng.
@@ -1069,7 +1071,7 @@ class AgentEngine:
         emit: EmitFn,
         image_base64: Optional[str] = None,
         example: str = "",
-        kind: str = model_quota.DEEP,
+        kind: str = model_quota.PLAN,
         avoid: Collection[str] = (),
     ) -> Optional[Dict[str, Any]]:
         """Hỏi AI một câu phải trả về JSON. Trả lời bị cắt hoặc sai định dạng thì hỏi lại, cho phép dài hơn.
@@ -1120,6 +1122,7 @@ class AgentEngine:
         packed = context_packer.pack(system, sections, output=1400)
         return await self._call_with_quota_pause(
             role="coordinator", system_prompt=system, user_prompt=packed.user, wide_prompt=packed.wide, emit=emit,
+            kind=model_quota.PLAN,
         )
 
     def _session_section(self, space: str) -> Section:
@@ -1306,9 +1309,11 @@ class AgentEngine:
                 self._session_section("Agent"),
             ],
             emit=emit,
+            avoid=self._planners,
         )
         if not res:
             return {"new_mode": "abort_with_answer", "reason_vi": "Đã dừng phiên.", "new_plan": []}
+        self._planners.add(res["meta"].get("model", ""))
         data = res["data"] or {}
         new_mode = str(data.get("new_mode", "desktop_vision")).strip().lower()
         if new_mode not in ("browser_cdp", "desktop_vision", "abort_with_answer"):
