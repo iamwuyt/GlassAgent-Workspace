@@ -75,7 +75,7 @@ label.set-row { cursor: pointer; }
   background-repeat: no-repeat; background-position: right 11px center;
 }
 .set option, .set optgroup { color: var(--t1); background: var(--panel); }
-.set select.plain { max-width: 62%; padding-left: 8px !important; padding-right: 24px !important; border-color: transparent !important; background-color: transparent !important; background-position: right 2px center; text-align: right; text-align-last: right; color: var(--t2) !important; }
+.set select.plain { flex: 0 0 62%; width: 62%; padding-left: 8px !important; padding-right: 24px !important; border-color: transparent !important; background-color: transparent !important; background-position: right 2px center; text-align: left; color: var(--t2) !important; }
 .set select.plain:hover { color: var(--t1) !important; }
 .set input.num { width: 132px; text-align: right; appearance: textfield; }
 .set input.num::-webkit-inner-spin-button { display: none; }
