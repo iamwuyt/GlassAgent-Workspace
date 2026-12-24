@@ -7,6 +7,9 @@ OpenRouter tính chung mọi model miễn phí của tài khoản, nên đổi m
 - Gemini: việc khó dùng model mạnh trước. Bước của Agent chỉ đọc chữ (TAP) và việc vặt dùng hai model Gemma trước, bước
   cần nhìn ảnh (STEP) dùng Flash-Lite trước. Model mạnh chỉ có 20 lượt mỗi ngày nên để dành lúc khó:
   lập kế hoạch (PLAN) hoặc bước đang kẹt, theo thứ tự HARD_ORDER Quýt chọn.
+- Trò chuyện đi từ model nhẹ lên mạnh theo độ khó của câu (Quýt chọn): câu dễ (QUICK) Gemma, câu vừa (MID) Flash-Lite,
+  câu khó hoặc bật suy nghĩ kĩ (HARD) theo HARD_ORDER. Groq là 20B, Qwen, 120B. chat_kind đoán độ khó ngay tại máy,
+  không tốn lượt gọi.
 - Groq khi chạy Agent (Quýt chọn): lập kế hoạch 120B, nhìn ảnh Qwen, bấm nút 20B rồi 120B. Các việc khác của Groq và mọi
   việc của OpenRouter dùng model tốt trước, trừ việc vặt, vì model nào cũng có số lượt như nhau.
 - Lượt đếm tại máy chỉ để chọn model còn chỗ. Hãng báo hết thì tin hãng: nghỉ đúng thời gian được báo, hoặc tới lúc sang
@@ -24,6 +27,7 @@ from __future__ import annotations
 import json
 import re
 import time
+import unicodedata
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -44,9 +48,10 @@ FREE_SEARCH = "gemini-2.5-flash-lite"
 OPENROUTER_ANY = "openrouter/free"  # OpenRouter tự chọn một model miễn phí đang chạy
 
 # Loại việc
-DEEP, CHAT, PLAN, STEP, TAP, QUICK = "deep", "chat", "plan", "step", "tap", "quick"
+DEEP, CHAT, PLAN, STEP, TAP, QUICK, MID, HARD = "deep", "chat", "plan", "step", "tap", "quick", "mid", "hard"
 AGENT = (PLAN, STEP, TAP)
-# Bước khó của Agent: Flash đời thấp trước, không được mới tới Helium và Hydrogen
+RISING = (*AGENT, QUICK, MID, HARD)  # model mạnh theo HARD_ORDER, không cần chừa lượt vì chỉ việc khó mới gọi tới trước
+# Việc khó: Flash đời thấp trước, không được mới tới Helium và Hydrogen
 HARD_ORDER = ("gemini-3-flash-preview", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-helium", "gemini-4-hydrogen")
 
 GROQ_PLANNER = "openai/gpt-oss-120b"  # gỡ rối trên Groq luôn hỏi model này, sau khi model nhìn ảnh đã mô tả màn hình
@@ -113,7 +118,45 @@ def outgrown(used: Iterable[str]) -> Set[str]:
     return done | {m.id for m in MODELS if (m.provider, m.tier) in weak}
 
 
-def _order(provider: str, kind: str) -> Tuple[str, ...]:
+_HARD_WORDS = re.compile(
+    r"\b(phan tich|chung minh|ke hoach|chien luoc|lap trinh|thuat toan|code|debug|sua loi|bai toan|giai bai|phuong trinh|"
+    r"toi uu|nghien cuu|chuyen sau|danh gia|uu nhuoc diem|suy luan|tung buoc)\b"
+)
+_SOME_WORDS = re.compile(
+    r"\b(viet bai|viet cho|viet mot|viet doan|viet thu|viet email|viet lai|soan|dich|tom tat|giai thich|vi sao|tai sao|so sanh|"
+    r"khac nhau|huong dan|lam sao|the nao|cach|goi y|tu van|liet ke|danh sach|y tuong|nen)\b"
+)
+_SOCIAL = re.compile(r"^(cam on|ok|chao|tam biet|thanks)\b")
+FOLLOW_UP, LONG_TEXT, HUGE_TEXT, ASK_PART = 24, 160, 4000, 400
+
+
+def _level(text: str) -> str:
+    # Chữ thường không dấu, chỉ còn chữ và số. Từ khóa chỉ tìm ở phần đầu, sau đó thường là nội dung tệp.
+    flat = unicodedata.normalize("NFD", text.lower().replace("đ", "d"))
+    plain = re.sub(r"[^a-z0-9]+", " ", "".join(c for c in flat if not unicodedata.combining(c))).strip()
+    if "```" in text or len(plain) > HUGE_TEXT or _HARD_WORDS.search(plain[:ASK_PART]):
+        return HARD
+    if len(plain) > LONG_TEXT or _SOME_WORDS.search(plain[:ASK_PART]):
+        return MID
+    return "social" if _SOCIAL.search(plain) else "follow" if len(plain) <= FOLLOW_UP else QUICK
+
+
+def chat_kind(said: Iterable[str], think: bool = False) -> str:
+    """Độ khó của câu cuối trong `said` (các câu người dùng đã nhắn). Câu nối tiếp thật ngắn ("chi tiết hơn") khó bằng câu trước."""
+    if think:
+        return HARD
+    for text in reversed(list(said)):
+        level = _level(text)
+        if level != "follow":
+            return QUICK if level == "social" else level
+    return QUICK
+
+
+def _order(provider: str, kind: str, image: bool = False) -> Tuple[str, ...]:
+    if kind in (QUICK, MID) and provider == "openrouter":
+        return ("lite", "strong", "small")  # nhóm small là OpenRouter chọn bừa một model, để sau cùng
+    if kind == MID or (kind == QUICK and image and provider == "gemini"):
+        return ("lite", "small", "strong")
     if kind == QUICK or (kind == TAP and provider == "gemini"):
         return _SMALL_FIRST
     if kind == TAP and provider == "groq":
@@ -126,13 +169,13 @@ def ladder(
 ) -> List[Tuple[str, int]]:
     """[(model, chặng)] theo thứ tự nên thử. Chặng 0 thử ngay trên key này, chặng 1 (loại model kém hợp nhất)
     chỉ sau khi các key khác đã thử, chặng 2 là model mà máy đếm đã đủ lượt trong ngày."""
-    order = _order(provider, kind)
+    order = _order(provider, kind, image)
     first: List[Tuple[str, int]] = []
     reserve: List[Tuple[str, int]] = []
     tail: List[Tuple[str, int]] = []
     full: List[Tuple[str, int]] = []
     models = models_of(provider)
-    if kind in AGENT:
+    if kind in RISING:
         models.sort(key=lambda m: HARD_ORDER.index(m.id) if m.id in HARD_ORDER else -1)
     for tier in order:
         for m in (x for x in models if x.tier == tier):
@@ -147,7 +190,7 @@ def ladder(
                 full.append((m.id, 2))
             elif tier == order[-1]:
                 tail.append((m.id, 1))
-            elif kind not in (DEEP, *AGENT, QUICK) and tier == "strong" and used >= m.rpd - CHAT_RESERVE:
+            elif kind not in (DEEP, *RISING) and tier == "strong" and used >= m.rpd - CHAT_RESERVE:
                 reserve.append((m.id, 0))
             else:
                 first.append((m.id, 0))

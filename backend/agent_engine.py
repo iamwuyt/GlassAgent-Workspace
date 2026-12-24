@@ -2191,6 +2191,10 @@ class AgentEngine:
                 stream_started = False
                 live_chat: Dict[str, Any] = {"id": stream_id, "session_id": session_id, "msg": None, "chunks": []}
 
+                said = [str(m.get("content") or "") for m in recent_msgs[-8:] if m.get("role") == "user"]
+                careful = chat_thinking or self.store.config["settings"].get("ai_profile") == "careful"
+                chat_kind = model_quota.chat_kind([*said, user_prompt + att_text_ctx], careful)
+
                 async def _ask_chat(system: str, sections: List[Section], max_tokens: int, **stream: Any) -> Optional[Dict[str, Any]]:
                     packed = context_packer.pack(
                         system, sections, output=max_tokens, image=bool(att_img_b64 or att_media_b64),
@@ -2205,6 +2209,7 @@ class AgentEngine:
                         media_base64=att_media_b64,
                         media_mime=att_media_mime,
                         max_tokens=max_tokens,
+                        kind=chat_kind,
                         **stream,
                     )
 

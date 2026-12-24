@@ -39,6 +39,11 @@ def test_ladder(case):
     assert [list(x) for x in got] == case["want"]
 
 
+@pytest.mark.parametrize("case", DATA["chat"], ids=lambda c: (c["said"] or [""])[-1][:40])
+def test_chat_difficulty(case):
+    assert mq.chat_kind(case["said"], case["think"]) == case["want"]
+
+
 @pytest.mark.parametrize("case", DATA["errors"], ids=lambda c: c["name"])
 def test_reads_google_errors(case):
     assert mq.is_daily(case["body"]) is case["daily"] and mq.is_search_limit(case["body"]) is case["search"]
