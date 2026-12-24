@@ -21,8 +21,8 @@
 
 - **Giao diện Lumi:** trợ lý Lumi có nét mặt theo việc đang làm, 3 màu, 15 hình nền (5 hình là video), âm thanh riêng, thanh lịch sử cuộc trò chuyện thu gọn bên trái.
 - **Đa Agent trao đổi trực tiếp:** Quan sát luồng phối hợp thời gian thực giữa **Agent Điều phối**, **Agent Vision (Computer Use)** và **Agent MCP** ngay trong đoạn chat.
-- **Chế độ Mini-Bar nổi (`Always-on-Top`):** Tự thu gọn hoặc bật tay trong **Cài đặt → An toàn & Mini-Bar** để không che Windows/Chrome, hiển thị đồng hồ đếm ngược, nút **Dừng** và duyệt lệnh 3 nút.
-- **Đa nhà cung cấp API & Chia vai Model:** Hỗ trợ **Google Gemini, Groq, Anthropic Claude, OpenAI**, nhiều API key xoay vòng tự động, tải danh sách model thật theo key, kiểm tra kết nối kèm độ trễ (ms) và tự tạm dừng khi hết quota để đổi key chạy tiếp.
+- **Chế độ Mini-Bar nổi (`Always-on-Top`):** Tự thu gọn hoặc bật tay trong **Cài đặt, An toàn** để không che Windows/Chrome, hiển thị đồng hồ đếm ngược, nút **Dừng** và duyệt lệnh 3 nút.
+- **Đa nhà cung cấp API và chọn model cho từng việc:** Hỗ trợ **Google Gemini, Groq, Anthropic Claude, OpenAI**, nhiều API key xoay vòng tự động, tải danh sách model thật theo key, kiểm tra kết nối kèm độ trễ (ms) và tự tạm dừng khi hết quota để đổi key chạy tiếp.
 - **Giữ nút gửi để nói**: lời nói được đổi thành chữ bằng key Groq, OpenAI hoặc Gemini của bạn và hiện trong ô nhập để xem lại.
 - **Icon ở khay hệ thống:** mở, ẩn, tạm dừng, dừng và thoát.
 - **An toàn tuyệt đối:**

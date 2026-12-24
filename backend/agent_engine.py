@@ -2033,7 +2033,7 @@ class AgentEngine:
                     chat_text = _unwrap_plain(res.get("text") or "")
                     chat_text = re.sub(r"(?is)</?thinking>", "", chat_text).strip()
                     if not chat_text:
-                        chat_text = f"Model `{init_chat_tag}` không trả về nội dung phản hồi. Bạn hãy thử gửi lại hoặc chọn model khác trong Cài đặt → Chia vai Model."
+                        chat_text = f"Model `{init_chat_tag}` không trả về nội dung phản hồi. Bạn hãy thử gửi lại hoặc chọn model khác trong Cài đặt, Model."
                     res_meta = res.get("meta") or {}
                     chat_tag = (
                         f"{res_meta.get('provider')}/{res_meta.get('model')}"

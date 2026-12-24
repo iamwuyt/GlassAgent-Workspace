@@ -22,7 +22,7 @@ MIRROR_OFF = "tắt gương thông báo"
 def _bridge(ctx: Context) -> Any:
     bridge = ctx.bridge()
     if not bridge or not bridge.running:
-        raise LocalError("Phần nối điện thoại đang tắt. Bạn bật lại ở mục Kết nối trong Cài đặt nhé.")
+        raise LocalError("Phần nối điện thoại đang tắt. Bạn bật lại ở phần Thiết bị trong Cài đặt nhé.")
     return bridge
 
 

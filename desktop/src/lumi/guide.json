@@ -32,7 +32,7 @@
     ]
   },
   {
-    "id": "quick", "mood": "wink", "title": "Dùng 500 lệnh nhanh không tốn AI",
+    "id": "quick", "mood": "wink", "title": "500 lệnh nhanh không tốn AI",
     "lead": "Các việc quen thuộc chạy thẳng trên máy: không cần mạng, không tốn token và xong ngay. Mỗi máy nhận những lệnh hợp với nó.",
     "blocks": [
       {"title": "Cách ra lệnh", "rows": [
@@ -66,7 +66,7 @@
     ]
   },
   {
-    "id": "safety", "mood": "red_lock", "title": "An toàn 3 tầng Xanh, Cam, Đỏ và Tự dừng thông minh",
+    "id": "safety", "mood": "red_lock", "title": "Ba tầng an toàn",
     "lead": "Mã của app quyết định việc nào phải hỏi và việc nào bị khóa. AI không tự đổi được.",
     "blocks": [
       {"title": "Ba tầng", "rows": [
@@ -95,37 +95,37 @@
       ]}
     ],
     "links": [
-      {"label": "Mở phần An toàn", "pc": "safety", "android": "safety", "ios": "access"}
+      {"label": "Mở phần An toàn", "pc": "safety", "android": "safety", "ios": "safety"}
     ]
   },
   {
-    "id": "lan", "mood": "happy", "title": "Kết nối 2 đến 3 thiết bị qua mạng LAN",
+    "id": "lan", "mood": "happy", "title": "Nối các thiết bị",
     "lead": "PC, Android và iPhone cùng một Wi-Fi thì ra lệnh cho nhau được. Dữ liệu đi thẳng giữa các máy và được mã hóa.",
     "blocks": [
       {"title": "Ghép bằng mã QR", "steps": true, "rows": [
-        {"k": "1", "t": "Trên PC, mở Cài đặt, Kết nối điện thoại rồi bật cầu nối. Mã QR hiện ra."},
-        {"k": "2", "t": "Trên điện thoại, mở Cài đặt, Kết nối PC LAN rồi quét mã."},
+        {"k": "1", "t": "Trên PC, mở Cài đặt, Thiết bị rồi bật cầu nối. Mã QR hiện ra."},
+        {"k": "2", "t": "Trên điện thoại, mở Cài đặt, Thiết bị rồi quét mã."},
         {"k": "3", "t": "Hai Lumi gặp nhau là xong. Máy thứ ba quét cùng mã đó."}
       ]},
       {"title": "Không quét được thì dùng mã PIN", "steps": true, "rows": [
-        {"k": "1", "t": "Trên PC, bấm “Tạo mã PIN để nhập tay”."},
+        {"k": "1", "t": "Trên PC, bấm “Tạo mã PIN”."},
         {"k": "2", "t": "Trên điện thoại, nhập địa chỉ và mã PIN 6 số mà PC hiện ra."},
         {"k": "3", "t": "Bấm “Kết nối bằng mã PIN”."}
       ]},
       {"title": "Đồng bộ API Key an toàn", "text": "Key chỉ được gửi qua kết nối đã mã hóa. App chỉ thêm key chưa có, key bạn đang dùng giữ nguyên. PC bấm “Lấy key từ điện thoại”, điện thoại bấm “Lấy key từ PC”."},
       {"title": "Khi không nối được", "rows": [
-        {"k": "Tường lửa Windows", "t": "Trong trang Kết nối điện thoại trên PC, bấm “Tự mở cổng” rồi đồng ý khi Windows hỏi quyền. Cổng chỉ mở trong mạng riêng."},
+        {"k": "Tường lửa Windows", "t": "Trong trang Thiết bị trên PC, bấm “Tự mở cổng” rồi đồng ý khi Windows hỏi quyền. Cổng chỉ mở trong mạng riêng."},
         {"k": "Mạng công cộng", "t": "Nếu là Wi-Fi nhà bạn, đổi mạng sang Riêng tư trong cài đặt mạng của Windows."},
         {"k": "Lệch dải Wi-Fi", "t": "Hai máy ở hai mạng khác nhau. Tắt 5G hoặc rời Wi-Fi khách, rồi nối vào cùng Wi-Fi với PC."},
         {"k": "Vẫn chưa được", "t": "Tắt VPN trên cả hai máy rồi quét lại."}
       ]}
     ],
     "links": [
-      {"label": "Mở Kết nối LAN", "pc": "mobile", "android": "link", "ios": "link"}
+      {"label": "Mở Thiết bị", "pc": "mobile", "android": "link", "ios": "link"}
     ]
   },
   {
-    "id": "tips", "mood": "curious", "title": "Mẹo dùng theo từng hệ điều hành",
+    "id": "tips", "mood": "curious", "title": "Mẹo cho từng máy",
     "lead": "Mỗi máy có vài thứ riêng rất đáng bật.",
     "blocks": [
       {"title": "Windows 11", "rows": [
@@ -135,7 +135,7 @@
         {"k": "5 hình nền video", "t": "Nằm cuối danh sách hình nền trong Giao diện."}
       ]},
       {"title": "Android 16", "rows": [
-        {"k": "Trợ năng", "t": "Bật trong Cài đặt, Quyền hệ thống để Agent tự bấm và nhập. Máy báo bị hạn chế thì mở Thông tin ứng dụng, bấm nút ba chấm, chọn Cho phép cài đặt bị hạn chế."},
+        {"k": "Trợ năng", "t": "Bật trong Cài đặt, Quyền để Agent tự bấm và nhập. Máy báo bị hạn chế thì mở Thông tin ứng dụng, bấm nút ba chấm, chọn Cho phép cài đặt bị hạn chế."},
         {"k": "Cửa sổ nổi", "t": "Bật Hiển thị trên ứng dụng khác để có Mini-Bar nổi."},
         {"k": "6 widget", "t": "Giữ vào màn hình chính, chọn Tiện ích rồi tìm GlassAgent: Lumi, Lumi và trạng thái, Chạm nói lệnh, Lịch tự động, Lịch nhanh, PC LAN."},
         {"k": "Gọi trợ lý nhanh", "t": "Giữ phím tăng âm lượng khoảng 1 giây, hoặc đặt GlassAgent làm trợ lý mặc định."}
@@ -144,7 +144,9 @@
         {"k": "Dynamic Island và màn hình khóa", "t": "Việc giao cho PC hoặc Android hiện tiến độ ở đó, có cả nút Cho phép và Từ chối."},
         {"k": "3 widget", "t": "Giữ vào màn hình chính, bấm Sửa, Thêm tiện ích rồi tìm GlassAgent: Lumi, Nói với Lumi, Máy tính."},
         {"k": "Phím tắt", "t": "Apple không cho app tự bật Wi-Fi hay đổi âm lượng. Lần đầu bạn nói “tắt wifi”, app chỉ ba bước tạo phím tắt. Làm một lần, từ lần sau nói là chạy."},
-        {"k": "Siri", "t": "Nói “Hey Siri, gọi GlassAgent” để mở trợ lý và nghe ngay."}
+        {"k": "Siri", "t": "Nói “Hey Siri, gọi GlassAgent” để mở trợ lý và nghe ngay."},
+        {"k": "Dùng một tay", "t": "Bật trong Giao diện để kéo màn hình xuống nửa dưới. Chạm vào khoảng trống phía trên để trả lại."},
+        {"k": "Báo khi xong việc", "t": "iOS cho app ngủ sau vài chục giây, nên việc rất dài có thể chỉ báo khi bạn mở lại app."}
       ]}
     ],
     "links": [
@@ -154,23 +156,23 @@
     ]
   },
   {
-    "id": "fix", "mood": "ask", "title": "Xử lý sự cố nhanh",
+    "id": "fix", "mood": "ask", "title": "Xử lý sự cố",
     "lead": "Chọn đúng chuyện đang gặp, phần lớn sửa xong trong một phút.",
     "blocks": [
-      {"title": "Hết hạn mức API", "text": "Thẻ của Lumi cho biết khi nào có lượt mới. Bạn chuyển sang nguồn AI khác hoặc thêm một key khác, việc đang làm vẫn được giữ."},
+      {"title": "Hết hạn mức API", "text": "Thẻ của Lumi cho biết khi nào có lượt mới. Bạn chuyển sang nguồn AI khác hoặc thêm một key khác, việc đang làm vẫn được giữ. Gemini tính hạn mức theo dự án, Groq theo tổ chức, nên các key chung một chỗ dùng chung một hạn mức."},
       {"title": "Muốn đổi nguồn AI", "text": "Mở phần API Key, thêm key của hãng khác rồi chọn model. Lệnh nhanh vẫn chạy bình thường khi chưa có key nào."},
-      {"title": "Mất kết nối LAN", "text": "Kiểm tra hai máy cùng Wi-Fi, rồi bấm kết nối lại trong trang Kết nối. PC đổi mã ghép nối thì điện thoại phải quét lại."},
-      {"title": "Lumi hiểu nhầm một câu", "text": "Câu đã học sai thì xóa trong danh sách Thói quen câu lệnh Lumi đã học, rồi nói lại và chọn đúng."},
+      {"title": "Mất kết nối LAN", "text": "Kiểm tra hai máy cùng Wi-Fi, rồi bấm kết nối lại trong trang Thiết bị. PC đổi mã ghép nối thì điện thoại phải quét lại."},
+      {"title": "Lumi hiểu nhầm một câu", "text": "Câu đã học sai thì xóa trong trang Lumi đã học, rồi nói lại và chọn đúng."},
       {"title": "Cần nhật ký để kiểm tra", "rows": [
         {"k": "Trên máy tính", "t": "Mở Nhật ký, chọn một việc rồi bấm “Xuất .JSON”.", "on": ["pc"]},
-        {"k": "Trên Android", "t": "Mở Nhật ký, bấm “Xuất” ở từng lần chạy hoặc “Xuất tất cả”.", "on": ["android"]},
+        {"k": "Trên Android", "t": "Mở Nhật ký, chọn một việc rồi bấm “Xuất .JSON”, hoặc bấm “Xuất tất cả”.", "on": ["android"]},
         {"k": "Trên iPhone", "t": "Nhật ký từng bước nằm trên máy đã làm việc đó. Mở Nhật ký trên PC hoặc Android để xuất tệp JSON.", "on": ["ios"]}
       ]},
       {"title": "Vẫn chưa ổn", "text": "Gửi báo lỗi kèm ảnh ngay trong app, phần Báo lỗi."}
     ],
     "links": [
       {"label": "Mở API Key", "pc": "keys", "android": "model", "ios": "keys"},
-      {"label": "Mở Kết nối LAN", "pc": "mobile", "android": "link", "ios": "link"},
+      {"label": "Mở Thiết bị", "pc": "mobile", "android": "link", "ios": "link"},
       {"label": "Mở Nhật ký", "pc": "logs", "android": "log", "ios": "log"},
       {"label": "Gửi báo lỗi", "pc": "bugs", "android": "bugs", "ios": "bugs"}
     ]

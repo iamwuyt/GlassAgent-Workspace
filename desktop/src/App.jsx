@@ -41,8 +41,6 @@ import ProblemCard from './lumi/ProblemCard';
 import LogPanel from './lumi/LogPanel';
 import { IDLE, clockText, desktopRunId, finished, isLive, reduceRun, sessionMode, syncRuns } from './runs.mjs';
 import Tour from './lumi/Tour';
-import GuideCenter from './lumi/GuideCenter';
-import { linkTarget } from './lumi/guide.mjs';
 import { lumiSettings, useSlot } from './lumi/looks';
 import { setLumiEyes, setLumiGaze, setLumiSaver } from './lumi/Lumi';
 import { AppLock, Veil, isVeilKey } from './lumi/Veil';
@@ -54,7 +52,7 @@ import CalmScreen from './lumi/CalmScreen';
 import { CHIME, NOISES } from './lumi/calm.mjs';
 import { NO_TIMERS, chipsFor, ringNote } from './lumi/timers.mjs';
 import { sound, soundOptions } from './lumi/sound';
-import SettingsModal from './components/SettingsModal';
+import Settings from './lumi/settings/Settings';
 import LumiMiniBar from './lumi/LumiMiniBar';
 import ChatSidebar, { ago } from './components/ChatSidebar';
 import AtMentionMenu from './components/AtMentionMenu';
@@ -151,7 +149,6 @@ export default function App() {
   const [holdHint, setHoldHint] = useState(showHoldHint);
   const [intro, setIntro] = useState(null);
   const [touring, setTouring] = useState(false);
-  const [guiding, setGuiding] = useState(false);
   const [themeMediaUrls, setThemeMediaUrls] = useState({});
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [galleryImages, setGalleryImages] = useState([]);
@@ -1643,7 +1640,6 @@ export default function App() {
 
   function replayTour() {
     setSettingsOpen(false);
-    setGuiding(false);
     handleNewChat();
     setTouring(true);
   }
@@ -1679,6 +1675,13 @@ export default function App() {
   const showProblem = problem && !pendingApproval;
   // Nền trơn đúng màu chữ thì câu trả lời không cần khung.
   const onPlain = lumi.look !== 'liquid' && lumi.wallpaper.id === (lumi.lightInk ? 'white' : 'black');
+  const windowButtons = (
+    <>
+      <button className="win-btn" onClick={() => window.glassElectron?.minimize?.()} title="Thu nhỏ"><Minus size={14} /></button>
+      <button className="win-btn" onClick={() => window.glassElectron?.maximize?.()} title="Phóng to"><Maximize2 size={12} /></button>
+      <button className="win-btn close" onClick={() => closeApp()} title="Đóng"><X size={14} /></button>
+    </>
+  );
   const linkedText = `Đang nối ${phones.map((p) => p.device_name).join(', ')}`;
   function fillPrompt(text) {
     setPrompt(text);
@@ -1874,9 +1877,7 @@ export default function App() {
             <div className="lumi-nav-side no-drag">
               <button className="sb-icon-btn" onClick={handleNewChat} title="Cuộc trò chuyện mới"><SquarePen size={17} /></button>
               <span className="lumi-nav-gap" />
-              <button className="win-btn" onClick={() => window.glassElectron?.minimize?.()} title="Thu nhỏ"><Minus size={14} /></button>
-              <button className="win-btn" onClick={() => window.glassElectron?.maximize?.()} title="Phóng to"><Maximize2 size={12} /></button>
-              <button className="win-btn close" onClick={() => closeApp()} title="Đóng"><X size={14} /></button>
+              {windowButtons}
             </div>
           </header>
 
@@ -2232,20 +2233,18 @@ export default function App() {
         </div>
       </div>
 
-      <SettingsModal
-        open={settingsOpen}
-        initialTab={settingsTab}
-        config={config}
-        onClose={() => { setSettingsOpen(false); setBrowseSounds(false); }}
-        browseSounds={browseSounds}
-        onConfigChange={setConfig}
-        onMinimizeToPill={() => togglePillMode(true)}
-        onRunPlaybook={handleRunPlaybook}
-        logSessions={settingsOpen ? sessions.filter((s) => sessionMode(s) === 'agent' || (s.messages || []).some((m) => m.local)).map((s) => ({ id: s.id, title: s.title, when: ago(s.updated_at) })) : []}
-        onOpenLog={(id) => { setSettingsOpen(false); openSession(id); openLog(id); }}
-        onReplayTour={replayTour}
-        onGuide={() => { setSettingsOpen(false); setGuiding(true); sound.sfx('glass_slide'); }}
-      />
+      {settingsOpen && config && (
+        <Settings
+          initialTab={settingsTab} browseSounds={browseSounds} config={config} linked={phones.length > 0} windowButtons={windowButtons}
+          onClose={() => { setSettingsOpen(false); setBrowseSounds(false); }}
+          onConfigChange={setConfig}
+          onMinimizeToPill={() => togglePillMode(true)}
+          onRunPlaybook={handleRunPlaybook}
+          onReplayTour={replayTour}
+          logSessions={sessions.filter((s) => sessionMode(s) === 'agent' || (s.messages || []).some((m) => m.local)).map((s) => ({ id: s.id, title: s.title, when: ago(s.updated_at) }))}
+          onOpenLog={(id) => { setSettingsOpen(false); openSession(id); openLog(id); }}
+        />
+      )}
 
       {log && !pillMode && (
         <LogPanel
@@ -2262,14 +2261,6 @@ export default function App() {
         />
       )}
       {calm && !pillMode && <CalmScreen key={calm.key} view={calm} light={lumi.lightInk} onClose={() => setCalm(null)} />}
-      {guiding && (
-        <GuideCenter
-          light={lumi.lightInk}
-          onLink={(to) => { const { tab, sounds } = linkTarget(to); setGuiding(false); setBrowseSounds(sounds); openSettingsTab(tab); }}
-          onReplayTour={replayTour}
-          onClose={() => setGuiding(false)}
-        />
-      )}
       {touring && <Tour light={lumi.lightInk} onDone={closeTour} />}
       {intro && <Intro intro={intro} onDone={closeIntro} />}
       {veiled && <Veil light={lumi.lightInk} onClose={() => setVeiled(false)} />}

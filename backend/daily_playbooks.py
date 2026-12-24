@@ -1,4 +1,4 @@
-"""100 quy trình hằng ngày có sẵn cho Agent PC (tab Cài đặt > Quy trình có sẵn).
+"""100 quy trình hằng ngày có sẵn cho Agent PC (Cài đặt, Kĩ Năng, Quy trình có sẵn).
 
 Danh sách đi kèm app, không ghi vào playbooks.json: không chiếm chỗ của quy trình người dùng tự lưu và
 bản cập nhật sau tự có nội dung mới. Khi chạy, Agent đi thẳng vào ``steps`` (không cần Điều phối lập kế hoạch).
