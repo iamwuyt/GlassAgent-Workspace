@@ -94,28 +94,28 @@ def describe(
         retry_at = _retry_at(provider, text, now)
         title = f"{label} đã hết lượt dùng"
         rotated = (config.get("settings") or {}).get("auto_rotate_until_done", True)
-        body = ("Lumi đã thử hết các key đang bật và giữ nguyên cuộc trò chuyện. Bạn thêm một key mới là chạy tiếp được."
-                if rotated else "Lumi đã giữ nguyên cuộc trò chuyện. Bạn có thể đổi sang nguồn khác hoặc thêm một key mới.")
+        body = ("Mọi key đang bật đều hết lượt. Thêm key mới là chạy tiếp."
+                if rotated else "Đổi sang nguồn khác hoặc thêm key mới là chạy tiếp.")
     elif isinstance(exc, ProviderAuthError):
         kind, code = "auth", "HTTP 401"
         title = f"Key {label} không dùng được"
-        body = "Key có thể đã hết hạn, bị thu hồi hoặc dán thiếu ký tự. Dán key mới vào ô bên dưới rồi kiểm tra."
+        body = "Key đã hết hạn, bị thu hồi hoặc dán thiếu ký tự."
     elif isinstance(exc, NoApiKeyError):
         kind, code = "no_key", ""
         title = "Chưa có key AI nào đang bật"
-        body = "Dán một key vào ô bên dưới để bắt đầu. Groq và Gemini có gói miễn phí."
+        body = "Groq và Gemini có gói miễn phí."
     elif isinstance(exc, httpx.TransportError):
         kind, code = "network", "Quá thời gian chờ" if isinstance(exc, httpx.TimeoutException) else "Không có kết nối"
         title = "Mất kết nối tới máy chủ AI"
-        body = "Lumi giữ nguyên việc đang làm và tự thử lại. Bạn nên kiểm tra Wi-Fi hoặc mạng dây."
+        body = "Lumi đang tự thử lại. Bạn kiểm tra mạng nhé."
     elif isinstance(exc, TransientServerError):
         kind, code = "busy", "HTTP 503"
         title = f"{label} đang quá tải"
-        body = "Máy chủ của hãng đang bận, thường chỉ vài phút là hết. Tin nhắn của bạn vẫn còn trong ô nhập."
+        body = "Thường vài phút là hết."
     elif provider:
         kind, code = "other", ""
         title = f"{label} không trả lời được yêu cầu này"
-        body = "Bạn thử gửi lại hoặc chọn model khác trong Cài đặt. Tin nhắn của bạn vẫn còn trong ô nhập."
+        body = "Thử gửi lại hoặc chọn model khác trong Cài đặt."
     else:
         return None
     return {

@@ -560,7 +560,7 @@ try {
     await shot('10-het-luot');
     await card.getByRole('button', { name: 'Để sau' }).click();
     await page.getByTestId('problem-strip').getByRole('button', { name: 'Xử lý ngay' }).click();
-    await card.getByRole('button', { name: 'Chuyển sang Gemini ngay' }).click();
+    await card.getByRole('button', { name: 'Chuyển sang Gemini' }).click();
     await answered(before);
     await card.waitFor({ state: 'detached' });
 
@@ -569,12 +569,12 @@ try {
     before = await countReplies();
     await ask('Kể tên ba loại bánh #sai-key');
     await card.getByLabel('API Key mới').fill('sai');
-    await card.getByRole('button', { name: 'Kiểm tra và dùng key này' }).click();
+    await card.getByRole('button', { name: 'Dùng key này' }).click();
     await card.getByText('Key này chưa dùng được').waitFor();
     await shot('11-sai-key');
     await card.getByLabel('Hãng của key').selectOption('groq');
     await card.getByLabel('API Key mới').fill('gsk_e2e_moi');
-    await card.getByRole('button', { name: 'Kiểm tra và dùng key này' }).click();
+    await card.getByRole('button', { name: 'Dùng key này' }).click();
     await answered(before);
     await card.waitFor({ state: 'detached' });
     await page.getByTitle('Gửi lệnh').waitFor(); // xong rồi thì nút Dừng phải trở lại nút Gửi
@@ -668,6 +668,9 @@ try {
     assert.match(await mini.locator('.lumi-mini-ring button').innerText(), /^\d\d:\d\d$/);
     await mini.getByRole('button', { name: 'Nét mặt Lumi' }).click();
     await allow.click();
+    await mini.locator('.lumi-mini-step').waitFor();
+    await page.waitForTimeout(350);
+    await shot('14-mini-dang-chay');
     await mini.waitFor({ state: 'detached', timeout: 15000 });
 
     // Thu nhỏ bằng tay khi không có việc: thẻ thấp hơn, ORB nhỏ hẳn.
@@ -818,11 +821,12 @@ try {
     await page.getByTitle('Cuộc trò chuyện mới').first().click();
     await page.locator('.ph-input').fill('gom gọn thư mục tải xuống');
     await page.keyboard.press('Enter');
-    const bar = page.locator('.approval-bar');
+    const bar = page.getByTestId('lumi-ask');
     await bar.getByText(/Chuyển 1 tệp ở thư mục Tải xuống/).waitFor();
-    assert.equal(await bar.getByRole('button', { name: 'Luôn luôn cho phép' }).count(), 0);
+    assert.equal(await bar.getByRole('button', { name: 'Luôn phép' }).count(), 0);
+    await page.waitForTimeout(400);
     await shot('hoi-duyet-tai-may');
-    await bar.getByRole('button', { name: 'Không cho phép' }).click();
+    await bar.getByRole('button', { name: 'Từ chối' }).click();
     await page.locator('.msg.assistant').getByText(/chưa làm gì cả/).waitFor();
     await bar.waitFor({ state: 'detached' });
   });
@@ -918,6 +922,8 @@ try {
     await page.getByTitle('Cuộc trò chuyện mới').first().click();
     await say('hẹn giờ');
     await ask.getByText('Ý bạn là hẹn giờ 5 phút phải không?').waitFor();
+    assert.deepEqual(await ask.getByRole('button').allInnerTexts(), ['Chạy ngay', 'Ý khác', 'Hủy']);
+    await ask.getByRole('button', { name: 'Ý khác' }).click();
     assert.deepEqual(await ask.getByRole('button').allInnerTexts(), ['Chạy ngay', 'Hẹn giờ 10 phút', 'Hẹn giờ 30 phút', 'Để AI xử lý', 'Hủy']);
     await shot('lumi-hoi-lai');
     await ask.getByRole('button', { name: 'Hẹn giờ 30 phút' }).click();

@@ -2055,27 +2055,7 @@ export default function App() {
                     );
                   })}
 
-                  {pendingApproval?.others && <LumiAsk approval={pendingApproval} onDecide={handleApprovalDecision} light={lumi.lightInk} />}
-                  {pendingApproval && !pendingApproval.others && (
-                    <div className="approval-bar">
-                      <div style={{ fontWeight: 600 }}>
-                        Xin duyệt bước {pendingApproval.step}: {pendingApproval.description}
-                      </div>
-                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                        <button className="mini-btn peach" onClick={() => handleApprovalDecision('allow_once')}>
-                          Cho phép lần này
-                        </button>
-                        {pendingApproval.can_always !== false && (
-                          <button className="mini-btn" onClick={() => handleApprovalDecision('allow_always')}>
-                            Luôn luôn cho phép
-                          </button>
-                        )}
-                        <button className="mini-btn danger" onClick={() => handleApprovalDecision('deny')}>
-                          Không cho phép
-                        </button>
-                      </div>
-                    </div>
-                  )}
+                  {pendingApproval && <LumiAsk approval={pendingApproval} onDecide={handleApprovalDecision} />}
 
                   {showProblem && (
                     <ProblemCard

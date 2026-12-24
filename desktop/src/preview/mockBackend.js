@@ -611,11 +611,11 @@ const agentKind = {
   problem(name) {
     const gemini = { provider: 'gemini', label: 'Gemini', retry_at: null, auto_retry_at: null, backup: null };
     return {
-      quota: { ...gemini, kind: 'quota', code: 'HTTP 429', title: 'Gemini đã hết lượt dùng', body: 'Lumi đã giữ nguyên cuộc trò chuyện. Bạn có thể đổi sang nguồn khác hoặc thêm một key mới.', retry_at: Date.now() + 8048000, backup: { provider: 'groq', label: 'Groq', model: 'openai/gpt-oss-120b' } },
-      key: { ...gemini, kind: 'auth', code: 'HTTP 401', title: 'Key Gemini không dùng được', body: 'Key có thể đã hết hạn, bị thu hồi hoặc dán thiếu ký tự. Dán key mới vào ô bên dưới rồi kiểm tra.' },
-      mang: { ...gemini, kind: 'network', code: 'Không có kết nối', title: 'Mất kết nối tới máy chủ AI', body: 'Lumi giữ nguyên việc đang làm và tự thử lại. Bạn nên kiểm tra Wi-Fi hoặc mạng dây.', auto_retry_at: Date.now() + 5000 },
-      ban: { ...gemini, kind: 'busy', code: 'HTTP 503', title: 'Gemini đang quá tải', body: 'Máy chủ của hãng đang bận, thường chỉ vài phút là hết. Tin nhắn của bạn vẫn còn trong ô nhập.' },
-      nokey: { ...gemini, provider: '', label: 'Nguồn AI', kind: 'no_key', code: '', title: 'Chưa có key AI nào đang bật', body: 'Dán một key vào ô bên dưới để bắt đầu. Groq và Gemini có gói miễn phí.' },
+      quota: { ...gemini, kind: 'quota', code: 'HTTP 429', title: 'Gemini đã hết lượt dùng', body: 'Đổi sang nguồn khác hoặc thêm key mới là chạy tiếp.', retry_at: Date.now() + 8048000, backup: { provider: 'groq', label: 'Groq', model: 'openai/gpt-oss-120b' } },
+      key: { ...gemini, kind: 'auth', code: 'HTTP 401', title: 'Key Gemini không dùng được', body: 'Key đã hết hạn, bị thu hồi hoặc dán thiếu ký tự.' },
+      mang: { ...gemini, kind: 'network', code: 'Không có kết nối', title: 'Mất kết nối tới máy chủ AI', body: 'Lumi đang tự thử lại. Bạn kiểm tra mạng nhé.', auto_retry_at: Date.now() + 5000 },
+      ban: { ...gemini, kind: 'busy', code: 'HTTP 503', title: 'Gemini đang quá tải', body: 'Thường vài phút là hết.' },
+      nokey: { ...gemini, provider: '', label: 'Nguồn AI', kind: 'no_key', code: '', title: 'Chưa có key AI nào đang bật', body: 'Groq và Gemini có gói miễn phí.' },
     }[name];
   },
   async pauseFor(problem) {

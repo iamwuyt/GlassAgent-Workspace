@@ -384,25 +384,6 @@ main.hero.has-messages .card { width: 100%; }
   border: 1px solid rgb(var(--ink, 255 255 255) / .24);
 }
 
-/* Inline Approval & Quota Bars */
-.approval-bar {
-  width: 100%;
-  padding: 11px 14px;
-  border-radius: 15px;
-  backdrop-filter: blur(12px) saturate(170%);
-  -webkit-backdrop-filter: blur(12px) saturate(170%);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  font-size: 12.5px;
-}
-
-.approval-bar {
-  background: linear-gradient(150deg, rgba(244, 157, 112, .22) 0%, rgba(24, 18, 22, .38) 100%);
-  border: 1px solid rgba(251, 188, 148, .50);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .32), 0 10px 28px rgba(0, 0, 0, .24);
-}
-
 .mini-btn {
   padding: 6px 12px;
   border-radius: 9px;
@@ -600,7 +581,7 @@ main.hero.has-messages .card { width: 100%; }
   border-color: rgba(147, 197, 253, 0.34);
 }
 
-.msg, .approval-bar {
+.msg {
   animation: glassReveal 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 

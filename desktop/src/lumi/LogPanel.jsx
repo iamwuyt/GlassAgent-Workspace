@@ -104,7 +104,7 @@ export default function LogPanel({ title, entries, run, light, onClose, onResume
               <b>Đang tạm dừng tại bước {(last?.n || 0) + (run.status === 'waiting_approval' ? 1 : 0) || 1} ({why})</b>
               {more && <span>{more}</span>}
             </div>
-            {run.approval?.others ? <LumiAsk approval={run.approval} onDecide={onDecide} size={0} /> : run.status === 'waiting_approval' ? (
+            {run.approval?.others ? <LumiAsk approval={run.approval} onDecide={onDecide} /> : run.status === 'waiting_approval' ? (
               <>
                 <button type="button" className="main" onClick={() => onDecide('allow_once')}>Cho phép</button>
                 <button type="button" onClick={() => onDecide('deny')}>Từ chối</button>
