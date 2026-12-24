@@ -16,6 +16,7 @@ import json
 from typing import Any, Dict, List, Optional, Set
 
 import llm_providers
+import model_quota
 from llm_providers import ProviderAuthError, QuotaLimitError
 
 CALLS: List[Dict[str, Any]] = []
@@ -88,7 +89,8 @@ async def fake_stream_single_key(provider: str, api_key: str, model: str, system
 
 
 async def fake_fetch_models(provider: str, _api_key: str) -> Any:
-    return [llm_providers.DEFAULT_FALLBACK_MODELS[provider]["chat"]], []
+    table = [m.id for m in model_quota.models_of(provider)]
+    return table or [llm_providers.DEFAULT_FALLBACK_MODELS[provider]["chat"]], []
 
 
 async def fake_transcribe(_llm: Any, wav: bytes, _client: Any = None) -> Dict[str, Any]:

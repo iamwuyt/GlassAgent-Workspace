@@ -9,7 +9,7 @@ from typing import Any, Callable, Dict, Optional
 
 import httpx
 
-from gemini_quota import next_pacific_midnight
+from model_quota import next_midnight
 from llm_providers import (
     FALLBACK_PROVIDER_ORDER,
     NoApiKeyError,
@@ -36,9 +36,9 @@ def label_of(provider: str) -> str:
 
 def _retry_at(provider: str, text: str, now: float) -> Optional[float]:
     low = text.lower().replace("_", "").replace(" ", "")
-    # Gemini làm mới hạn mức ngày lúc 0 giờ theo giờ Thái Bình Dương. Hãng khác không công bố giờ cố định.
-    if "perday" in low and provider == "gemini":
-        return next_pacific_midnight(now)
+    # Gemini làm mới hạn mức ngày lúc 0 giờ theo giờ Thái Bình Dương. OpenRouter lúc 0 giờ UTC. Hãng khác không công bố giờ cố định.
+    if ("perday" in low and provider == "gemini") or ("free-models-per-day" in low and provider == "openrouter"):
+        return next_midnight(provider, now)
     wait = _extract_retry_after_sec(text, 0.0)
     return now + wait if wait > 0 else None
 

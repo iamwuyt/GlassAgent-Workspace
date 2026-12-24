@@ -23,7 +23,7 @@ from file_analyzer import analyze_attachment
 from folder_agent import build_folder_context, export_result_file
 import context_packer
 import daily_playbooks
-import gemini_quota
+import model_quota
 import key_roles
 import rate_limiter
 import ai_problems
@@ -262,7 +262,7 @@ def _decode_search_url(raw_url: str) -> str:
 
 
 def _role_tag(role: Dict[str, Any]) -> str:
-    model = "tự xoay model" if role["model"] == gemini_quota.AUTO else role["model"]
+    model = "tự xoay model" if role["model"] in model_quota.AUTO_IDS else role["model"]
     return f"{role['provider']}/{model}"
 
 
@@ -1067,7 +1067,7 @@ class AgentEngine:
         emit: EmitFn,
         image_base64: Optional[str] = None,
         example: str = "",
-        kind: str = gemini_quota.DEEP,
+        kind: str = model_quota.DEEP,
     ) -> Optional[Dict[str, Any]]:
         """Hỏi AI một câu phải trả về JSON. Trả lời bị cắt hoặc sai định dạng thì hỏi lại, cho phép dài hơn.
 
@@ -1093,7 +1093,7 @@ class AgentEngine:
                 image_base64=image_base64,
                 max_tokens=max_tokens,
                 json_example=example,
-                kind=gemini_quota.DEEP if reminder else kind,
+                kind=model_quota.DEEP if reminder else kind,
             )
             if not res or self._stop_event.is_set():
                 return None
@@ -1390,7 +1390,7 @@ class AgentEngine:
                 ],
                 emit=emit,
                 example=MCP_EXAMPLE if tools_only else CDP_EXAMPLE,
-                kind=gemini_quota.DEEP if same_action_streak >= 2 else gemini_quota.STEP,
+                kind=model_quota.DEEP if same_action_streak >= 2 else model_quota.STEP,
             )
             if not res or self._stop_event.is_set():
                 return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx}."}
@@ -1615,7 +1615,7 @@ class AgentEngine:
                 emit=emit,
                 image_base64=screenshot_b64,
                 example=VISION_EXAMPLE,
-                kind=gemini_quota.DEEP if same_action_streak >= 2 else gemini_quota.STEP,  # đang lặp lại thì nhờ model mạnh gỡ
+                kind=model_quota.DEEP if same_action_streak >= 2 else model_quota.STEP,  # đang lặp lại thì nhờ model mạnh gỡ
             )
             if not vision_res or self._stop_event.is_set():
                 return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx}."}
@@ -1842,7 +1842,7 @@ class AgentEngine:
                     self._history_section(history_lines, "Nhật ký thực thi:"),
                 ],
                 emit=emit,
-                kind=gemini_quota.STEP,
+                kind=model_quota.STEP,
             )
             if not res:
                 return None
@@ -1894,7 +1894,7 @@ class AgentEngine:
                 ),
                 user_prompt=f"Hãy nén đoạn hội thoại sau:\n\n{transcript}",
                 max_tokens=450,
-                kind=gemini_quota.QUICK,
+                kind=model_quota.QUICK,
             )
             summary_text = (text or "").strip()
         except Exception:
@@ -2050,7 +2050,7 @@ class AgentEngine:
                                 if not self.llm.has_capacity("gemini", key_id):
                                     return False
                                 self.llm.note_request("gemini", key_id)
-                                self.llm.gemini.note(key_id, model, 400)
+                                self.llm.quota.note(f"gemini:{key_id}", model, 400)
                                 return True
 
                             def _note(model: str, code: int, text: str, key_id: Any = gk.get("id")) -> None:

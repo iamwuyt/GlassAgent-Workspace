@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-import gemini_quota
+import model_quota
 import secret_box
 
 
@@ -67,29 +67,21 @@ DEPRECATED_MODEL_MAP: Dict[tuple, str] = {
     ("gemini", "imagen-3.0-generate-002"): "imagen-4.0-generate-001",
 }
 
-GEMINI_FREE_MODELS = [m.id for m in gemini_quota.MODELS]
+FREE_MODELS = {p: [m.id for m in model_quota.models_of(p)] for p in model_quota.AUTO}
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "providers": {
         "gemini": {
             "label": "Google Gemini",
             "keys": [],
-            "cached_models": [*GEMINI_FREE_MODELS, "gemini-2.5-flash-image", "imagen-4.0-generate-001"],
-            "free_models": list(GEMINI_FREE_MODELS),
+            "cached_models": [*FREE_MODELS["gemini"], "gemini-2.5-flash-image", "imagen-4.0-generate-001"],
+            "free_models": list(FREE_MODELS["gemini"]),
         },
         "groq": {
             "label": "Groq",
             "keys": [],
-            "cached_models": [
-                "openai/gpt-oss-120b",
-                "openai/gpt-oss-20b",
-                "qwen/qwen3.8-27b",
-            ],
-            "free_models": [
-                "openai/gpt-oss-120b",
-                "openai/gpt-oss-20b",
-                "qwen/qwen3.8-27b",
-            ],
+            "cached_models": list(FREE_MODELS["groq"]),
+            "free_models": list(FREE_MODELS["groq"]),
         },
         "anthropic": {
             "label": "Anthropic Claude",
@@ -137,14 +129,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "label": "OpenRouter",
             "keys": [],
             "cached_models": [
-                "meta-llama/llama-3.3-70b-instruct:free",
+                *FREE_MODELS["openrouter"],
                 "google/gemini-2.5-flash",
                 "anthropic/claude-sonnet-4",
                 "openai/gpt-4o-mini",
             ],
-            "free_models": [
-                "meta-llama/llama-3.3-70b-instruct:free",
-            ],
+            "free_models": list(FREE_MODELS["openrouter"]),
         },
         "cloudflare": {
             "label": "Cloudflare Workers AI",
@@ -201,7 +191,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "model_roles": {
         "chat": {
             "provider": "groq",
-            "model": "openai/gpt-oss-120b",
+            "model": "groq-auto",
         },
         "search": {
             "provider": "gemini",
@@ -217,7 +207,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         },
         "coordinator": {
             "provider": "groq",
-            "model": "openai/gpt-oss-120b",
+            "model": "groq-auto",
         },
         "vision": {
             "provider": "gemini",
@@ -349,17 +339,20 @@ class ConfigStore:
             if key in DEPRECATED_MODEL_MAP:
                 role["model"] = DEPRECATED_MODEL_MAP[key]
                 changed = True
-            # Bản cũ ghim sẵn Gemini 2.5 và model vừa thử key; người dùng chưa tự chọn thì để Lumi xoay model.
-            if (
-                role.get("provider") == "gemini" and not role.get("user_overridden") and role_name != "image_gen"
-                and role.get("model") != gemini_quota.AUTO
-            ):
-                role["model"] = gemini_quota.AUTO
+            # Bản cũ ghim sẵn một model và model vừa thử key; người dùng chưa tự chọn thì để Lumi xoay model.
+            auto = model_quota.AUTO.get(str(role.get("provider")))
+            if auto and not role.get("user_overridden") and role_name != "image_gen" and role.get("model") != auto:
+                role["model"] = auto
                 changed = True
-        for item in ((cfg.get("providers") or {}).get("gemini") or {}).get("keys") or []:
-            # Bản cũ khóa cả key khi chỉ một model hết lượt.
-            if item.get("status") == "quota_exceeded" and not item.get("quota_until"):
-                item["status"] = "untested"
+        for prov in model_quota.AUTO:
+            pdata = (cfg.get("providers") or {}).get(prov) or {}
+            for item in pdata.get("keys") or []:
+                # Bản cũ khóa cả key khi chỉ một model hết lượt.
+                if item.get("status") == "quota_exceeded" and not item.get("quota_until"):
+                    item["status"] = "untested"
+                    changed = True
+            if prov == "openrouter" and pdata.get("free_models") == ["meta-llama/llama-3.3-70b-instruct:free"]:
+                pdata["free_models"] = list(FREE_MODELS[prov])  # danh sách cài sẵn của bản cũ, chưa tải từ hãng
                 changed = True
         for prov, pdata in (cfg.get("providers") or {}).items():
             if not isinstance(pdata, dict):
@@ -546,8 +539,8 @@ class ConfigStore:
             # text-only providers (Groq, DeepSeek, Mistral…) cannot be handed screenshots
             if role_name == "vision" and provider not in ("gemini", "openai", "anthropic"):
                 continue
-            if provider == "gemini" and role_name != "image_gen":
-                continue  # Gemini tự xoay model, không ghim vào model vừa thử
+            if provider in model_quota.AUTO and role_name != "image_gen":
+                continue  # các hãng này tự xoay model, không ghim vào model vừa thử
             if role_cfg.get("provider") == provider and not role_cfg.get("user_overridden"):
                 role_cfg["model"] = clean_model
                 synced.append(role_name)

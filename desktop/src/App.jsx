@@ -31,7 +31,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { api, buildMediaUrl, createAgentSocket } from './services/api';
-import { GEMINI_AUTO, modelName } from './services/models';
+import { AUTO_MODELS, modelName } from './services/models';
 import { initGlassMotion } from './utils/glassMotion';
 import { LumiRing } from './lumi/LumiFly';
 import SendButton from './lumi/SendButton';
@@ -1363,7 +1363,7 @@ export default function App() {
 
   const activeModelName = (() => {
     const prov = activeRoleCfg?.provider || 'gemini';
-    const mod = modelName(activeRoleCfg?.model || (chatMode === 'image_gen' ? 'flux' : GEMINI_AUTO));
+    const mod = modelName(activeRoleCfg?.model || (chatMode === 'image_gen' ? 'flux' : AUTO_MODELS[prov]));
     const noKeyFree = prov === 'pollinations' || prov === 'aihorde';
     const provKeys = config?.providers?.[prov]?.keys || [];
     const hasActiveKey = noKeyFree || provKeys.some((k) => k && k.enabled !== false && k.status !== 'quota_exceeded');
