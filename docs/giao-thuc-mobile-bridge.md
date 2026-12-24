@@ -718,3 +718,17 @@ Khi rớt mà người dùng không bấm Ngắt: thử lại sau 1, 2, 4, 8, 15
 | --- | --- |
 | `fp` của chuỗi byte ASCII `GlassAgent` (thay cho DER) | `Mxl0t6PBS2HtyDw2T9Ma0KhFbGJseEpVQuB54JrZcuY` |
 | `deviceId` từ `deviceKey` `3F2504E0-4F89-11D3-9A0C-0305E82C3301` | `4ce2fd6137` (10 ký tự đầu của SHA-256 hex; máy khách không cần tự tính, đọc từ `auth_ok`) |
+
+### 7.12. Công cụ MCP của PC trên điện thoại: `mcp_list_request`, `mcp_list`, `mcp_call`, `mcp_result`
+
+PC có `"mcp"` trong `caps` của mình ở `peer_list` thì điện thoại xem và gọi được các công cụ MCP đang nối trên PC. Chỉ chạy qua kết nối mã hóa (cổng+2), và khi PC đang bật nhận lệnh từ điện thoại.
+
+- Điện thoại → PC `mcp_list_request` `{}`. PC trả `mcp_list`:
+  `{"servers": [{"name": "ghi chú", "state": "on", "tools": [{"name": "search", "description": "Tìm ghi chú", "args": ["query", "limit?"], "tier": "green"}]}], "message": ""}`.
+  `state`: `on`, `idle` (sẽ tự nối khi gọi), `connecting`, `error`, `off`. Công cụ Tầng Đỏ không có trong danh sách. `message` khác rỗng là lý do không có gì để xem.
+- Điện thoại → PC `mcp_call` `{"id": "...", "server": "ghi chú", "tool": "search", "arguments": {...}, "ask": ""}`.
+- PC → điện thoại `mcp_result` `{"id": "...", "state": "...", "text": "...", "ask": "..."}`:
+  - `done`: xong, `text` là kết quả.
+  - `error`: chưa làm được, `text` nói lý do; thiếu tham số thì kèm lược đồ đầy đủ.
+  - `ask`: công cụ Tầng Cam, chưa chạy. Điện thoại hiện nguyên `text` cho người dùng; bấm Cho phép thì gửi lại đúng lượt gọi đó kèm `ask`. Mã dùng một lần, trong 5 phút, đúng máy và đúng nội dung đã hỏi.
+  - `red`: bị khóa, không có cách nào cho phép.

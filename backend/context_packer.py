@@ -227,6 +227,29 @@ def history_block(lines: Sequence[str], limit: int) -> str:
     return "\n".join([*kept, *recent])
 
 
+# ---------------- Công cụ MCP ----------------
+
+def tools_block(tools: Sequence[Dict[str, Any]], limit: int, goal: str = "") -> str:
+    """Mỗi công cụ một dòng, chưa kèm lược đồ. Không đủ chỗ thì giữ mô tả của công cụ gần với yêu cầu nhất, còn lại chỉ ghi tên."""
+    wanted = set(re.findall(r"\w{3,}", goal.lower()))
+
+    def score(tool: Dict[str, Any]) -> int:
+        return len(wanted & set(re.findall(r"[^\W_]{3,}", f"{tool['server']} {tool['name']} {tool['description']}".lower())))
+
+    order = sorted(range(len(tools)), key=lambda i: -score(tools[i]))
+    lines, left = [], limit
+    for rank, i in enumerate(order):
+        t = tools[i]
+        line = f"- {t['server']}/{t['name']}({', '.join(t['args'])}): {t['description']}"
+        cost = estimate_tokens(line) + 1
+        rest = "- Còn có: " + ", ".join(f"{tools[j]['server']}/{tools[j]['name']}" for j in order[rank:])
+        if cost + (min(200, estimate_tokens(rest)) if rank < len(order) - 1 else 0) > left:
+            return "\n".join([*lines, cut(rest, left)]).strip()
+        lines.append(line)
+        left -= cost
+    return "\n".join(lines)
+
+
 # ---------------- Hội thoại ----------------
 
 def conversation_block(messages: Sequence[Dict[str, Any]], limit: int) -> str:
@@ -316,6 +339,37 @@ def _elements_block(elements: Sequence[Dict[str, Any]], limit: int, goal: str) -
             kept.append(id(e))
     lines = [_element_line(e, False) for e in unique if id(e) in kept]
     return "\n".join([*lines, f"(đã lược {len(unique) - len(lines)} phần tử ít quan trọng, cuộn trang để xem thêm)"])
+
+
+def window_block(view: Optional[Dict[str, Any]], limit: int, goal: str = "") -> str:
+    """Nút, ô nhập, mục của cửa sổ Windows đang mở, mỗi thứ một dòng, gói vừa số token."""
+    items = (view or {}).get("elements") or []
+    if not items:
+        return "(Cửa sổ này không khai phần tử nào, hãy nhìn ảnh và dùng tọa độ)"
+
+    def line(e: Dict[str, Any]) -> str:
+        notes = "".join(f" ({note})" for key, note in (("password", "mật khẩu"), ("focused", "đang chọn")) if e.get(key))
+        return f"[{e['id']}] {e['role']} \"{e['name'][:70] or e['auto_id']}\"{notes}"
+
+    head = f"CỬA SỔ: {view['window'][:120]} ({view['program']})\n"
+    goal_words = _words(goal)
+
+    def rank(e: Dict[str, Any]) -> int:
+        if e.get("focused") or e["role"].startswith("ô"):
+            return 0
+        if goal_words & _words(e["name"]):
+            return 1
+        return 2 if e["role"] in ("nút", "tab", "mục menu", "nút chọn") else 3
+
+    room, kept = limit - estimate_tokens(head) - 25, set()
+    for e in sorted(items, key=rank):
+        cost = estimate_tokens(line(e)) + 1
+        if cost <= room:
+            room -= cost
+            kept.add(e["id"])
+    lines = [line(e) for e in items if e["id"] in kept]
+    left = len(items) - len(lines)
+    return head + "\n".join([*lines, *([f"(đã lược {left} phần tử ít liên quan)"] if left else [])])
 
 
 def page_block(snap: Optional[Dict[str, Any]], limit: int, goal: str = "") -> str:

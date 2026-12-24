@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Maximize2, Pause, Pin, Play, Square } from 'lucide-react';
+import { ArrowUp, Maximize2, Pause, Pin, Play, Square } from 'lucide-react';
 import { clockText, isLive } from '../runs.mjs';
 import Lumi from './Lumi';
+import MarkdownView from '../components/MarkdownView';
 import LumiAsk from './LumiAsk';
 import { useMiniClock } from './LocalParts';
 
@@ -61,6 +62,23 @@ function Scan({ kind }) {
   );
 }
 
+/** Ô hỏi nhanh, chỉ hiện khi Lumi rảnh. Bấm phím gọi Lumi thì con trỏ nằm sẵn ở đây. */
+function QuickAsk({ summoned, onAsk, onLeave }) {
+  const [text, setText] = useState('');
+  const box = useRef(null);
+  useEffect(() => { if (summoned) box.current.focus(); }, [summoned]);
+  const send = async (e) => {
+    e.preventDefault();
+    if (text.trim() && await onAsk(text.trim())) setText('');
+  };
+  return (
+    <form className="lumi-mini-ask" onSubmit={send}>
+      <input ref={box} value={text} placeholder="Nhờ Lumi" aria-label="Nhờ Lumi" onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') onLeave(); }} />
+      <button type="submit" aria-label="Gửi" title="Gửi" disabled={!text.trim()}><ArrowUp size={14} /></button>
+    </form>
+  );
+}
+
 const STATE = {
   running: 'Lumi đang xử lý',
   waiting_approval: 'Cần xác nhận',
@@ -72,7 +90,7 @@ const STATE = {
  * Mini-Bar nổi của giao diện Lumi. Bấm Lumi để thu về ORB hoặc mở lại thẻ; kéo viền vòng để di chuyển.
  * Cửa sổ tự co theo nội dung, nên phần trong suốt quanh Lumi không che các cửa sổ khác.
  */
-export default function LumiMiniBar({ run, timers, note, orb, onOrb, look, light, mood, canPause, exiting, onDecision, onResumeQuota, onPause, onResume, onStop, onExpand }) {
+export default function LumiMiniBar({ run, timers, note, orb, onOrb, look, light, mood, canPause, exiting, summoned, reply, onAsk, onLeave, onDecision, onResumeQuota, onPause, onResume, onStop, onExpand }) {
   const [face, setFace] = useState(() => localStorage.getItem(FACE_KEY) !== 'off');
   const boxRef = useRef(null);
   const { status, approval, guard, steps } = run;
@@ -131,7 +149,7 @@ export default function LumiMiniBar({ run, timers, note, orb, onOrb, look, light
             </div>
             {!asking && run.scan && <Scan kind={run.scan} />}
             {note && !asking && <p className="lumi-mini-note" title={note}><Pin size={11} /> {note}</p>}
-            {!asking && last && <p key={last.id} className="lumi-mini-step" title={last.desc}>{last.desc || last.title}</p>}
+            {!asking && isLive(run) && last && <p key={last.id} className="lumi-mini-step" title={last.desc}>{last.desc || last.title}</p>}
             {approval && <LumiAsk approval={approval} onDecide={onDecision} />}
             {quota && (
               <div className="lumi-ask">
@@ -151,7 +169,9 @@ export default function LumiMiniBar({ run, timers, note, orb, onOrb, look, light
                 </div>
               </div>
             )}
-            {!asking && <Wave active={status === 'running'} light={light} />}
+            {!asking && !isLive(run) && reply && <div className="lumi-mini-reply" data-testid="mini-reply"><MarkdownView text={reply} /></div>}
+            {!asking && !isLive(run) && <QuickAsk summoned={summoned} onAsk={onAsk} onLeave={onLeave} />}
+            {!asking && isLive(run) && <Wave active={status === 'running'} light={light} />}
           </div>
         )}
       </div>

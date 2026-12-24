@@ -6,9 +6,11 @@ App Android (bridge/PcLanWebSocketClient.kt) quét mã QR chứa
 Mọi gói tin là JSON {"type": ..., "payload": {...}}.
 
 Android -> PC: auth_hello, ping, pong, clipboard_sync, remote_voice_cmd,
-               remote_camera_frame, skill_sync, key_sync_request, key_sync, cmd_control, notice
+               remote_camera_frame, skill_sync, key_sync_request, key_sync, cmd_control, notice,
+               mcp_list_request, mcp_call
 PC -> Android: auth_ok, auth_error, ping, pong, clipboard_sync, skill_sync,
-               agent_dispatch, file_push, file_cancel, key_sync_request, key_sync
+               agent_dispatch, file_push, file_cancel, key_sync_request, key_sync,
+               mcp_list, mcp_result
 
 Ảnh/video đi qua HTTP /files/* trên cùng cổng này (xem file_transfer.py).
 
@@ -41,6 +43,8 @@ from file_transfer import FileTransfers
 from local_actions.windows import clipboard_secret
 from bug_report import BugReports
 from mobile_hub import ALL, CMD_ACTIONS, CONTROL_ERRORS, FINAL_STATES, KNOWN_CAPS, PC_ID, Hub, cmd_id
+from mcp.registry import McpRegistry
+from mobile_mcp import INSECURE as MCP_INSECURE, OFF as MCP_OFF, McpOverLan
 from mobile_tls import TlsIdentity, ensure_identity
 
 EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
@@ -295,7 +299,9 @@ class MobileBridge:
         control_agent: Optional[ControlAgentFn] = None,
         knows_local: Optional[Callable[[str], bool]] = None,
         bug_reports: Optional[BugReports] = None,
+        mcp: Optional[McpRegistry] = None,
     ) -> None:
+        self.mcp = McpOverLan(mcp) if mcp else None
         self.data_dir = Path(data_dir)
         self.emit = emit
         self.start_agent = start_agent
@@ -893,6 +899,8 @@ class MobileBridge:
                 await self._run_command(client, prompt, p)
             else:
                 await self.hub.send_status(client.id, {**p, "state": "rejected", "message": "Lệnh trống."})
+        elif msg_type in ("mcp_list_request", "mcp_call"):
+            self._spawn(self._mcp(client, msg_type, p))  # công cụ có thể chạy lâu, không được giữ chân các gói khác
         elif msg_type == "cmd_control":
             await self._control_command(client, p)
         elif msg_type == "cmd_status":
@@ -984,6 +992,19 @@ class MobileBridge:
         if on_status and not started.get("ok"):
             await on_status("rejected", str(started.get("reason") or "PC không nhận lệnh"))
         await self.emit({"type": "mobile_voice", "device": client.device_name, "transcript": prompt, "started": started})
+
+    async def _mcp(self, client: MobileClient, msg_type: str, p: Dict[str, Any]) -> None:
+        listing = msg_type == "mcp_list_request"
+        refused = MCP_INSECURE if not client.secure else MCP_OFF if not (self.mcp and self.settings.get("accept_voice_agent")) else ""
+        if refused:
+            await client.send("mcp_list" if listing else "mcp_result", {"servers": [], "message": refused} if listing else {"id": str(p.get("id") or "")[:64], "state": "error", "text": refused})
+        elif self.mcp and listing:
+            await client.send("mcp_list", self.mcp.listing())
+        elif self.mcp:
+            reply = await self.mcp.call(client.id, p)
+            await client.send("mcp_result", reply)
+            if reply["state"] == "done":
+                await self._emit_log(f"{client.device_name} dùng công cụ MCP {p.get('tool')}")
 
     async def _control_command(self, client: MobileClient, p: Dict[str, Any]) -> None:
         """Điện thoại tạm dừng, dừng hẳn hoặc duyệt lệnh do chính nó gửi. Chỉ qua kết nối mã hóa."""

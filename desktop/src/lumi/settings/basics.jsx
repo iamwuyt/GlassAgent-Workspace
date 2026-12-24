@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { comboOf, showCombo } from '../hotkey.mjs';
 import { LUMI_EYES, LUMI_LOOKS, LUMI_WALLPAPERS, WALLPAPER_AUTO, lumiSettings } from '../looks';
 import { sound } from '../sound';
 import { TIMBRES } from '../soundEngine.mjs';
@@ -84,6 +85,42 @@ function SoundGroup({ settings, patch, browse }) {
   );
 }
 
+/** Phím gọi Lumi từ bất kỳ cửa sổ nào: bấm vào rồi nhấn tổ hợp phím mới. */
+function HotkeyRow() {
+  const el = window.glassElectron?.hotkeyGet ? window.glassElectron : null;
+  const [state, setState] = useState(null);
+  const [listening, setListening] = useState(false);
+  const [bad, setBad] = useState(false);
+  useEffect(() => { el?.hotkeyGet().then(setState); }, []);
+  useEffect(() => {
+    if (!listening) return undefined;
+    el.hotkeyListen(true);
+    const onKey = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') { setListening(false); return; }
+      const combo = comboOf(e);
+      if (!combo) return;
+      el.hotkeySet(combo).then((next) => {
+        setBad(!next.ok);
+        setState(next);
+        if (next.ok) setListening(false);
+      });
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => { window.removeEventListener('keydown', onKey, true); el.hotkeyListen(false); };
+  }, [listening]);
+  if (!state) return null;
+  const note = bad ? 'Tổ hợp phím cần có Ctrl, Alt hoặc Win.'
+    : !state.active && !listening ? `App khác đang giữ ${showCombo(state.wanted)}. Hãy chọn phím khác.`
+      : state.active && state.active !== state.wanted && `App khác đang giữ ${showCombo(state.wanted)}, Lumi tạm dùng phím này.`;
+  return (
+    <Row name="Phím gọi Lumi" sub={note} data-testid="hotkey">
+      <Small aria-pressed={listening} onClick={() => { setBad(false); setListening(!listening); }}>{listening ? 'Nhấn phím mới' : showCombo(state.active || state.wanted)}</Small>
+    </Row>
+  );
+}
+
 export function LookPage({ title, config, patch, browseSounds }) {
   const { settings } = config;
   const lumi = lumiSettings(settings);
@@ -116,6 +153,7 @@ export function LookPage({ title, config, patch, browseSounds }) {
       </Group>
       <SoundGroup settings={settings} patch={patch} browse={browseSounds} />
       <Group title="Cửa sổ">
+        <HotkeyRow />
         <Slider name="Độ đục" min={70} value={settings.glass_opacity ?? 100} onSave={(v) => patch({ glass_opacity: v })} />
         <Slider name="Độ mờ kính" min={4} max={32} unit=" px" value={settings.glass_blur ?? 14} onSave={(v) => patch({ glass_blur: v })} />
         <Toggle name="Luôn nằm trên cùng" checked={Boolean(settings.glass_always_on_top)} onChange={(on) => patch({ glass_always_on_top: on })} />

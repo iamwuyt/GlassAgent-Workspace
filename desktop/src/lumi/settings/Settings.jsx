@@ -9,8 +9,9 @@ import { BugPage } from './bugs';
 import DevicesPage from './devices';
 import { GuidePage } from './guide';
 import { LearnedPage } from './learned';
+import { McpPage } from './mcp';
 import { PARENT, SETTINGS_LIST, TITLES } from './pages.mjs';
-import { DailyPage, McpPage, SchedulesPage, SkillsPage } from './skills';
+import { DailyPage, SchedulesPage, SkillsPage } from './skills';
 
 const PAGES = {
   roles: ModelPage, keys: KeysPage, keyroles: KeyRolesPage, usage: UsagePage, mobile: DevicesPage, safety: SafetyPage, appearance: LookPage,

@@ -95,7 +95,7 @@ export function SkillsPage({ title, go, attempt, say, close, onRunPlaybook }) {
       <Group>
         <Row name="Quy trình có sẵn" value={counts.daily} onClick={() => go('daily')} />
         <Row name="Lịch chạy" value={counts.schedules} onClick={() => go('schedules')} />
-        <Row name="MCP" onClick={() => go('mcp')} />
+        <Row name="Cổng kết nối MCP" onClick={() => go('mcp')} />
       </Group>
       <Group title="Của bạn" data-testid="my-skills">
         {!list.length && <Empty>Chưa có Kĩ Năng nào.</Empty>}
@@ -205,45 +205,6 @@ export function SchedulesPage({ title, back, onBack, attempt, close }) {
           <Row key={s.id} name={s.name} sub={when(s)}>
             <input type="checkbox" role="switch" className="set-switch" aria-label={`Bật ${s.name}`} checked={Boolean(s.enabled)} onChange={() => change(api.updateSchedule(s.id, { enabled: !s.enabled }))} />
             <More label={`Tùy chọn của ${s.name}`} head={s.prompt} items={[['Chạy ngay', () => attempt(async () => { await api.runScheduleNow(s.id); close(); })], ['Xóa lịch', () => change(api.deleteSchedule(s.id)), true]]} />
-          </Row>
-        ))}
-      </Group>
-    </Page>
-  );
-}
-
-export function McpPage({ title, back, onBack, config, setConfig, attempt, say }) {
-  const servers = config.mcp_servers || [];
-  const [draft, setDraft] = useState(null);
-  const [busy, setBusy] = useState('');
-  const save = async (next) => setConfig((await api.saveMcpServers(next)).config);
-  const add = (e) => {
-    e.preventDefault();
-    attempt(async () => {
-      await save([...servers, { id: String(Date.now()), name: draft.name.trim(), command: draft.command.trim(), args: draft.args.trim(), enabled: true }]);
-      setDraft(null);
-    });
-  };
-  const test = async (s) => {
-    setBusy(s.id);
-    await attempt(async () => { const res = await api.testMcpServer(s); say(res.ok ? `${s.name} sẵn sàng, có ${res.tools_count} công cụ.` : `${s.name}: ${res.error}`, res.ok); });
-    setBusy('');
-  };
-  const set = (key) => (e) => setDraft({ ...draft, [key]: e.target.value });
-  return (
-    <Page title={title} back={back} onBack={onBack} action={!draft && <Main onClick={() => setDraft({ name: '', command: 'npx', args: '-y @modelcontextprotocol/server-filesystem C:\\Users' })}>Thêm MCP</Main>}>
-      {draft && (
-        <form className="set-form" onSubmit={add}>
-          <div className="set-line"><input className="grow" autoFocus aria-label="Tên" placeholder="Tên" value={draft.name} onChange={set('name')} /><input aria-label="Lệnh" placeholder="Lệnh" value={draft.command} onChange={set('command')} /></div>
-          <input aria-label="Tham số" placeholder="Tham số" value={draft.args} onChange={set('args')} />
-          <div className="set-line end"><Small onClick={() => setDraft(null)}>Hủy</Small><Main type="submit" disabled={!draft.name.trim() || !draft.command.trim()}>Lưu MCP</Main></div>
-        </form>
-      )}
-      {!servers.length && !draft && <Empty>Chưa nối MCP nào.</Empty>}
-      <Group>
-        {servers.map((s) => (
-          <Row key={s.id} name={s.name} value={busy === s.id ? 'Đang thử...' : ''}>
-            <More label={`Tùy chọn của ${s.name}`} head={`${s.command} ${s.args}`} items={[['Thử kết nối', () => test(s)], ['Xóa', () => attempt(() => save(servers.filter((x) => x.id !== s.id))), true]]} />
           </Row>
         ))}
       </Group>

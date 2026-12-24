@@ -6,7 +6,7 @@ import pytest
 from agent_engine import AgentEngine
 from config_store import ConfigStore
 from llm_providers import MultiProviderLLM, QuotaLimitError
-from mcp_manager import MCPManager
+from mcp.registry import McpRegistry
 from run_pool import MAX_PARALLEL, RunPool
 
 META = {"provider": "groq", "model": "m"}
@@ -15,7 +15,7 @@ META = {"provider": "groq", "model": "m"}
 @pytest.fixture
 def pool(tmp_path, monkeypatch):
     monkeypatch.setenv("APPDATA", str(tmp_path))
-    store, mcp = ConfigStore(), MCPManager()
+    store, mcp = ConfigStore(), McpRegistry()
     llm = MultiProviderLLM(store)
     pool = RunPool(lambda: AgentEngine(store, llm, mcp))
     pool.store, pool.llm, pool.events = store, llm, []

@@ -66,6 +66,80 @@
     ]
   },
   {
+    "id": "call", "mood": "voice", "title": "Gọi Lumi nhanh",
+    "lead": "Gọi Lumi từ bất kỳ màn hình nào mà không phải tìm app.",
+    "blocks": [
+      {"title": "Phím gọi Lumi", "on": ["pc"], "rows": [
+        {"k": "Alt + phím cách", "t": "Mở Lumi và nghe ngay, dù bạn đang ở cửa sổ nào."},
+        {"k": "Đổi phím", "t": "Mở Giao diện, bấm vào Phím gọi Lumi rồi nhấn tổ hợp mới. Phím đang bị app khác giữ thì Lumi báo ngay."}
+      ]},
+      {"title": "Ô cài đặt nhanh", "on": ["android"], "rows": [
+        {"k": "Trợ lý", "t": "Mở Lumi và nghe ngay."},
+        {"k": "Điều khiển PC", "t": "Nói một lệnh, máy tính làm luôn."},
+        {"k": "Dừng nhanh", "t": "Dừng Agent trên điện thoại và các việc đã giao cho máy khác."},
+        {"k": "Cách thêm", "t": "Mở trang Trợ lý trong Cài đặt rồi bấm vào từng ô."}
+      ]},
+      {"title": "Nút cứng", "on": ["android"], "rows": [
+        {"k": "Giữ phím tăng âm lượng", "t": "Giữ khoảng 1 giây, khi đã bật Trợ năng."},
+        {"k": "Trợ lý mặc định", "t": "Đặt GlassAgent làm trợ lý mặc định thì giữ nút nguồn hoặc vuốt từ góc màn hình là gọi được."}
+      ]},
+      {"title": "Nói “Lumi ơi”, không cần Hey Siri", "on": ["ios"], "steps": true, "rows": [
+        {"k": "1", "t": "Mở Cài đặt iPhone, Trợ năng, Phím tắt giọng nói rồi bấm Thiết lập."},
+        {"k": "2", "t": "Trong phần Phím tắt, chọn “Mở trợ lý” của GlassAgent."},
+        {"k": "3", "t": "Gõ cụm từ “Lumi ơi” rồi đọc ba lần cho iPhone quen giọng."}
+      ]},
+      {"title": "Các cụm từ khác nên đặt", "on": ["ios"], "rows": [
+        {"k": "Lumi máy tính", "t": "Chọn “Điều khiển PC”: nói một lệnh, máy tính làm luôn."},
+        {"k": "Lumi dừng lại", "t": "Chọn “Dừng nhanh”: dừng mọi việc iPhone đã giao."},
+        {"k": "Lumi gửi máy tính", "t": "Chọn “Gửi clipboard”: gửi nội dung vừa sao chép sang máy tính."},
+        {"k": "Lumi đèn pin", "t": "Chọn “Đèn pin”: bật hoặc tắt đèn pin."}
+      ]},
+      {"title": "Màn hình khóa và Trung tâm điều khiển", "on": ["ios"], "rows": [
+        {"k": "Màn hình khóa", "t": "Giữ vào màn hình khóa, bấm Tùy chỉnh, bỏ nút đèn pin hoặc máy ảnh ở góc dưới rồi thêm “Gọi Lumi”. Cần iOS 18 trở lên."},
+        {"k": "Trung tâm điều khiển", "t": "Vuốt mở, bấm dấu cộng ở góc trên, thêm điều khiển rồi tìm GlassAgent. Có ba nút: Gọi Lumi, Điều khiển PC, Dừng nhanh."},
+        {"k": "Chạm vào mặt sau", "t": "Tạo một phím tắt có “Mở trợ lý GlassAgent”, rồi vào Cài đặt iPhone, Trợ năng, Cảm ứng, Chạm vào mặt sau để chọn. Ốp dày thì phải gõ mạnh hơn."},
+        {"k": "Nút Tác vụ", "t": "Có từ iPhone 15 Pro. Mở Cài đặt iPhone, Nút Tác vụ, vuốt tới Phím tắt rồi chọn “Mở trợ lý” của GlassAgent."}
+      ]}
+    ],
+    "links": [
+      {"label": "Mở Giao diện", "pc": "appearance"},
+      {"label": "Mở Trợ lý", "android": "assist"},
+      {"label": "Mở Siri và Phím tắt", "ios": "assistant"}
+    ]
+  },
+  {
+    "id": "skills", "mood": "smile", "title": "Kĩ Năng và công cụ MCP",
+    "lead": "Việc đã làm một lần thì lần sau chạy lại ngay, không tốn token.",
+    "blocks": [
+      {"title": "Lưu một việc thành Kĩ Năng", "on": ["pc", "android"], "steps": true, "rows": [
+        {"k": "1", "t": "Nhờ Agent làm một việc nhiều bước, như mở một trang rồi tìm một món."},
+        {"k": "2", "t": "Làm xong, Lumi hỏi có lưu các bước này không. Bấm Lưu."},
+        {"k": "3", "t": "Lần sau nói lại câu đó. Đổi được phần thay đổi, như tên món cần tìm."}
+      ]},
+      {"title": "Kĩ Năng trên máy khác", "on": ["ios"], "text": "Kĩ Năng của máy tính và Android hiện trong trang Kĩ Năng. Chạm một cái là máy đó chạy ngay."},
+      {"title": "Khi ứng dụng đổi giao diện", "on": ["pc", "android"], "text": "Lumi tự dò lại nút cần bấm. Không tìm thấy thì nhờ AI làm nốt rồi nhớ cách mới. Bước gửi, đăng hoặc xóa vẫn hỏi bạn như thường."},
+      {"title": "Sửa và xóa", "on": ["pc"], "text": "Mở Lumi đã học để sửa câu gọi, tắt hoặc xóa. Chỗ thay đổi trong câu gọi được viết trong hai dấu ngoặc nhọn."},
+      {"title": "Sửa và xóa", "on": ["android"], "text": "Mở trang Kĩ Năng, chọn một Kĩ Năng để sửa câu gọi hoặc xóa. Chỗ thay đổi trong câu gọi được viết trong hai dấu ngoặc nhọn."},
+      {"title": "Cổng kết nối MCP", "rows": [
+        {"k": "Để làm gì", "t": "Cho AI đọc và ghi thẳng vào ứng dụng khác, như ghi chú hay kho mã, thay vì bấm trên màn hình."},
+        {"k": "Thêm máy chủ", "t": "Mở Kĩ Năng, Cổng kết nối MCP, chọn mẫu có sẵn hoặc dán địa chỉ và mã truy cập.", "on": ["pc"]},
+        {"k": "Thêm máy chủ", "t": "Mở Cổng kết nối MCP, dán địa chỉ https và mã truy cập. Mã được khóa trong máy.", "on": ["android", "ios"]},
+        {"k": "Dùng nhờ máy tính", "t": "Máy chủ đã nối trên máy tính tự hiện ở điện thoại khi hai máy đang nối nhau.", "on": ["android", "ios"]},
+        {"k": "Hỏi AI", "t": "Cứ hỏi như thường trong Chat, AI tự chọn công cụ khi cần."}
+      ]},
+      {"title": "Ba mức của công cụ", "rows": [
+        {"k": "An toàn", "t": "Chỉ đọc và tìm, tự chạy.", "tone": "green"},
+        {"k": "Cần duyệt", "t": "Tạo, sửa, gửi hoặc xóa. Lumi ghi đủ nội dung và hỏi bạn trước.", "tone": "orange"},
+        {"k": "Khóa", "t": "Tiền, mật khẩu và quyền quản trị. Không bao giờ chạy.", "tone": "red"}
+      ]}
+    ],
+    "links": [
+      {"label": "Mở Kĩ Năng", "pc": "skills", "android": "skills", "ios": "skills"},
+      {"label": "Mở Lumi đã học", "pc": "memories"},
+      {"label": "Mở Cổng kết nối MCP", "android": "mcp", "ios": "mcp"}
+    ]
+  },
+  {
     "id": "safety", "mood": "red_lock", "title": "Ba tầng an toàn",
     "lead": "Mã của app quyết định việc nào phải hỏi và việc nào bị khóa. AI không tự đổi được.",
     "blocks": [

@@ -23,7 +23,7 @@ function Block({ block }) {
   );
 }
 
-/** Trung tâm Hướng dẫn: 6 chuyên mục, mỗi mục có nút đi tắt tới đúng trang Cài đặt. */
+/** Trung tâm Hướng dẫn: 8 chuyên mục, mỗi mục có nút đi tắt tới đúng trang Cài đặt. */
 export function GuidePage({ title, topic, setTopic, onLink, onReplayTour, light }) {
   const s = GUIDE.find((x) => x.id === topic);
   if (!s) {

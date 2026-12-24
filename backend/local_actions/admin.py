@@ -57,10 +57,6 @@ def face(m: Match, _ctx: Context) -> Reply:
 @action("196")
 def backup(_m: Match, ctx: Context) -> str:
     data = ctx.store.export_backup(include_keys=False, include_sessions=False)
-    for server in data["config"].get("mcp_servers") or []:  # nhiều máy chủ MCP cất mã truy cập ở đây
-        for secret in ("env", "headers"):
-            if isinstance(server, dict) and server.get(secret):
-                server[secret] = {key: "" for key in server[secret]}
     path = files.free_name(files.home() / f"Sao lưu GlassAgent {files.stamp()}.json")
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     ctx.on_undo("Sao lưu GlassAgent", lambda: files.discard(path))

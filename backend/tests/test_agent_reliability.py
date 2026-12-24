@@ -12,7 +12,7 @@ import llm_providers
 from agent_engine import AgentEngine, _parse_json
 from config_store import ConfigStore
 from llm_providers import MultiProviderLLM, QuotaLimitError, _extract_retry_after_sec
-from mcp_manager import MCPManager
+from mcp.registry import McpRegistry
 from test_rate_limit import calls, clock, make, sent  # noqa: F401
 
 META = {"provider": "groq", "model": "m"}
@@ -27,7 +27,7 @@ def engine(tmp_path, monkeypatch):
     monkeypatch.setenv("APPDATA", str(tmp_path))
     store = ConfigStore()
     store.config["settings"]["step_delay_ms"] = 0
-    return AgentEngine(store, MultiProviderLLM(store), MCPManager())
+    return AgentEngine(store, MultiProviderLLM(store), McpRegistry())
 
 
 def script(engine, replies):
@@ -64,7 +64,7 @@ def test_next_step_sees_the_whole_file(engine, tmp_path):
 
 def test_cut_reply_is_asked_again_with_more_room(engine):
     asked = script(engine, [CUT, DONE])
-    assert run_cdp(engine) == {"status": "done", "summary": DONE["final_answer"]}
+    assert run_cdp(engine) == {"status": "done", "finished": True, "summary": DONE["final_answer"]}
     assert asked[1]["max_tokens"] > asked[0]["max_tokens"]
     assert "không phải JSON" in asked[1]["user_prompt"]
 

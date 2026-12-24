@@ -57,6 +57,7 @@ import LumiMiniBar from './lumi/LumiMiniBar';
 import ChatSidebar, { ago } from './components/ChatSidebar';
 import AtMentionMenu from './components/AtMentionMenu';
 import MarkdownView from './components/MarkdownView';
+import SkillOffer from './lumi/SkillOffer';
 import CanvasPanel from './components/CanvasPanel';
 import { ImageGalleryDrawer, ImageLightbox } from './components/ImageGalleryDrawer';
 
@@ -138,6 +139,8 @@ export default function App() {
 
   const [pillMode, setPillMode] = useState(false);
   const [pillTransition, setPillTransition] = useState('');
+  const [summoned, setSummoned] = useState(0); // tăng mỗi lần bấm phím gọi Lumi, để ô nhập trong Mini-Bar lấy con trỏ
+  const [quickSid, setQuickSid] = useState(''); // phiên vừa hỏi từ Mini-Bar, câu trả lời hiện ngay ở đó
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState('keys');
   const [toast, setToast] = useState('');
@@ -168,6 +171,8 @@ export default function App() {
   const dragDepthRef = useRef(0);
   const toastTimerRef = useRef(null);
   const pillModeRef = useRef(false);
+  const quickSidRef = useRef('');
+  const lockedRef = useRef(false);
   const pillAnimTimerRef = useRef(null);
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) || null;
@@ -344,6 +349,7 @@ export default function App() {
             screenshot: evt.screenshot || null,
             thinking: evt.thinking || null,
             local: Boolean(evt.local),
+            skill_offer: evt.skill_offer || '',
             artifact: evt.artifact || null,
             generated_image: evt.generated_image || null,
             ts: evt.ts || Date.now(),
@@ -487,7 +493,7 @@ export default function App() {
           }
           settleMessages([runSid]);
           const finishedWithIssue = Boolean(evt.error || evt.status === 'error');
-          if (pillModeRef.current && before.mode === 'agent' && !finishedWithIssue) {
+          if (pillModeRef.current && before.mode === 'agent' && !finishedWithIssue && runSid !== quickSidRef.current) {
             togglePillMode(false);
           }
           api.listSessions().then((r) => takeSessions(r.sessions)).catch(() => {});
@@ -1226,22 +1232,40 @@ export default function App() {
     // Auto-minimize is triggered only by backend plan_created for browser tasks
   }
 
-  /** Gợi ý chạy tại máy: gửi luôn, trả lời ngay trong phiên. */
-  async function runChip(chip) {
+  /** Gửi luôn một câu vào phiên mới, không qua ô nhập. Trả về mã phiên nếu gửi được. */
+  async function sendQuick(say, label, mode) {
     if (!wsConnected) {
       showToast('Đang kết nối backend Python (127.0.0.1:8765)...');
-      return;
+      return '';
     }
     sound.sfx('step');
     try {
-      const { session } = await api.createSession(chip.label);
+      const { session } = await api.createSession(label);
       setSessions((prev) => [session, ...prev]);
       openSession(session.id);
-      appendMessageToSession(session.id, { role: 'user', content: chip.say, ts: Date.now() });
-      socketRef.current?.send({ type: 'start_run', session_id: session.id, prompt: chip.say, chat_mode: chatMode === 'chat' ? 'chat' : 'agent' });
+      appendMessageToSession(session.id, { role: 'user', content: say, ts: Date.now() });
+      socketRef.current?.send({
+        type: 'start_run', session_id: session.id, prompt: say, chat_mode: mode, autonomy_mode: config?.settings?.autonomy_mode || 'approve_each',
+        time_limit_sec: TIME_PRESETS[timePresetIdx].sec,
+      });
+      return session.id;
     } catch (err) {
       showToast(err.message);
+      return '';
     }
+  }
+
+  /** Gợi ý chạy tại máy. */
+  const runChip = (chip) => sendQuick(chip.say, chip.label, chatMode === 'chat' ? 'chat' : 'agent');
+
+  /** Câu hỏi gõ ngay trong Mini-Bar. */
+  async function askFromMiniBar(text) {
+    const sid = await sendQuick(text, text.slice(0, 48), 'agent');
+    if (sid) {
+      quickSidRef.current = sid;
+      setQuickSid(sid);
+    }
+    return Boolean(sid);
   }
 
   async function cancelTimer(id) {
@@ -1469,7 +1493,17 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  useEffect(() => window.glassElectron?.onSummon?.(({ open }) => {
+    if (lockedRef.current) return; // đang khóa app thì chỉ hiện cửa sổ xin mở khóa
+    if (open) {
+      setMiniOrb(false);
+      setSummoned((n) => n + 1);
+    }
+    togglePillMode(open);
+  }), []);
+
   useEffect(() => window.glassElectron?.onOpenSession?.((id) => {
+    window.glassElectron?.keepWindow?.();
     openSession(id);
     togglePillMode(false);
   }), []);
@@ -1483,6 +1517,7 @@ export default function App() {
   const lockAtOpen = useRef(null);
   if (lockAtOpen.current === null && config) lockAtOpen.current = lockSetting;
   const locked = !unlocked && Boolean(lockAtOpen.current ?? lockSetting);
+  lockedRef.current = locked;
 
   const splashName = String(config?.settings?.user_name || '').trim();
   useEffect(() => {
@@ -1607,7 +1642,8 @@ export default function App() {
       eyes: lumi.eyes,
     });
   }, [run.guard, pendingApproval, agentStatus, isRunning, activeRunMode, lumiMood, phones, lumi.lightInk, lumi.eyes]);
-  const leavePill = () => { openSession(runId); togglePillMode(false); };
+  const leavePill = () => { window.glassElectron?.keepWindow?.(); openSession(runId); togglePillMode(false); };
+  const quickReply = quickSid && quickSid === runId && !isRunning ? (messages.findLast((m) => m.role !== 'user')?.content || '') : '';
 
   if (pillMode) {
     return (
@@ -1622,6 +1658,10 @@ export default function App() {
         mood={lumiMood}
         canPause={activeRunMode === 'agent'}
         exiting={pillTransition === 'from-pill'}
+        summoned={summoned}
+        reply={quickReply}
+        onAsk={askFromMiniBar}
+        onLeave={() => togglePillMode(false)}
         onDecision={handleApprovalDecision}
         onResumeQuota={handleResumeQuota}
         onPause={handlePauseAgent}
@@ -1981,6 +2021,7 @@ export default function App() {
                             </details>
                           )}
                           <MarkdownView text={m.content} />
+                          {m.skill_offer && <SkillOffer id={m.skill_offer} say={showToast} />}
                           {m.streaming && <span className="stream-cursor" />}
                           {m.artifact && (
                             <button

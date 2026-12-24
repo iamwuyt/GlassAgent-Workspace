@@ -6,7 +6,9 @@ import os
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
+
+import secret_box
 
 
 def get_data_dir() -> Path:
@@ -23,6 +25,20 @@ def _atomic_write_json(path: Path, payload: Any) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, path)
+
+
+# Quá số này thì mục cũ nhất bị bỏ; đủ lớn để không ai mất quy trình hay ghi nhớ mà không biết.
+MAX_ITEMS = 1000
+
+
+def _with_keys(cfg: Dict[str, Any], change: Callable[[str], str]) -> Dict[str, Any]:
+    """Bản sao cấu hình, mỗi API key được đổi qua `change` (khóa trước khi ghi, mở sau khi đọc)."""
+    providers = {}
+    for name, data in (cfg.get("providers") or {}).items():
+        if isinstance(data, dict) and isinstance(data.get("keys"), list):
+            data = {**data, "keys": [{**k, "key": change(str(k["key"]))} if isinstance(k, dict) and k.get("key") else k for k in data["keys"]]}
+        providers[name] = data
+    return {**cfg, "providers": providers}
 
 
 # (provider, retired model id) -> current replacement
@@ -301,10 +317,10 @@ class ConfigStore:
         if self.config_path.exists():
             try:
                 raw = json.loads(self.config_path.read_text(encoding="utf-8"))
-                merged = self._deep_merge(DEFAULT_CONFIG, raw)
-                if self._migrate_config(merged):
+                merged = self._deep_merge(DEFAULT_CONFIG, _with_keys(raw, secret_box.unlock))
+                if self._migrate_config(merged) or self._has_open_key(raw):
                     try:
-                        _atomic_write_json(self.config_path, merged)
+                        _atomic_write_json(self.config_path, _with_keys(merged, secret_box.lock))
                     except Exception:
                         pass
                 return merged
@@ -318,6 +334,13 @@ class ConfigStore:
         cfg = json.loads(json.dumps(DEFAULT_CONFIG))
         _atomic_write_json(self.config_path, cfg)
         return cfg
+
+    @staticmethod
+    def _has_open_key(raw: Dict[str, Any]) -> bool:
+        """Tệp của bản cũ còn API key chữ thường, cần ghi lại ngay cho kín."""
+        found: List[str] = []
+        _with_keys(raw, lambda key: found.append(key) or key)  # type: ignore[func-returns-value]
+        return secret_box.available() and any(not secret_box.locked(key) for key in found)
 
     @staticmethod
     def _migrate_config(cfg: Dict[str, Any]) -> bool:
@@ -365,7 +388,7 @@ class ConfigStore:
         return changed
 
     def save(self) -> None:
-        _atomic_write_json(self.config_path, self._config)
+        _atomic_write_json(self.config_path, _with_keys(self._config, secret_box.lock))
 
     @property
     def config(self) -> Dict[str, Any]:
@@ -732,7 +755,7 @@ class ConfigStore:
         return []
 
     def _save_playbooks(self, items: List[Dict[str, Any]]) -> None:
-        _atomic_write_json(self.playbooks_path, items[:40])
+        _atomic_write_json(self.playbooks_path, items[:MAX_ITEMS])
 
     def list_playbooks(self) -> List[Dict[str, Any]]:
         return self._load_playbooks()
@@ -832,7 +855,7 @@ class ConfigStore:
         return []
 
     def _save_memories(self, items: List[Dict[str, Any]]) -> None:
-        _atomic_write_json(self.memories_path, items[:100])
+        _atomic_write_json(self.memories_path, items[:MAX_ITEMS])
 
     def list_memories(self) -> List[Dict[str, Any]]:
         return self._load_memories()
@@ -947,6 +970,7 @@ class ConfigStore:
         entry["daily_time"] = daily_time.strip() or "08:00"
         entry["watch_path"] = watch_path.strip() or str(Path.home() / "Downloads")
         entry["enabled"] = bool(enabled)
+        entry["armed_at"] = now
         if tt == "interval" and not entry.get("next_run_at"):
             entry["next_run_at"] = now + iv * 60
         self._save_schedules(items)
@@ -957,6 +981,8 @@ class ConfigStore:
         for item in items:
             if item.get("id") == schedule_id:
                 item.update(patch)
+                if {"enabled", "daily_time", "trigger_type"} & patch.keys():
+                    item["armed_at"] = time.time()  # vừa bật hoặc đổi giờ: không chạy bù cho giờ đã qua
                 self._save_schedules(items)
                 return item
         return None
@@ -1262,7 +1288,6 @@ class ConfigStore:
                 "settings": cfg.get("settings", {}),
                 "model_roles": cfg.get("model_roles", {}),
                 "always_allowed_actions": cfg.get("always_allowed_actions", []),
-                "mcp_servers": cfg.get("mcp_servers", []),
                 "provider_keys": exported_provider_keys if include_keys else {},
             },
             "memories": self.list_memories(),
@@ -1310,13 +1335,6 @@ class ConfigStore:
                     self._config["always_allowed_actions"] = merged
                 else:
                     self._config["always_allowed_actions"] = list(cfg_in["always_allowed_actions"])
-            if isinstance(cfg_in.get("mcp_servers"), list):
-                if merge:
-                    existing_names = {s.get("name") for s in (self._config.get("mcp_servers") or []) if isinstance(s, dict)}
-                    added = [s for s in cfg_in["mcp_servers"] if isinstance(s, dict) and s.get("name") not in existing_names]
-                    self._config["mcp_servers"] = (self._config.get("mcp_servers") or []) + added
-                else:
-                    self._config["mcp_servers"] = list(cfg_in["mcp_servers"])
         elif has_dangerous:
             summary["skipped_dangerous"] = True
 

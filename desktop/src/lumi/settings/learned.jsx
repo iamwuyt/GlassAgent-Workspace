@@ -28,6 +28,41 @@ function Habits({ attempt }) {
   );
 }
 
+/** Việc nhiều bước Lumi làm lại được mà không cần AI. Câu gọi có chỗ thay đổi viết là {{tên}}. */
+function Skills({ attempt, onRun }) {
+  const [rows, setRows] = useState(null);
+  const [gone, setGone] = useState(null);
+  const [edit, setEdit] = useState(null); // { id, phrase, steps }
+  const run = (job, left = null) => attempt(async () => { setRows((await job()).skills); setGone(left); setEdit(null); });
+  useEffect(() => { run(api.listSkills); }, []);
+  const saved = (rows || []).reduce((sum, s) => sum + s.tokens_saved, 0);
+  return (
+    <Group title="Kĩ Năng" data-testid="lumi-skills" side={saved > 0 && <span className="set-value">Đỡ tốn {saved.toLocaleString('vi-VN')} token</span>}>
+      {rows && !rows.length && <Empty>Chưa có Kĩ Năng nào.</Empty>}
+      {rows?.map((s) => (edit?.id === s.id ? (
+        <form className="set-form" key={s.id} onSubmit={(e) => { e.preventDefault(); run(() => api.updateSkill(s.id, { phrase: edit.phrase })); }}>
+          <input autoFocus aria-label="Câu gọi" value={edit.phrase} onChange={(e) => setEdit({ ...edit, phrase: e.target.value })} />
+          <ol className="set-steps">{s.steps.map((step, i) => <li key={i}>{step}</li>)}</ol>
+          <div className="set-line end"><Small onClick={() => setEdit(null)}>Hủy</Small><Small type="submit" disabled={!edit.phrase.trim()}>Lưu câu gọi</Small></div>
+        </form>
+      ) : (
+        <Row key={s.id} role="group" aria-label={s.name} name={s.name} value={s.enabled ? `${s.runs} lần` : 'Đang tắt'}>
+          <More
+            label={`Tùy chọn của ${s.name}`}
+            items={[
+              s.enabled && ['Chạy thử', () => onRun({ title: s.name, run_prompt: s.ask })],
+              ['Sửa câu gọi', () => setEdit({ id: s.id, phrase: s.phrase })],
+              [s.enabled ? 'Tắt' : 'Bật', () => run(() => api.updateSkill(s.id, { enabled: !s.enabled }))],
+              ['Xóa', () => run(() => api.deleteSkill(s.id), s), true],
+            ]}
+          />
+        </Row>
+      )))}
+      {gone && <div className="set-row" role="status"><span className="set-name">Đã xóa “{gone.name}”.</span><Small onClick={() => run(() => api.restoreSkill(gone.id))}>Hoàn tác</Small></div>}
+    </Group>
+  );
+}
+
 const KINDS = [['preference', 'Sở thích'], ['site_note', 'Trang web'], ['fact', 'Về bạn']];
 
 function Backup({ attempt, say, onImported }) {
@@ -64,7 +99,7 @@ function Backup({ attempt, say, onImported }) {
   );
 }
 
-export function LearnedPage({ title, setConfig, attempt, say }) {
+export function LearnedPage({ title, setConfig, attempt, say, close, onRunPlaybook }) {
   const [list, setList] = useState(null);
   const [adding, setAdding] = useState(false);
   const [kind, setKind] = useState('preference');
@@ -85,6 +120,7 @@ export function LearnedPage({ title, setConfig, attempt, say }) {
           <div className="set-line end"><Small onClick={() => setAdding(false)}>Hủy</Small><Main type="submit" disabled={!text.trim()}>Lưu ghi nhớ</Main></div>
         </form>
       )}
+      <Skills attempt={attempt} onRun={(pb) => { close(); onRunPlaybook(pb); }} />
       <Group title="Ghi nhớ">
         {list && !list.length && <Empty>Chưa có ghi nhớ nào.</Empty>}
         {(list || []).map((m) => (

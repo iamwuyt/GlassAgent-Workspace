@@ -14,8 +14,8 @@ if TYPE_CHECKING:
 
 PC_ID = "pc"
 ALL = "all"
-# "local": chạy được lệnh có cờ `local` bằng bộ lệnh tại chỗ, không cần AI.
-PC_CAPS = ["agent", "playbooks", "files", "keys", "clipboard", "local"]
+# "local": chạy được lệnh có cờ `local` bằng bộ lệnh tại chỗ, không cần AI. "mcp": cho điện thoại gọi công cụ MCP đang nối trên PC.
+PC_CAPS = ["agent", "playbooks", "files", "keys", "clipboard", "local", "mcp"]
 KNOWN_CAPS = {"agent", "skills", "files", "keys", "clipboard", "local"}
 
 # Loại gói được chuyển giữa các máy -> khả năng máy nhận phải có ("" = máy nào cũng nhận).

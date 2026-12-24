@@ -7,6 +7,8 @@ const crypto = require('crypto');
 const os = require('os');
 const { Updater } = require('./updater');
 const pill = require('./pill');
+const hotkey = require('./hotkey');
+const { nextDelay } = require('./backendGuard');
 
 const WIN_BUILD = process.platform === 'win32' ? Number((os.release().split('.')[2]) || 0) : 0;
 // Nền kính mờ của Windows (bảng ở khay dùng) chỉ có từ Windows 11 22H2 (build 22621).
@@ -23,6 +25,8 @@ let savedFullBounds = { width: 1260, height: 820 };
 const BACKEND_HOST = '127.0.0.1';
 const BACKEND_PORT = 8765;
 let backendAuthToken = '';
+let quitting = false; // đang tắt app hoặc cập nhật: phần nền tắt là đúng ý, không bật lại
+const restarts = [];
 
 function getAuthTokenFilePath() {
   const base = process.env.APPDATA || path.join(app.getPath('home'), '.config');
@@ -127,66 +131,67 @@ async function ensureBackendRunning() {
     return true;
   }
   initAuthToken(false);
-  const spawnEnv = { ...process.env, GLASS_AUTH_TOKEN: backendAuthToken, PYTHONIOENCODING: 'utf-8' };
+  return spawnBackend();
+}
 
+/** Bật phần nền Python với token đang dùng, chờ tới khi nó trả lời. */
+async function spawnBackend() {
+  const env = { ...process.env, GLASS_AUTH_TOKEN: backendAuthToken, PYTHONIOENCODING: 'utf-8' };
   const bundledExe = findBundledBackendExe();
-  if (bundledExe) {
-    try {
-      backendProcess = spawn(bundledExe, [], {
-        cwd: path.dirname(bundledExe),
-        env: spawnEnv,
-        windowsHide: true,
-        stdio: 'ignore',
-      });
-      backendProcess.on('exit', () => {
-        backendProcess = null;
-      });
-    } catch (_) {
-      backendProcess = null;
-    }
-  } else {
-    const backendDir = findBackendDir();
-    if (!backendDir) return false;
-
-    const venvPy = path.join(
-      backendDir,
-      '.venv',
-      process.platform === 'win32' ? 'Scripts' : 'bin',
-      process.platform === 'win32' ? 'python.exe' : 'python'
-    );
-    const pyBin = fs.existsSync(venvPy) ? venvPy : process.platform === 'win32' ? 'python' : 'python3';
-
-    try {
-      backendProcess = spawn(
-        pyBin,
-        ['-m', 'uvicorn', 'main:app', '--host', BACKEND_HOST, '--port', String(BACKEND_PORT)],
-        {
-          cwd: backendDir,
-          env: spawnEnv,
-          windowsHide: true,
-          stdio: 'ignore',
-        }
-      );
-      backendProcess.on('error', () => {
-        backendProcess = null;
-      });
-      backendProcess.on('exit', () => {
-        backendProcess = null;
-      });
-    } catch (_) {
-      backendProcess = null;
-      return false;
-    }
+  let command = bundledExe;
+  let args = [];
+  let cwd = bundledExe && path.dirname(bundledExe);
+  if (!bundledExe) {
+    cwd = findBackendDir();
+    if (!cwd) return false;
+    const venvPy = path.join(cwd, '.venv', process.platform === 'win32' ? 'Scripts' : 'bin', process.platform === 'win32' ? 'python.exe' : 'python');
+    command = fs.existsSync(venvPy) ? venvPy : process.platform === 'win32' ? 'python' : 'python3';
+    args = ['-m', 'uvicorn', 'main:app', '--host', BACKEND_HOST, '--port', String(BACKEND_PORT)];
   }
+  let child;
+  try {
+    child = spawn(command, args, { cwd, env, windowsHide: true, stdio: 'ignore' });
+  } catch (_) {
+    return false;
+  }
+  backendProcess = child;
+  let answered = false;
+  const gone = () => {
+    if (backendProcess !== child) return;
+    backendProcess = null;
+    if (answered) reviveBackend(); // chưa từng chạy được thì báo lỗi như thường, bật lại cũng vô ích
+  };
+  child.on('error', gone);
+  child.on('exit', gone);
 
   // glass-backend.exe is a PyInstaller one-file build: the first start unpacks ~40 MB and antivirus
   // scanners can slow that down a lot on Windows 10 -> wait up to ~30 s before declaring failure.
   for (let i = 0; i < 100; i += 1) {
     await new Promise((r) => setTimeout(r, 300));
-    if (await checkBackendHealth()) return true;
+    if (await checkBackendHealth()) {
+      answered = true;
+      return true;
+    }
     if (!backendProcess && i > 10) break; // process exited early: no point waiting
   }
   return false;
+}
+
+/** Phần nền đang chạy mà tự tắt: bật lại cùng token nên cửa sổ tự nối lại, không phải mở lại app. */
+function reviveBackend() {
+  if (quitting) return;
+  const wait = nextDelay(restarts, Date.now());
+  const wasBusy = trayState.running;
+  if (wait === null) {
+    notifyUser({ title: 'Lumi không bật lại được', body: 'Phần nền tắt nhiều lần liền. Bạn hãy đóng và mở lại GlassAgent.' });
+    return;
+  }
+  restarts.push(Date.now());
+  setTimeout(async () => {
+    if (quitting) return;
+    if (!(await spawnBackend())) { reviveBackend(); return; }
+    if (wasBusy) notifyUser({ title: 'Việc đang chạy bị ngắt', body: 'Phần nền vừa tắt và đã tự bật lại. Bạn hãy chạy lại việc đó.' });
+  }, wait);
 }
 
 function stopSpawnedBackend() {
@@ -447,6 +452,34 @@ function createWindow() {
   });
 }
 
+// ---------- Phím gọi Lumi từ bất kỳ cửa sổ nào ----------
+const hotkeyFile = () => path.join(app.getPath('userData'), 'hotkey.json');
+let wantedHotkey = hotkey.DEFAULT_HOTKEY;
+let activeHotkey = '';
+let backTo = null; // cửa sổ đang ẩn hay thu nhỏ trước khi gọi Lumi, để lần bấm sau trả về như cũ
+
+const hotkeyState = () => ({ wanted: wantedHotkey, active: activeHotkey });
+
+function holdHotkey() {
+  hotkey.release(globalShortcut, activeHotkey);
+  activeHotkey = hotkey.hold(globalShortcut, wantedHotkey, summonLumi);
+}
+
+function summonLumi() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const shown = mainWindow.isVisible() && !mainWindow.isMinimized();
+  if (isPillMode && shown && mainWindow.isFocused()) {
+    mainWindow.webContents.send('summon-lumi', { open: false });
+    return;
+  }
+  if (!isPillMode) backTo = shown ? null : mainWindow.isVisible() ? 'minimized' : 'hidden';
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  // Agent đang gõ vào app khác thì chỉ hiện lên, không giành bàn phím.
+  if (trayState.running) mainWindow.showInactive();
+  else { mainWindow.show(); mainWindow.focus(); }
+  mainWindow.webContents.send('summon-lumi', { open: true });
+}
+
 function setPillMode(enabled, expandedHeight = 494) {
   if (!mainWindow) return;
   const display = screen.getPrimaryDisplay();
@@ -497,7 +530,11 @@ function setPillMode(enabled, expandedHeight = 494) {
         ? savedFullBounds.y
         : Math.round(workArea.y + (workArea.height - h) / 2);
     mainWindow.setBounds({ x, y, width: w, height: h }, true);
-    mainWindow.focus();
+    const was = backTo;
+    backTo = null;
+    if (was === 'hidden') mainWindow.hide();
+    else if (was === 'minimized') mainWindow.minimize();
+    else mainWindow.focus();
   }
 }
 
@@ -548,6 +585,7 @@ function setupUpdater() {
     }
   });
   ipcMain.handle('update-restart', async () => {
+    quitting = true;
     if (!app.isPackaged) {
       // Chạy từ mã nguồn: backend có thể do start-dev.bat bật riêng -> tắt luôn để lần mở sau chạy code mới.
       if (process.platform === 'win32') {
@@ -630,6 +668,23 @@ app.whenReady().then(async () => {
     }
   });
 
+  try { wantedHotkey = hotkey.clean(JSON.parse(fs.readFileSync(hotkeyFile(), 'utf-8')).hotkey) || wantedHotkey; } catch (_) {} // chưa đổi phím lần nào
+  holdHotkey();
+  ipcMain.handle('hotkey-get', hotkeyState);
+  ipcMain.on('hotkey-listen', (_evt, on) => { // đang chờ người dùng bấm phím mới thì nhả phím cũ ra để bấm lại được chính nó
+    if (on) { hotkey.release(globalShortcut, activeHotkey); activeHotkey = ''; } else if (!activeHotkey) holdHotkey();
+  });
+  ipcMain.handle('hotkey-set', (_evt, combo) => {
+    const picked = hotkey.clean(combo);
+    if (picked) {
+      wantedHotkey = picked;
+      try { fs.writeFileSync(hotkeyFile(), JSON.stringify({ hotkey: picked })); } catch (_) {}
+    }
+    holdHotkey();
+    return { ...hotkeyState(), ok: Boolean(picked) };
+  });
+  ipcMain.on('keep-window', () => { backTo = null; });
+
   ipcMain.on('window-minimize', () => mainWindow && mainWindow.minimize());
   ipcMain.on('window-maximize', () => {
     if (!mainWindow || isPillMode) return;
@@ -707,7 +762,10 @@ app.whenReady().then(async () => {
   });
 });
 
+app.on('before-quit', () => { quitting = true; });
+
 app.on('will-quit', () => {
+  quitting = true;
   globalShortcut.unregisterAll();
   stopSpawnedBackend();
   if (updater && app.isPackaged) updater.launchPendingInstaller();

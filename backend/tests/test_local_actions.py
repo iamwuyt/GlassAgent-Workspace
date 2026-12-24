@@ -15,7 +15,7 @@ from llm_providers import MultiProviderLLM
 from local_actions import apps, calc, clock, registry, router, windows
 from local_actions.runner import LocalRunner
 from local_actions.timers import TimerCenter
-from mcp_manager import MCPManager
+from mcp.registry import McpRegistry
 from run_pool import RunPool
 
 DATA = json.loads((Path(__file__).with_name("local_phrases.json")).read_text(encoding="utf-8"))
@@ -170,7 +170,7 @@ def pc(tmp_path, monkeypatch):
     async def no_ai(**_kw):
         raise AssertionError("đã gọi AI")
     llm.complete = no_ai
-    pool = RunPool(lambda: AgentEngine(store, llm, MCPManager()), LocalRunner(store, timers))
+    pool = RunPool(lambda: AgentEngine(store, llm, McpRegistry()), LocalRunner(store, timers))
     pool.store, pool.timers, pool.events, pool.done, pool.emit = store, timers, events, done, broadcast
     return pool
 

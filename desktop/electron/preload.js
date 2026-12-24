@@ -16,6 +16,15 @@ contextBridge.exposeInMainWorld('glassElectron', {
     ipcRenderer.on('open-session', handler);
     return () => ipcRenderer.removeListener('open-session', handler);
   },
+  onSummon: (callback) => {
+    const handler = (_evt, info) => callback(info);
+    ipcRenderer.on('summon-lumi', handler);
+    return () => ipcRenderer.removeListener('summon-lumi', handler);
+  },
+  keepWindow: () => ipcRenderer.send('keep-window'),
+  hotkeyGet: () => ipcRenderer.invoke('hotkey-get'),
+  hotkeySet: (combo) => ipcRenderer.invoke('hotkey-set', combo),
+  hotkeyListen: (on) => ipcRenderer.send('hotkey-listen', on),
   rememberSplash: (info) => ipcRenderer.send('remember-splash', info),
   triggerKillSwitch: () => ipcRenderer.send('trigger-kill-switch'),
   pickFolder: () => ipcRenderer.invoke('pick-folder'),

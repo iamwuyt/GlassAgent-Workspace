@@ -33,6 +33,11 @@ window.glassElectron = {
   hideForCapture: async () => true,
   onGlobalKillSwitch: () => noop,
   onOpenGlassLens: () => noop,
+  onSummon: (fn) => { window.__summon = fn; return noop; },
+  keepWindow: noop,
+  hotkeyListen: noop,
+  hotkeyGet: async () => ({ wanted: 'Alt+Space', active: params.get('hotkey') === 'taken' ? 'Ctrl+Alt+Space' : 'Alt+Space' }),
+  hotkeySet: async (combo) => ({ wanted: combo, active: combo, ok: /Ctrl|Alt|Win/.test(combo) }),
 };
 
 // ---------------------------------------------------------------- Dữ liệu giả
@@ -93,6 +98,11 @@ const db = {
       updated_at: nowSec() - 4000,
     },
   ],
+  skills: [
+    { id: 'sk1', name: 'Tìm tai nghe trên shop rồi lọc giá', phrase: 'tìm {{từ khóa}} trên shop rồi lọc giá', params: [{ name: 'từ khóa', example: 'tai nghe' }], ask: 'tìm tai nghe trên shop rồi lọc giá', enabled: true, runs: 6, tokens_saved: 148200, draft: false,
+      steps: ['Chrome CDP mở trang: https://shop.vn/', 'Nhập vào “Tìm sản phẩm” trên trang web: "{{từ khóa}}"', 'Bấm “Lọc giá” trên trang web'] },
+    { id: 'sk2', name: 'Xuất báo cáo bán hàng tháng này', phrase: 'xuất báo cáo bán hàng tháng này', params: [], ask: 'xuất báo cáo bán hàng tháng này', enabled: false, runs: 2, tokens_saved: 0, draft: false, steps: ['Click chuột trái “Báo cáo”', 'Click chuột trái “Xuất”', 'Click chuột trái “Lưu”'] },
+  ],
   habits: [
     { said: 'tat wifi', to: '05', op: 'off', say: '', count: 6, last: 3, name: 'Tắt Wi-Fi' },
     { said: 'hẹn giờ', to: '41', op: '', say: 'hẹn giờ 10 phút', count: 3, last: 2, name: 'Hẹn giờ 10 phút' },
@@ -112,6 +122,11 @@ const db = {
     },
   ],
   gallery: [],
+  mcp: [
+    { name: 'Tệp Tài liệu', where: 'npx', enabled: true, state: 'on', error: '', tools: [['list_directory', 'green'], ['read_text_file', 'green'], ['search_files', 'green'], ['write_file', 'orange'], ['move_file', 'orange']].map(([name, tier]) => ({ name, tier, raised: false, description: '' })) },
+    { name: 'GitHub', where: 'api.githubcopilot.com', enabled: true, state: 'error', error: 'Máy chủ MCP từ chối mã truy cập. Hãy kiểm tra lại mã.', tools: [] },
+    { name: 'Notion', where: 'npx', enabled: false, state: 'off', error: '', tools: [] },
+  ],
   logs: {},
 };
 // ?look=dark, ?wallpaper=black: mở sẵn một màu hoặc hình nền để xem hoặc chụp ảnh.
@@ -227,14 +242,19 @@ const routes = [
     db.config.always_allowed_actions = (db.config.always_allowed_actions || []).filter((a) => a !== t);
     return { ok: true, config: db.config };
   }],
-  ['PUT', /^\/api\/mcp\/servers$/, (_m, body) => {
-    db.config.mcp_servers = body.servers || [];
-    return { ok: true, config: db.config };
+  ['GET', /^\/api\/mcp$/, () => ({ ok: true, servers: db.mcp })],
+  ['POST', /^\/api\/mcp$/, (_m, body) => {
+    for (const [name, cfg] of Object.entries(JSON.parse(body.config).mcpServers)) db.mcp.push({ name, where: cfg.command || new URL(cfg.url).hostname, enabled: true, state: 'on', error: '', tools: db.mcp[0].tools });
+    return { ok: true, servers: db.mcp };
   }],
-  ['POST', /^\/api\/mcp\/test$/, async () => {
-    await sleep(400);
-    return { ok: true, tools: [{ name: 'list_directory' }, { name: 'read_file' }] };
+  ['PATCH', /^\/api\/mcp\/([^/]+)$/, (m, body) => {
+    const s = db.mcp.find((x) => x.name === decodeURIComponent(m[1]));
+    if (body.enabled != null) Object.assign(s, { enabled: body.enabled, state: body.enabled ? 'on' : 'off' });
+    if (body.tool) Object.assign(s.tools.find((t) => t.name === body.tool), { raised: body.ask, tier: body.ask ? 'orange' : 'green' });
+    return { ok: true, servers: db.mcp };
   }],
+  ['DELETE', /^\/api\/mcp\/([^/]+)$/, (m) => { db.mcp = db.mcp.filter((x) => x.name !== decodeURIComponent(m[1])); return { ok: true, servers: db.mcp }; }],
+  ['POST', /^\/api\/mcp\/([^/]+)\/test$/, async () => { await sleep(400); return { ok: true, servers: db.mcp }; }],
   ['GET', /^\/api\/daily-playbooks$/, () => ({
     groups: [{
       name: 'Tin tức, tra cứu',
@@ -256,6 +276,11 @@ const routes = [
     return { ok: true };
   }],
   ['GET', /^\/api\/bug-report$/, () => ({ connected: true, repo: 'glassagent-gop-y', default_repo: 'glassagent-gop-y', waiting: [], sent: [] })],
+  ['GET', /^\/api\/skills$/, () => ({ skills: db.skills.filter((s) => !s.gone) })],
+  ['GET', /^\/api\/skills\/(\w+)$/, (m) => ({ skill: db.skills.find((s) => s.id === m[1]) || null })],
+  ['PATCH', /^\/api\/skills\/(\w+)$/, (m, body) => { Object.assign(db.skills.find((s) => s.id === m[1]), body); return { skills: db.skills.filter((s) => !s.gone) }; }],
+  ['DELETE', /^\/api\/skills\/(\w+)$/, (m) => { db.skills.find((s) => s.id === m[1]).gone = true; return { skills: db.skills.filter((s) => !s.gone) }; }],
+  ['POST', /^\/api\/skills\/(\w+)\/restore$/, (m) => { db.skills.find((s) => s.id === m[1]).gone = false; return { skills: db.skills.filter((s) => !s.gone) }; }],
   ['GET', /^\/api\/habits$/, () => ({ habits: db.habits })],
   ['DELETE', /^\/api\/habits$/, () => { db.habits = []; return { habits: [] }; }],
   ['POST', /^\/api\/habits\/forget$/, (_m, body) => { db.habits = db.habits.filter((h) => h.said !== body.said); return { habits: db.habits }; }],

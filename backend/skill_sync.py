@@ -20,6 +20,10 @@ import re
 import time
 from typing import Any, Dict, List, Optional
 
+from computer_use import describe_action
+from skills.skill_store import SkillStore, example_ask
+
+SKILL_ID = "skill:"  # Kĩ Năng Lumi đã học, nằm chung danh sách quy trình PC gửi xuống điện thoại
 SCHEMA_VERSION = "1.0"
 ANDROID_PLATFORM = "android"
 
@@ -173,11 +177,18 @@ def playbook_list_frame(store: Any) -> Dict[str, Any]:
             "steps": [str(s) for s in (pb.get("steps") or [])][:8],
             "mode": str(pb.get("preferred_mode") or "browser_cdp"),
         })
-    return {"type": "playbook_list", "payload": {"source": "pc", "playbooks": items}}
+    learned = [
+        {"id": f"{SKILL_ID}{s['id']}", "title": s["name"], "steps": [describe_action(step) for step in s["steps"]][:8], "mode": "skill", "say": example_ask(s)}
+        for s in SkillStore().list() if s.get("enabled", True)
+    ]
+    return {"type": "playbook_list", "payload": {"source": "pc", "playbooks": [*learned, *items]}}
 
 
 def run_prompt_for(store: Any, playbook_id: str = "", title: str = "") -> Optional[str]:
-    """Câu lệnh để Agent PC chạy thẳng playbook (cùng cú pháp nút Chạy trên PC)."""
+    """Câu lệnh để Agent PC chạy thẳng playbook (cùng cú pháp nút Chạy trên PC), hoặc câu gọi của Kĩ Năng đã học."""
+    if playbook_id.startswith(SKILL_ID):
+        skill = SkillStore().get(playbook_id.removeprefix(SKILL_ID))
+        return example_ask(skill) if skill else None
     for pb in store.list_playbooks():
         if is_android_playbook(pb):
             continue

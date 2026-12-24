@@ -9,7 +9,24 @@ from typing import Any, Callable, Coroutine, Dict, Optional, Set
 from config_store import ConfigStore
 
 EmitFn = Callable[[Dict[str, Any]], Coroutine[Any, Any, None]]
+# Tới giờ mà Agent đang bận hoặc app chưa mở thì vẫn chạy bù, miễn là chưa trễ quá lâu.
+CATCH_UP = datetime.timedelta(hours=2)
 TEMP_EXTS = {".tmp", ".crdownload", ".part", ".download"}
+
+
+def daily_due(sch: Dict[str, Any], now: datetime.datetime) -> bool:
+    """Lịch hằng ngày đã tới giờ mà chưa chạy, kể cả giờ của tối qua khi vừa sang ngày mới."""
+    try:
+        hour, minute = (int(part) for part in str(sch.get("daily_time") or "08:00").split(":")[:2])
+        today = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    except ValueError:
+        return False
+    ran, armed = float(sch.get("last_run_at") or 0), float(sch.get("armed_at") or sch.get("created_at") or 0)
+    # Bật lịch trong đúng phút đó thì vẫn chạy, còn bật sau giờ hẹn thì đợi tới ngày mai.
+    return any(
+        at <= now <= at + CATCH_UP and ran < at.timestamp() and armed < at.timestamp() + 60
+        for at in (today, today - datetime.timedelta(days=1))
+    )
 
 
 class AgentScheduler:
@@ -22,7 +39,6 @@ class AgentScheduler:
         self._task: Optional[asyncio.Task] = None
         self._stop_event = asyncio.Event()
         self._seen_files: Dict[str, Set[str]] = {}
-        self._daily_ran_date: Dict[str, str] = {}
 
     def start(self) -> None:
         if self._task and not self._task.done():
@@ -115,12 +131,9 @@ class AgentScheduler:
                     continue
 
                 now = time.time()
-                dt_now = datetime.datetime.now()
-                today_str = dt_now.strftime("%Y-%m-%d")
-                hhmm_now = dt_now.strftime("%H:%M")
 
                 for sch in self.store.list_schedules():
-                    if not sch.get("enabled"):
+                    if not sch.get("enabled") or not str(sch.get("prompt") or "").strip():
                         continue
                     sid = sch["id"]
                     ttype = sch.get("trigger_type", "interval")
@@ -135,9 +148,7 @@ class AgentScheduler:
                             break
 
                     elif ttype == "daily":
-                        target_hhmm = str(sch.get("daily_time", "08:00")).strip()
-                        if hhmm_now == target_hhmm and self._daily_ran_date.get(sid) != today_str:
-                            self._daily_ran_date[sid] = today_str
+                        if daily_due(sch, datetime.datetime.now()):
                             await self._execute_schedule(sch)
                             break
 
