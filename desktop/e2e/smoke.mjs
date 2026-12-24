@@ -1051,12 +1051,12 @@ try {
     await closeSettings();
   });
 
-  await step('Trung tâm Hướng dẫn: đủ 6 mục, nút đi tắt mở đúng trang, chạy lại hướng dẫn từng bước', async () => {
+  await step('Trung tâm Hướng dẫn: đủ 8 mục, nút đi tắt mở đúng trang, chạy lại hướng dẫn từng bước', async () => {
     // Mục, nút đi tắt, và trang phải được mở.
     await openSettings('Hướng dẫn');
     const topics = page.getByTestId('lumi-guide').getByRole('button');
-    assert.equal(await topics.count(), 6);
-    for (const [i, link, title] of [[0, 'Mở Giao diện', 'Giao diện'], [1, 'Xem câu Lumi đã học', 'Lumi đã học'], [2, 'Mở phần An toàn', 'An toàn'], [3, 'Mở Thiết bị', 'Thiết bị'], [5, 'Gửi báo lỗi', 'Báo lỗi']]) {
+    assert.equal(await topics.count(), 8);
+    for (const [i, link, title] of [[0, 'Mở Giao diện', 'Giao diện'], [1, 'Xem câu Lumi đã học', 'Lumi đã học'], [3, 'Mở Kĩ Năng', 'Kĩ Năng'], [4, 'Mở phần An toàn', 'An toàn'], [5, 'Mở Thiết bị', 'Thiết bị'], [7, 'Gửi báo lỗi', 'Báo lỗi']]) {
       await page.locator(NAV).getByRole('button', { name: 'Hướng dẫn' }).click();
       await topics.nth(i).click();
       await page.locator('.lumi-guide').getByRole('button', { name: link }).click();

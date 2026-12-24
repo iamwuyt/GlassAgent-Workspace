@@ -9,8 +9,8 @@ const raw = read('../src/lumi/guide.json');
 const guide = guideFor(JSON.parse(raw));
 const tabs = SETTINGS_LIST.flat();
 
-test('đủ 6 chuyên mục, mục nào cũng có nội dung và nút đi tắt', () => {
-  assert.deepEqual(guide.map((s) => s.id), ['lumi', 'quick', 'safety', 'lan', 'tips', 'fix']);
+test('đủ 8 chuyên mục, mục nào cũng có nội dung và nút đi tắt', () => {
+  assert.deepEqual(guide.map((s) => s.id), ['lumi', 'quick', 'call', 'skills', 'safety', 'lan', 'tips', 'fix']);
   for (const s of guide) {
     assert.ok(s.links.length, s.id);
     assert.equal(new Set(s.blocks.map((b) => b.title)).size, s.blocks.length, s.id);
