@@ -204,6 +204,7 @@ class Updater {
    * @param {string}  o.buildInfoFile  electron/build-info.json (CI ghi khi đóng gói)
    * @param {Function} [o.fetch]  để test
    * @param {Function} [o.run]    chạy lệnh (để test)
+   * @param {Function} [o.spawn]  chạy bộ cài (để test)
    */
   constructor(o) {
     this.packaged = !!o.packaged;
@@ -213,6 +214,7 @@ class Updater {
     this.buildInfoFile = o.buildInfoFile;
     this.fetch = o.fetch || ((...a) => fetch(...a));
     this.run = o.run || runCmd;
+    this.spawn = o.spawn || spawn;
     this.platform = o.platform || process.platform;
     this.busy = false;
     this.status = { phase: 'idle', message: '', percent: 0 };
@@ -381,23 +383,34 @@ class Updater {
     this.setStatus({
       phase: 'ready',
       percent: 100,
-      message: 'Đã tải xong bản mới. Bấm "Khởi động lại để cài" (hoặc tự tắt app): bản mới sẽ cài trong khoảng 20 giây rồi tự mở lại.',
+      message: 'Đã tải xong bản mới. Bấm "Khởi động lại để cài" (hoặc tự tắt app): bản mới sẽ cài trong khoảng 20 giây rồi tự mở lại. Nếu Windows báo "This content is blocked", bấm Unblock rồi mở lại app.',
     });
     return this.status;
   }
 
-  /** Gọi khi app sắp tắt: chạy bộ cài im lặng nếu đã tải xong. Trả về true nếu đã chạy. */
+  /**
+   * Chạy bộ cài im lặng nếu đã tải xong. Trả về true nếu bộ cài đã chạy.
+   * Windows có thể chặn bộ cài vì là tệp mới: khi đó giữ nguyên bộ cài đã tải để thử lại, app vẫn ở bản cũ.
+   */
   launchPendingInstaller() {
     const p = this.pendingInstaller();
     if (!p) return false;
-    this.saveState({ pendingInstaller: '', installStartedAt: new Date().toISOString() });
+    let started = false;
     try {
-      const child = spawn(p.file, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore', windowsHide: true });
-      child.unref();
+      const child = this.spawn(p.file, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore', windowsHide: true });
+      child.on('error', () => {}); // lỗi báo sau: đã nhận ra nhờ không có pid
+      started = !!child.pid;
+      if (started) child.unref();
+    } catch (_) {}
+    if (started) {
+      this.saveState({ pendingInstaller: '', installStartedAt: new Date().toISOString() });
       return true;
-    } catch (_) {
-      return false;
     }
+    this.setStatus({
+      phase: 'blocked',
+      message: 'Windows đang chặn bộ cài nên app vẫn ở bản cũ. Bấm Unblock trên thông báo của Windows Security, rồi bấm "Thử cài lại". Không cần tải lại.',
+    });
+    return false;
   }
 
   async updateSource(latest) {

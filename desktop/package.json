@@ -13,7 +13,7 @@
     "build:vite": "vite build",
     "build:win": "npm run build:vite && electron-builder --win --x64",
     "test:e2e": "node e2e/smoke.mjs",
-    "test:unit": "node --test electron/updater.test.js electron/pill.test.js electron/hotkey.test.js electron/backendGuard.test.js tests/hotkey.test.mjs tests/mcpTemplates.test.mjs tests/sound.test.mjs tests/intro.test.mjs tests/runs.test.mjs tests/runLog.test.mjs tests/voice.test.mjs tests/faces.test.mjs tests/lanScene.test.mjs tests/timers.test.mjs tests/holdHint.test.mjs tests/guide.test.mjs"
+    "test:unit": "node --test electron/updater.test.js electron/afterPack.test.js electron/pill.test.js electron/hotkey.test.js electron/backendGuard.test.js tests/hotkey.test.mjs tests/mcpTemplates.test.mjs tests/sound.test.mjs tests/intro.test.mjs tests/runs.test.mjs tests/runLog.test.mjs tests/voice.test.mjs tests/faces.test.mjs tests/lanScene.test.mjs tests/timers.test.mjs tests/holdHint.test.mjs tests/guide.test.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.460.0",
@@ -24,11 +24,11 @@
     "@vitejs/plugin-react": "^4.3.3",
     "concurrently": "^9.0.1",
     "cross-env": "^7.0.3",
-    "electron": "^32.2.0",
+    "electron": "32.3.3",
     "electron-builder": "^25.1.8",
     "vite": "^5.4.10",
     "wait-on": "^8.0.1",
-    "rcedit": "^4.0.1"
+    "rcedit": "4.0.1"
   },
   "build": {
     "appId": "com.glassagent.windows",

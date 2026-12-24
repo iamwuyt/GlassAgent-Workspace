@@ -585,6 +585,8 @@ function setupUpdater() {
     }
   });
   ipcMain.handle('update-restart', async () => {
+    // Bản .exe: chạy bộ cài trước, bị Windows chặn thì không tắt app (trang Cập nhật hiện cách xử lý).
+    if (app.isPackaged && updater.pendingInstaller() && !updater.launchPendingInstaller()) return false;
     quitting = true;
     if (!app.isPackaged) {
       // Chạy từ mã nguồn: backend có thể do start-dev.bat bật riêng -> tắt luôn để lần mở sau chạy code mới.
@@ -602,7 +604,7 @@ function setupUpdater() {
       }
       app.relaunch();
     }
-    // Bản .exe: will-quit chạy bộ cài im lặng, bộ cài tự mở lại app khi cài xong.
+    // Bản .exe: bộ cài đang chờ app tắt, cài xong tự mở lại app.
     setTimeout(() => app.quit(), 400);
     return true;
   });

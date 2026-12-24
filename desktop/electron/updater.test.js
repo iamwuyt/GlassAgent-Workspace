@@ -238,6 +238,29 @@ test('bản .exe: tải bộ cài, kiểm SHA-256, sẵn sàng cài khi tắt ap
   assert.equal((await u2.check()).hasUpdate, false);
 });
 
+test('bản .exe: Windows chặn bộ cài thì giữ lại để thử tiếp, chạy được mới bỏ', async () => {
+  const s = packagedSetup(Buffer.from('MZ ok'));
+  const results = [
+    () => { throw new Error('spawn UNKNOWN'); },
+    () => ({ pid: undefined, on() {}, unref() {} }),
+    () => ({ pid: 42, on() {}, unref() {} }),
+  ];
+  const calls = [];
+  const spawn = (file, args) => { calls.push([file, args]); return results[calls.length - 1](); };
+  const u = new Updater({ packaged: true, root: '', stateDir: s.state, tempDir: s.temp, buildInfoFile: s.buildInfo, fetch: s.fetch, spawn });
+  await u.update();
+  for (let i = 0; i < 2; i += 1) {
+    assert.equal(u.launchPendingInstaller(), false);
+    assert.equal(u.status.phase, 'blocked');
+    assert.ok(u.pendingInstaller());
+  }
+  assert.equal(u.launchPendingInstaller(), true);
+  assert.equal(u.pendingInstaller(), null);
+  assert.equal(u.launchPendingInstaller(), false); // lúc app tắt hẳn: không chạy bộ cài lần hai
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[2][1], ['/S', '--updated', '--force-run']);
+});
+
 test('bản .exe: tệp tải về sai SHA-256 thì báo lỗi, không cài', async () => {
   const s = packagedSetup(Buffer.from('MZ ok'), { sha256: 'f'.repeat(64) });
   const u = new Updater({ packaged: true, root: '', stateDir: s.state, tempDir: s.temp, buildInfoFile: s.buildInfo, fetch: s.fetch });

@@ -225,9 +225,10 @@ export function UpdatePage({ title }) {
   const current = check?.current || info?.current;
   const phase = status?.phase;
   const busy = BUSY.has(phase);
-  const done = phase === 'done' || phase === 'ready';
+  const blocked = phase === 'blocked';
+  const done = phase === 'done' || phase === 'ready' || blocked;
   let button = null;
-  if (done) button = ['Khởi động lại', () => el.updateRestart()];
+  if (done) button = [blocked ? 'Thử cài lại' : 'Khởi động lại', () => el.updateRestart()];
   else if (busy) button = ['Đang cập nhật...', null];
   else if (check?.hasUpdate) button = ['Cập nhật ngay', install];
   return (
@@ -239,7 +240,7 @@ export function UpdatePage({ title }) {
           <Row name={checking ? 'Đang kiểm tra...' : check ? 'Đã là bản mới nhất' : 'Chưa kiểm tra'}><Small disabled={checking} onClick={look}>Kiểm tra lại</Small></Row>
         )}
       </Group>
-      {status?.message && <p className={phase === 'error' ? 'set-problem' : 'set-empty'} role="status">{status.message}</p>}
+      {status?.message && <p className={phase === 'error' || blocked ? 'set-problem' : 'set-empty'} role="status">{status.message}</p>}
       {busy && <progress className="set-progress" max={100} value={status.percent || 0} />}
       {error && <p className="set-problem" role="alert">{error}</p>}
       {check?.hasUpdate && check.changes?.length > 0 && (
