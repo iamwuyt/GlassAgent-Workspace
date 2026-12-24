@@ -73,7 +73,7 @@ def test_model_the_user_picked_is_gone(monkeypatch):
     tried = server(monkeypatch, lambda req, t: models("openai/gpt-oss-20b", "openai/gpt-oss-120b") if req.method == "GET"
                    else GONE if t[-1] == "llama-cu" else httpx.Response(200, json=OK))
     res = asyncio.run(lp.test_api_connection("groq", "k", "llama-cu"))
-    assert res["ok"] and "llama-cu" in res["warning"] and tried == ["llama-cu", "openai/gpt-oss-120b"]
+    assert res["ok"] and "llama-cu" in res["warning"] and tried == ["llama-cu", "openai/gpt-oss-20b"]
 
 
 def test_every_model_gone_does_not_mark_the_key_bad(monkeypatch):

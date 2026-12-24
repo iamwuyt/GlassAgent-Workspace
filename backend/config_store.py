@@ -8,6 +8,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+import model_quota
 import secret_box
 
 
@@ -66,34 +67,21 @@ DEPRECATED_MODEL_MAP: Dict[tuple, str] = {
     ("gemini", "imagen-3.0-generate-002"): "imagen-4.0-generate-001",
 }
 
+FREE_MODELS = {p: [m.id for m in model_quota.models_of(p)] for p in model_quota.AUTO}
+
 DEFAULT_CONFIG: Dict[str, Any] = {
     "providers": {
         "gemini": {
             "label": "Google Gemini",
             "keys": [],
-            "cached_models": [
-                "gemini-2.5-pro",
-                "gemini-2.5-flash",
-                "gemini-2.5-flash-image",
-                "imagen-4.0-generate-001",
-            ],
-            "free_models": [
-                "gemini-2.5-flash",
-            ],
+            "cached_models": [*FREE_MODELS["gemini"], "gemini-2.5-flash-image", "imagen-4.0-generate-001"],
+            "free_models": list(FREE_MODELS["gemini"]),
         },
         "groq": {
             "label": "Groq",
             "keys": [],
-            "cached_models": [
-                "openai/gpt-oss-120b",
-                "openai/gpt-oss-20b",
-                "qwen/qwen3.8-27b",
-            ],
-            "free_models": [
-                "openai/gpt-oss-120b",
-                "openai/gpt-oss-20b",
-                "qwen/qwen3.8-27b",
-            ],
+            "cached_models": list(FREE_MODELS["groq"]),
+            "free_models": list(FREE_MODELS["groq"]),
         },
         "anthropic": {
             "label": "Anthropic Claude",
@@ -141,14 +129,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "label": "OpenRouter",
             "keys": [],
             "cached_models": [
-                "meta-llama/llama-3.3-70b-instruct:free",
+                *FREE_MODELS["openrouter"],
                 "google/gemini-2.5-flash",
                 "anthropic/claude-sonnet-4",
                 "openai/gpt-4o-mini",
             ],
-            "free_models": [
-                "meta-llama/llama-3.3-70b-instruct:free",
-            ],
+            "free_models": list(FREE_MODELS["openrouter"]),
         },
         "cloudflare": {
             "label": "Cloudflare Workers AI",
@@ -205,27 +191,27 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "model_roles": {
         "chat": {
             "provider": "groq",
-            "model": "openai/gpt-oss-120b",
+            "model": "groq-auto",
         },
         "search": {
             "provider": "gemini",
-            "model": "gemini-2.5-flash",
+            "model": "gemini-auto",
         },
         "thinking": {
             "provider": "gemini",
-            "model": "gemini-2.5-pro",
+            "model": "gemini-auto",
         },
         "coder": {
             "provider": "gemini",
-            "model": "gemini-2.5-flash",
+            "model": "gemini-auto",
         },
         "coordinator": {
             "provider": "groq",
-            "model": "openai/gpt-oss-120b",
+            "model": "groq-auto",
         },
         "vision": {
             "provider": "gemini",
-            "model": "gemini-2.5-pro",
+            "model": "gemini-auto",
         },
         "image_gen": {
             "provider": "gemini",
@@ -346,12 +332,27 @@ class ConfigStore:
     def _migrate_config(cfg: Dict[str, Any]) -> bool:
         """Replace model ids that providers have shut down so old configs keep working."""
         changed = False
-        for role in (cfg.get("model_roles") or {}).values():
+        for role_name, role in (cfg.get("model_roles") or {}).items():
             if not isinstance(role, dict):
                 continue
             key = (role.get("provider"), role.get("model"))
             if key in DEPRECATED_MODEL_MAP:
                 role["model"] = DEPRECATED_MODEL_MAP[key]
+                changed = True
+            # Bản cũ ghim sẵn một model và model vừa thử key; người dùng chưa tự chọn thì để Lumi xoay model.
+            auto = model_quota.AUTO.get(str(role.get("provider")))
+            if auto and not role.get("user_overridden") and role_name != "image_gen" and role.get("model") != auto:
+                role["model"] = auto
+                changed = True
+        for prov in model_quota.AUTO:
+            pdata = (cfg.get("providers") or {}).get(prov) or {}
+            for item in pdata.get("keys") or []:
+                # Bản cũ khóa cả key khi chỉ một model hết lượt.
+                if item.get("status") == "quota_exceeded" and not item.get("quota_until"):
+                    item["status"] = "untested"
+                    changed = True
+            if prov == "openrouter" and pdata.get("free_models") == ["meta-llama/llama-3.3-70b-instruct:free"]:
+                pdata["free_models"] = list(FREE_MODELS[prov])  # danh sách cài sẵn của bản cũ, chưa tải từ hãng
                 changed = True
         for prov, pdata in (cfg.get("providers") or {}).items():
             if not isinstance(pdata, dict):
@@ -442,6 +443,7 @@ class ConfigStore:
         billing_tier: Optional[str] = None,
         last_latency_ms: Optional[int] = None,
         last_error: Optional[str] = None,
+        quota_until: Optional[float] = None,
     ) -> Optional[Dict[str, Any]]:
         keys = self._config["providers"].get(provider, {}).get("keys", [])
         for item in keys:
@@ -462,6 +464,8 @@ class ConfigStore:
                     item["last_latency_ms"] = last_latency_ms
                 if last_error is not None:
                     item["last_error"] = last_error
+                if quota_until is not None:
+                    item["quota_until"] = quota_until
                 self.save()
                 return item
         return None
@@ -535,6 +539,8 @@ class ConfigStore:
             # text-only providers (Groq, DeepSeek, Mistral…) cannot be handed screenshots
             if role_name == "vision" and provider not in ("gemini", "openai", "anthropic"):
                 continue
+            if provider in model_quota.AUTO and role_name != "image_gen":
+                continue  # các hãng này tự xoay model, không ghim vào model vừa thử
             if role_cfg.get("provider") == provider and not role_cfg.get("user_overridden"):
                 role_cfg["model"] = clean_model
                 synced.append(role_name)

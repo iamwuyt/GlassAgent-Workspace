@@ -209,7 +209,8 @@ def test_limited_key_hands_over_at_once_and_rests(clock, limited):  # noqa: F811
     metas, spent = asyncio.run(main())
     assert [m["key_id"] for m in metas] == ["g1", "g1", "q1"]
     assert spent < 5
-    assert [k for k, _t in tried].count("Kq1") == 2  # không gọi lại key đang nghỉ
+    # Groq tính lượt theo từng model nên được thử thêm một model khác, rồi thôi gọi lại key đang nghỉ.
+    assert [k for k, _t in tried] == ["Kq1", "Kq1", "Kg1", "Kg1", "Kq1"]
 
 
 def test_all_keys_limited_waits_for_the_soonest(clock, limited):  # noqa: F811

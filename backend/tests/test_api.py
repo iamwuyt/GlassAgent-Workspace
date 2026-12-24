@@ -161,8 +161,9 @@ def test_search_mode_uses_coordinator_key_for_grounding(client, keys, monkeypatc
     import agent_engine
     seen = []
 
-    async def fake_grounding(q, key, today, cached_models=None, take_request=None):
-        assert take_request()
+    async def fake_grounding(q, key, today, models, take_request, note_result):
+        assert models[0] == "gemini-2.5-flash-lite" and take_request(models[0])
+        note_result(models[0], 200, "")
         seen.append(key)
         return "Kết quả tìm kiếm giả lập: trời nắng."
 
