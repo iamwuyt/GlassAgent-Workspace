@@ -174,7 +174,11 @@ def gemini_generation_config(model: str, max_tokens: int, temperature: float = 0
     m = (model or "").lower()
     effort = current_effort()
     cfg: Dict[str, Any] = {"temperature": temperature, "maxOutputTokens": max_tokens}
-    if m.startswith("gemma") or "image" in m or m.startswith(("gemini-1.", "gemini-2.0")):
+    if m.startswith("gemma"):
+        # Gemma tự suy nghĩ 5 đến 14 giây nếu không tắt; chỉ nhận "minimal" hoặc "high". Gemma chỉ làm việc nhẹ nên luôn tắt.
+        cfg["thinkingConfig"] = {"thinkingLevel": "minimal"}
+        return cfg
+    if "image" in m or m.startswith(("gemini-1.", "gemini-2.0")):
         return cfg
     if "2.5" in m:
         if "pro" in m:
