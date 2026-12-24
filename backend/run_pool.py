@@ -10,6 +10,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
 from agent_engine import AgentEngine
 from local_actions.router import Match
 from local_actions.runner import LocalAsk, LocalRunner
+from skills.skill_store import SkillStore
 
 EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
 MAX_PARALLEL = 4
@@ -19,6 +20,7 @@ Run = Union[AgentEngine, LocalAsk]
 class RunPool:
     def __init__(self, new_engine: Callable[[], AgentEngine], local: Optional[LocalRunner] = None) -> None:
         self._local = local
+        self._skills = SkillStore()
         self._new_engine = new_engine
         self._runs: Dict[str, Run] = {}
         self._modes: Dict[str, str] = {}
@@ -76,6 +78,8 @@ class RunPool:
         # Việc tại máy không giữ chuột, bàn phím nên chạy được cả khi Agent đang bận ở phiên khác.
         sure = sure or bool(options.get("unattended"))  # chạy theo lịch, có thể không ai ngồi trước máy
         free = self._local and session_id not in self._active() and self._quick(chat_mode, options)
+        if free and chat_mode == "agent" and not self._local.match(user_prompt) and self._skills.match(user_prompt):
+            free = False  # Kĩ Năng người dùng tự lưu đứng sau lệnh khớp trọn, trước lệnh chỉ đoán gần giống
         guess = self._local.guess(user_prompt, sure, near) if self._local and free else None
         if self._local and guess:
             def hold(ask: LocalAsk) -> None:  # việc đang chờ duyệt hoặc chọn

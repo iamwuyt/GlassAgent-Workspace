@@ -52,10 +52,10 @@ PAGE = {"title": "Cửa hàng", "url": "https://shop.vn/", "text": "Giỏ hàng"
     {"id": 1, "tag": "button", "text": "Thanh toán ngay"}, {"id": 2, "tag": "input", "text": "Tên", "field": "password"}]}
 
 
-def play(engine, replies, *, pages=(PAGE,), on_guard=None, autonomy="full_auto", **options):
+def play(engine, replies, *, pages=(PAGE,), on_guard=None, autonomy="full_auto", prompt="Mua hàng", heal=None, before=None, **options):
     """Chạy một lượt Agent thật với AI giả và trang web giả; trả về sự kiện, nhật ký và thao tác đã làm."""
     events, done, left = [], [], list(pages)
-    asked = script(engine, [{"mode": "browser_cdp", "plan": ["x"]}, *replies])
+    asked = script(engine, [{"mode": "browser_cdp", "plan": ["x"]}, *replies] if replies else heal)  # không có câu nào: chạy Kĩ Năng, chỉ hỏi khi phải tìm lại nút
 
     async def snapshot():
         return left.pop(0) if len(left) > 1 else left[0]
@@ -72,6 +72,9 @@ def play(engine, replies, *, pages=(PAGE,), on_guard=None, autonomy="full_auto",
         done.append(f"type {n}")
         return await snapshot()
     engine.cdp.get_snapshot, engine.cdp.goto, engine.cdp.click, engine.cdp.type_text = snapshot, goto, click_, type_text
+    engine.cdp.scroll = lambda *_a: snapshot()
+    if before:
+        before()
 
     async def main():
         sid = engine.store.create_session()["id"]
@@ -81,7 +84,7 @@ def play(engine, replies, *, pages=(PAGE,), on_guard=None, autonomy="full_auto",
             if evt.get("guard") and on_guard:
                 assert engine.get_state()["guard"] == evt["guard"] and engine.status == "paused_user"
                 await on_guard(evt["guard"], lambda: asyncio.get_running_loop().create_task(engine.resume_user(emit)))
-        await engine.start_run(sid, "Mua hàng", emit, autonomy_mode=autonomy, **options)
+        await engine.start_run(sid, prompt, emit, autonomy_mode=autonomy, **options)
         await asyncio.wait_for(engine._current_task, 20)
         return sid
     log = run_log.read(asyncio.run(main()))

@@ -699,6 +699,12 @@ body:has(.lumi-calm, .lumi-veil) .lumi-fly { visibility: hidden; }
 .lumi-ask button.main:hover { background: #b83a08; }
 .lumi-ask button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Trong Mini-Bar và nhật ký, thẻ hỏi nằm sẵn trên một thẻ nên không có khung riêng. */
+.skill-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 12px; }
+.skill-offer p { margin: 0 10px 0 0; font-size: 14px; font-weight: 600; color: var(--t1); }
+.skill-offer button { height: 32px; padding: 0 12px; border-radius: 999px; color: var(--t2); font-size: 13.5px; font-weight: 500; cursor: pointer; }
+.skill-offer button:hover { color: var(--t1); background: rgb(var(--ink, 255 255 255) / 0.07); }
+.skill-offer button.main { padding: 0 18px; color: #fff; background: var(--accent-solid); font-weight: 600; }
+.skill-kept { margin: 10px 0 0; font-size: 13px; color: var(--t2); }
 .lumi-mini .lumi-ask, .lumi-log .lumi-ask { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
 .lumi-mini .lumi-ask small { display: none; } /* đầu thẻ đã ghi Cần xác nhận */
 .lumi-mini .lumi-ask p { max-height: 7.3em; margin-bottom: 10px; overflow-y: auto; font-size: 13px; }

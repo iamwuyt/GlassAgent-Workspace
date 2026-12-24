@@ -18,6 +18,7 @@ os.environ["GLASS_HOME"] = tempfile.mkdtemp(prefix="glass-e2e-home-")
 
 import uvicorn  # noqa: E402
 
+import agent_engine  # noqa: E402
 import main  # noqa: E402
 from local_actions import windows  # noqa: E402
 import voice_input  # noqa: E402
@@ -34,6 +35,19 @@ for _guid, plain in windows.FOLDERS.values():
 (HOME / "Downloads" / "a.pdf").write_text("a")
 windows.folder = lambda name: HOME / windows.FOLDERS[name][1]
 windows.explorer_folders = lambda: []
+
+
+class ShopPage:
+    """Trang web mẫu thay cho Chrome: một ô tìm và một nút lọc, lần nào cũng như nhau."""
+
+    async def get_snapshot(self, *_args):
+        return {"title": "Shop", "url": "https://shop.vn/", "text": "Hàng mới về", "elements": [
+            {"id": 1, "tag": "input", "text": "Tìm sản phẩm", "inputType": "search"}, {"id": 2, "tag": "button", "text": "Lọc giá"}]}
+
+    goto = click = type_text = scroll = get_snapshot
+
+
+agent_engine.ChromeCDPClient = ShopPage
 _clip = [""]  # máy chạy thử không có clipboard
 windows.read_clipboard = lambda: _clip[0]
 windows.write_clipboard = lambda text: _clip.__setitem__(0, text)

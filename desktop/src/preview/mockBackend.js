@@ -98,6 +98,11 @@ const db = {
       updated_at: nowSec() - 4000,
     },
   ],
+  skills: [
+    { id: 'sk1', name: 'Tìm tai nghe trên shop rồi lọc giá', phrase: 'tìm {{từ khóa}} trên shop rồi lọc giá', params: [{ name: 'từ khóa', example: 'tai nghe' }], ask: 'tìm tai nghe trên shop rồi lọc giá', enabled: true, runs: 6, tokens_saved: 148200, draft: false,
+      steps: ['Chrome CDP mở trang: https://shop.vn/', 'Nhập vào “Tìm sản phẩm” trên trang web: "{{từ khóa}}"', 'Bấm “Lọc giá” trên trang web'] },
+    { id: 'sk2', name: 'Xuất báo cáo bán hàng tháng này', phrase: 'xuất báo cáo bán hàng tháng này', params: [], ask: 'xuất báo cáo bán hàng tháng này', enabled: false, runs: 2, tokens_saved: 0, draft: false, steps: ['Click chuột trái “Báo cáo”', 'Click chuột trái “Xuất”', 'Click chuột trái “Lưu”'] },
+  ],
   habits: [
     { said: 'tat wifi', to: '05', op: 'off', say: '', count: 6, last: 3, name: 'Tắt Wi-Fi' },
     { said: 'hẹn giờ', to: '41', op: '', say: 'hẹn giờ 10 phút', count: 3, last: 2, name: 'Hẹn giờ 10 phút' },
@@ -271,6 +276,11 @@ const routes = [
     return { ok: true };
   }],
   ['GET', /^\/api\/bug-report$/, () => ({ connected: true, repo: 'glassagent-gop-y', default_repo: 'glassagent-gop-y', waiting: [], sent: [] })],
+  ['GET', /^\/api\/skills$/, () => ({ skills: db.skills.filter((s) => !s.gone) })],
+  ['GET', /^\/api\/skills\/(\w+)$/, (m) => ({ skill: db.skills.find((s) => s.id === m[1]) || null })],
+  ['PATCH', /^\/api\/skills\/(\w+)$/, (m, body) => { Object.assign(db.skills.find((s) => s.id === m[1]), body); return { skills: db.skills.filter((s) => !s.gone) }; }],
+  ['DELETE', /^\/api\/skills\/(\w+)$/, (m) => { db.skills.find((s) => s.id === m[1]).gone = true; return { skills: db.skills.filter((s) => !s.gone) }; }],
+  ['POST', /^\/api\/skills\/(\w+)\/restore$/, (m) => { db.skills.find((s) => s.id === m[1]).gone = false; return { skills: db.skills.filter((s) => !s.gone) }; }],
   ['GET', /^\/api\/habits$/, () => ({ habits: db.habits })],
   ['DELETE', /^\/api\/habits$/, () => { db.habits = []; return { habits: [] }; }],
   ['POST', /^\/api\/habits\/forget$/, (_m, body) => { db.habits = db.habits.filter((h) => h.said !== body.said); return { habits: db.habits }; }],

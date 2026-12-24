@@ -32,6 +32,9 @@ import ui_tree
 from llm_providers import MultiProviderLLM, ai_profile_instruction, effort_from_profile
 from mcp.client import McpError
 from mcp.registry import McpRegistry, describe_call
+from skills import skill_compiler
+from skills.skill_runner import SkillRunner
+from skills.skill_store import SkillStore
 
 EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
 
@@ -521,6 +524,7 @@ class AgentEngine:
         self.store = store
         self.llm = llm
         self.mcp = mcp
+        self.skills = SkillStore()
         self.cdp = ChromeCDPClient()
 
         self.status: str = "idle"
@@ -553,6 +557,9 @@ class AgentEngine:
         self._active_chat_mode: str = "agent"
         self._log: Optional[run_log.RunLog] = None  # nhật ký từng bước, chỉ có khi điều khiển máy tính
         self._run_status = "done"
+        # Các bước đã làm được trong lượt này, để lưu thành Kĩ Năng. None: lượt này không lưu được.
+        self._trace: Optional[List[Dict[str, Any]]] = None
+        self._tokens = 0  # ước lượng token đã gửi cho AI trong lượt này
         # message currently being streamed to the UI: {"id","session_id","msg","chunks"}
         self._live_stream: Optional[Dict[str, Any]] = None
 
@@ -814,6 +821,7 @@ class AgentEngine:
             reason = next(filter(None, (safety.red_reason(action, label=label, field=field, window=window) for label in labels)), "")
         if not reason:
             return None
+        self._trace = None  # việc đi qua Tầng Đỏ không bao giờ thành Kĩ Năng
         masked = run_log.title_of(action)
         ok = await self._hold(
             emit, "red", "Lumi không tự làm bước này", f"Bước này đụng tới {reason}. Bạn tự làm trên màn hình rồi bấm Tiếp tục.",
@@ -890,6 +898,7 @@ class AgentEngine:
         self._live_stream = None
         self._log = run_log.RunLog(session_id, user_prompt) if chat_mode == "agent" else None
         self._run_status = "done"
+        self._trace, self._tokens = [], 0
 
         settings = self.store.config["settings"]
         # 0 là người dùng chọn không giới hạn: chạy tới khi xong việc hoặc bị dừng.
@@ -947,6 +956,7 @@ class AgentEngine:
         screenshot: Optional[str] = None,
         thinking: Optional[str] = None,
         artifact: Optional[Dict[str, Any]] = None,
+        **extra: Any,
     ) -> None:
         msg: Dict[str, Any] = {
             "role": "assistant",
@@ -962,6 +972,7 @@ class AgentEngine:
             msg["thinking"] = thinking
         if artifact:
             msg["artifact"] = artifact
+        msg.update(extra)
         self.store.append_message(session_id, msg)
         event_payload = {"type": "agent_message", "session_id": session_id, **msg}
         if screenshot:
@@ -1081,6 +1092,7 @@ class AgentEngine:
             )
             if not res or self._stop_event.is_set():
                 return None
+            self._tokens += packed.tokens - min(max_tokens, context_packer.MAX_RESERVED_OUTPUT) + context_packer.estimate_tokens(str(res["text"]))
             res["data"] = _parse_json(res["text"])
             if res["data"] is not None:
                 return res
@@ -1152,12 +1164,14 @@ class AgentEngine:
         page: Optional[Dict[str, Any]] = None,
         view: Optional[Dict[str, Any]] = None,
         target: Optional[Dict[str, Any]] = None,
+        strict: bool = False,
     ) -> str:
+        """`strict`: Tầng Cam hỏi cả khi người dùng đã tắt orange_ask, vì không có AI nào cân nhắc bước này."""
         # Tầng Cam luôn hỏi, kể cả khi chạy Tự động hoặc loại thao tác này đã được "luôn cho phép".
         if atype == "mcp_call":
             action_desc = describe_call(action)
         orange = atype == "mcp_call" and self.mcp.tier(action) != "green"  # công cụ MCP Tầng Cam hỏi cả khi đã tắt orange_ask
-        if atype != "mcp_call" and self.store.config["settings"].get("orange_ask", True):
+        if atype != "mcp_call" and (strict or self.store.config["settings"].get("orange_ask", True)):
             where: Dict[str, Any] = {}
             if str(atype).startswith("cdp_"):
                 where["element"] = safety.element_of(page, action)
@@ -1402,7 +1416,7 @@ class AgentEngine:
                     content=thought or "Đã hoàn thành thu thập dữ liệu qua Chrome CDP.",
                     indent=True,
                 )
-                return {"status": "done", "summary": decision.get("final_answer") or thought or "Hoàn tất."}
+                return {"status": "done", "finished": True, "summary": decision.get("final_answer") or thought or "Hoàn tất."}
 
             action = decision.get("action") or {}
             atype = action.get("type", "unknown")
@@ -1457,7 +1471,9 @@ class AgentEngine:
                 current_snapshot = await self._reread(cdp_client, current_snapshot)
                 continue
 
-            action_desc = describe_action(action)
+            # Tên thật trên trang, để thẻ xin phép ghi "Nhập vào “Tìm sản phẩm”" thay vì số thứ tự phần tử.
+            shown = safety.label_of(safety.element_of(current_snapshot, action))[:60] if atype in ("cdp_click", "cdp_type") else ""
+            action_desc = describe_action({**action, "label": shown} if shown else action)
             verdict = await self._request_approval_if_needed(
                 autonomy_mode=autonomy_mode,
                 step_idx=step_idx,
@@ -1490,6 +1506,7 @@ class AgentEngine:
             started = time.monotonic()
             try:
                 result_str, new_snap = await self._execute_cdp_or_local_action(action, cdp_client=cdp_client)
+                self._note(skill_compiler.note(action, page=current_snapshot))
                 if new_snap is not None:
                     current_snapshot = new_snap
                 consecutive_errors = 0
@@ -1614,7 +1631,7 @@ class AgentEngine:
                     indent=True,
                     screenshot=screenshot_b64,
                 )
-                return {"status": "done", "summary": decision.get("final_answer") or thought or "Hoàn tất tác vụ."}
+                return {"status": "done", "finished": True, "summary": decision.get("final_answer") or thought or "Hoàn tất tác vụ."}
 
             action = decision.get("action") or {}
             atype = action.get("type", "unknown")
@@ -1711,6 +1728,7 @@ class AgentEngine:
             try:
                 if atype == "mcp_call":
                     result_str = await self._call_mcp(action)
+                    self._note(skill_compiler.note(action))
                 else:
                     if action.get("px") and target:
                         action = await self._aim_again(action, view, target, (sw, sh))
@@ -1718,6 +1736,7 @@ class AgentEngine:
                         await asyncio.to_thread(ui_tree.give_focus, view)
                     result_str = await asyncio.to_thread(execute_action, action, self._cancel_actions)
                     mark_pointer()
+                    self._note(skill_compiler.note(action, view=view, target=target, screen=(sw, sh)))
             except Exception as exec_err:
                 had_error = True
                 result_str = f"Lỗi thực thi: {exec_err}"
@@ -1744,6 +1763,56 @@ class AgentEngine:
             await asyncio.sleep(step_delay)
 
         return {"status": "done", "summary": f"Đã đạt giới hạn tối đa {max_steps} bước."}
+
+    async def _run_skill(
+        self, skill: Dict[str, Any], values: Dict[str, str], session_id: str, user_prompt: str, autonomy_mode: str, emit: EmitFn
+    ) -> Optional[Dict[str, Any]]:
+        """Chạy lại việc đã học, không gọi AI. Kẹt giữa chừng thì trả về phần việc còn lại để AI làm nốt, xong thì None."""
+        runner = SkillRunner(self, skill, values, session_id=session_id, prompt=user_prompt, autonomy_mode=autonomy_mode, emit=emit)
+        web = any(s["type"].startswith("cdp_") for s in runner.steps)
+        pill = bool(self.store.config["settings"].get("auto_minimize_to_pill", True)) and any(s["type"] != "mcp_call" for s in runner.steps)
+        await emit({"type": "plan_created", "plan": runner.rest(0), "mode": "browser_cdp" if web else "desktop_vision",
+                    "meta": {"provider": "skill", "model": "0 token"}, "minimize_to_pill": pill})
+        if pill:
+            await asyncio.sleep(0.45)
+        outcome = await runner.run()
+        if outcome["status"] == "fallback":
+            start = outcome["from"]
+            # AI làm nốt mà xong thì cả chuỗi mới được đề nghị lưu, thay cho Kĩ Năng cũ đã lỗi thời.
+            self._trace = None if self._trace is None else [dict(s) for s in runner.steps[:start]]
+            return {
+                "mode": "browser_cdp" if runner.steps[start]["type"].startswith("cdp_") else "desktop_vision",
+                "plan": runner.rest(start), "history": [*runner.history, f"Bước {start + 1} của Kĩ Năng bị kẹt: {outcome['reason']}"],
+                "handoff_message": f"Kĩ Năng “{skill['name']}” kẹt ở bước {start + 1} vì màn hình khác lần trước, mình làm nốt bằng AI.",
+            }
+        self._trace = None
+        self._run_status = "failed" if outcome["status"] == "failed" else "done"
+        text = outcome["summary"]
+        if outcome.get("finished"):
+            self.skills.ran(skill["id"], runner.lessons(), self._tokens)
+            fixed = f" Có {len(runner.healed)} nút đổi chỗ, mình đã tìm lại và nhớ cho lần sau." if runner.healed else ""
+            text = f"Xong “{user_prompt.strip()[:80]}”, chạy bằng Kĩ Năng đã học.{fixed}" + (f"\n\n{text}" if text else "")
+        await self._push_agent_message(
+            session_id, emit, agent="local", agent_name="Kĩ Năng", target="Bạn",
+            model=f"{self._tokens} token" if self._tokens else "0 token", content=text, local=True,
+        )
+        return None
+
+    def _note(self, step: Dict[str, Any]) -> None:
+        if self._trace is not None:
+            self._trace.append(step)
+
+    def _offer_skill(self, session_id: str, user_prompt: str, answer: str) -> Optional[Dict[str, Any]]:
+        """Bản nháp Kĩ Năng để hỏi người dùng có muốn lưu không; None nếu lượt này không đáng hoặc không được lưu."""
+        if not self._trace or self._stop_event.is_set() or self._unattended or len(answer) > skill_compiler.LONG_ANSWER:
+            return None
+        if user_prompt.startswith("[Chạy quy trình") or (self.store.get_session(session_id) or {}).get("temp"):
+            return None
+        try:
+            built = skill_compiler.build(user_prompt, self._trace, tokens=self._tokens, mcp_tier=self.mcp.tier)
+            return self.skills.draft(built) if built else None
+        except (OSError, ValueError):
+            return None
 
     async def _maybe_save_learned_playbook(
         self,
@@ -2307,7 +2376,13 @@ class AgentEngine:
             mem_hint = ""
             saved_direct = None
             coord_res = None
-            if user_prompt.startswith("[Chạy quy trình đã lưu:"):
+            learned = None if attachment or folder_path else self.skills.match(user_prompt)
+            resumed: Optional[Dict[str, Any]] = None
+            if learned:
+                resumed = await self._run_skill(*learned, session_id, user_prompt, autonomy_mode, emit)
+                if not resumed:
+                    return
+            elif user_prompt.startswith("[Chạy quy trình đã lưu:"):
                 for pb in self.store.list_playbooks():
                     if pb.get("platform") == "android":
                         continue  # Kĩ Năng điện thoại, không chạy thẳng trên PC
@@ -2331,7 +2406,9 @@ class AgentEngine:
                         saved_direct = daily
                         user_prompt = daily_playbooks.with_rules(daily, user_prompt)
 
-            if saved_direct and saved_direct.get("steps"):
+            if resumed:
+                plan_data = resumed
+            elif saved_direct and saved_direct.get("steps"):
                 await emit({"type": "status", "status": "running", "message": f"Chạy thẳng quy trình: {saved_direct['title']}"})
                 plan_data = {
                     "mode": saved_direct.get("preferred_mode") or "browser_cdp",
@@ -2407,6 +2484,7 @@ class AgentEngine:
                 return
 
             if mode == "parallel_subagents" and plan_data.get("subtasks"):
+                self._trace = None  # nhiều nhánh chạy chồng nhau, không gom thành một chuỗi bước được
                 subtasks = list(plan_data.get("subtasks") or [])[: key_roles.max_parallel_subtasks(self.store.config)]
                 handoff = plan_data.get("handoff_message") or f"Chia {len(subtasks)} nhánh Sub-Agent chạy song song!"
                 await self._push_agent_message(
@@ -2533,9 +2611,9 @@ class AgentEngine:
                 }
             )
 
-            history_lines: List[str] = []
+            history_lines: List[str] = list(resumed["history"]) if resumed else []
             final_summary = ""
-            run_failed = False
+            run_failed = finished = False
             replan_count = 0
             max_replans = 3
 
@@ -2554,7 +2632,7 @@ class AgentEngine:
                         session_id, user_prompt, plan, autonomy_mode, history_lines, emit
                     )
 
-                run_failed = outcome["status"] == "failed"
+                run_failed, finished = outcome["status"] == "failed", bool(outcome.get("finished"))
                 self._run_status = "failed" if run_failed else "done"
                 if outcome["status"] in ("done", "failed"):
                     final_summary = outcome.get("summary", "")
@@ -2615,7 +2693,8 @@ class AgentEngine:
                     self.store.add_memory("preference", user_prompt[:240], source="auto")
                 except Exception:
                     pass
-            saved_pb = None if run_failed else await self._maybe_save_learned_playbook(user_prompt, mode, history_lines, emit)
+            draft = self._offer_skill(session_id, user_prompt, final_summary) if finished else None
+            saved_pb = None if run_failed or draft or resumed else await self._maybe_save_learned_playbook(user_prompt, mode, history_lines, emit)
 
             if final_summary:
                 if saved_pb:
@@ -2628,6 +2707,7 @@ class AgentEngine:
                     target="Bạn",
                     model=coord_tag,
                     content=final_summary,
+                    **({"skill_offer": draft["id"]} if draft else {}),
                 )
 
         except Exception as exc:

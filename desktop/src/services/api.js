@@ -115,6 +115,11 @@ export const api = {
     request(`/api/always-allowed/${encodeURIComponent(actionType)}`, {
       method: 'DELETE',
     }),
+  listSkills: () => request('/api/skills'),
+  getSkill: (id) => request(`/api/skills/${id}`),
+  updateSkill: (id, change) => request(`/api/skills/${id}`, { method: 'PATCH', body: JSON.stringify(change) }),
+  deleteSkill: (id) => request(`/api/skills/${id}`, { method: 'DELETE' }),
+  restoreSkill: (id) => request(`/api/skills/${id}/restore`, { method: 'POST' }),
   listMcp: () => request('/api/mcp'),
   addMcp: (config) => request('/api/mcp', { method: 'POST', body: JSON.stringify({ config }) }),
   updateMcp: (name, change) => request(`/api/mcp/${encodeURIComponent(name)}`, { method: 'PATCH', body: JSON.stringify(change) }),

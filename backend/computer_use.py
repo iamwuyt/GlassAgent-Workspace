@@ -171,6 +171,10 @@ def describe_action(action: Dict[str, Any]) -> str:
         return f"Chrome CDP mở trang: {action.get('url')}"
     if atype == "cdp_read":
         return "Chrome CDP đọc nội dung DOM trang hiện tại"
+    if atype == "cdp_click" and action.get("label"):
+        return f"Bấm {_place(action)} trên trang web"
+    if atype == "cdp_type" and action.get("label"):
+        return f"Nhập vào {_place(action)} trên trang web: \"{str(action.get('text', ''))[:46]}\""
     if atype == "cdp_click":
         return f"Chrome CDP click phần tử #{action.get('element_id')}"
     if atype == "cdp_type":

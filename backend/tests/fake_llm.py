@@ -6,6 +6,7 @@
 - Prompt có "#het-luot" → Groq báo hết hạn mức; "#sai-key" → chỉ GOOD_KEY dùng được; key "sai" luôn hỏng.
 - Prompt có "#buoc" → Agent làm hai thao tác thật (chờ, rồi quét thư mục phải xin duyệt) rồi báo xong.
 - Prompt có "#khoa-do" → Agent định gõ số thẻ, bị Tầng Đỏ giữ lại, người dùng làm xong thì báo xong.
+- Prompt có "#trang-mau" → Agent mở trang mẫu, gõ từ khóa rồi bấm lọc, để thử lưu thành Kĩ Năng.
 - Prompt có "#cham" → trả lời sau 4 giây (để thử nhiều phiên cùng chạy).
 """
 from __future__ import annotations
@@ -44,6 +45,12 @@ def _reply(provider: str, api_key: str, model: str, system_prompt: str, user_pro
             return json.dumps({"done": True, "final_answer": "[giả lập] Đã quét xong thư mục và ghi lại đủ các bước."}, ensure_ascii=False)
         action = {"type": "list_dir", "path": "."} if "Bước 1" in user_prompt else {"type": "wait", "seconds": 0}
         return json.dumps({"thought": "Làm bước kế tiếp", "done": False, "action": action}, ensure_ascii=False)
+    if "#trang-mau" in (user_prompt or ""):
+        if "Agent Điều phối (Coordinator)" in (system_prompt or ""):
+            return json.dumps({"mode": "browser_cdp", "plan": ["Tìm", "Lọc giá"]})
+        done = next((n for n in (3, 2, 1) if f"Bước {n}" in user_prompt), 0)
+        action = [{"type": "cdp_goto", "url": "https://shop.vn/"}, {"type": "cdp_type", "element_id": 1, "text": "tai nghe"}, {"type": "cdp_click", "element_id": 2}, None][done]
+        return json.dumps({"thought": "", "action": action} if action else {"done": True, "final_answer": "[giả lập] Đã lọc xong giá tai nghe trên shop."}, ensure_ascii=False)
     if "#khoa-do" in (user_prompt or ""):
         if "Agent Điều phối (Coordinator)" in (system_prompt or ""):
             return json.dumps({"mode": "browser_cdp", "plan": ["Nhập thẻ"]})

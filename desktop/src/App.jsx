@@ -57,6 +57,7 @@ import LumiMiniBar from './lumi/LumiMiniBar';
 import ChatSidebar, { ago } from './components/ChatSidebar';
 import AtMentionMenu from './components/AtMentionMenu';
 import MarkdownView from './components/MarkdownView';
+import SkillOffer from './lumi/SkillOffer';
 import CanvasPanel from './components/CanvasPanel';
 import { ImageGalleryDrawer, ImageLightbox } from './components/ImageGalleryDrawer';
 
@@ -348,6 +349,7 @@ export default function App() {
             screenshot: evt.screenshot || null,
             thinking: evt.thinking || null,
             local: Boolean(evt.local),
+            skill_offer: evt.skill_offer || '',
             artifact: evt.artifact || null,
             generated_image: evt.generated_image || null,
             ts: evt.ts || Date.now(),
@@ -2019,6 +2021,7 @@ export default function App() {
                             </details>
                           )}
                           <MarkdownView text={m.content} />
+                          {m.skill_offer && <SkillOffer id={m.skill_offer} say={showToast} />}
                           {m.streaming && <span className="stream-cursor" />}
                           {m.artifact && (
                             <button

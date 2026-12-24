@@ -71,17 +71,17 @@ def test_long_windows_fit_and_keep_what_matters():
     assert "dùng tọa độ" in context_packer.window_block(None, 900)
 
 
-def play(engine, monkeypatch, replies, views=(VIEW,)):
+def play(engine, monkeypatch, replies, views=(VIEW,), prompt="việc", heal=None):
     done, left = [], list(views)
     monkeypatch.setattr(agent_engine, "capture_screen_base64", lambda: ("", 1000, 800))
     monkeypatch.setattr(ui_tree, "read_window", lambda: left.pop(0) if len(left) > 1 else left[0])
     monkeypatch.setattr(agent_engine, "execute_action", lambda action, _cancel=None: done.append(action) or "ok")
-    asked = script(engine, [{"mode": "desktop_vision", "plan": ["x"]}, *replies])
+    asked = script(engine, [{"mode": "desktop_vision", "plan": ["x"]}, *replies] if replies else heal)
 
     async def main():
         async def emit(_evt):
             pass
-        await engine.start_run(engine.store.create_session()["id"], "việc", emit, autonomy_mode="full_auto")
+        await engine.start_run(engine.store.create_session()["id"], prompt, emit, autonomy_mode="full_auto")
         await asyncio.wait_for(engine._current_task, 20)
     asyncio.run(main())
     return done, json.dumps(asked, ensure_ascii=False, default=str)

@@ -27,7 +27,7 @@ from local_actions import files, registry as local_registry, windows
 from local_actions.common import run_later
 from local_actions.runner import LocalRunner
 from local_actions.timers import TimerCenter
-from computer_use import capture_screen_base64
+from computer_use import capture_screen_base64, describe_action
 from folder_agent import export_result_file, inspect_folder
 from config_store import ConfigStore
 import daily_playbooks
@@ -35,6 +35,7 @@ import key_roles
 from llm_providers import MultiProviderLLM, NoApiKeyError, fetch_provider_models_detailed, test_api_connection
 from mcp.client import McpError
 from mcp.registry import McpRegistry, parse_config
+from skills.skill_store import SkillStore, example_ask
 import key_sync
 import lan_doctor
 import run_log
@@ -51,6 +52,7 @@ _NO_WINDOW: Dict[str, Any] = {"creationflags": 0x08000000} if os.name == "nt" el
 store = ConfigStore()
 llm = MultiProviderLLM(store)
 mcp_servers = McpRegistry(store)
+skills = SkillStore()
 active_sockets: Set[WebSocket] = set()
 scheduler: Optional[AgentScheduler] = None
 mobile_bridge: Optional[MobileBridge] = None
@@ -186,6 +188,7 @@ async def lifespan(_app: FastAPI):
         playbook_prompt=_mobile_playbook_prompt,
         control_agent=_control_mobile_run,
         bug_reports=bug_reports,
+        mcp=mcp_servers,
         knows_local=lambda prompt: engine.local_match(prompt) is not None,
     )
     try:
@@ -729,6 +732,58 @@ async def test_mcp(name: str) -> Dict[str, Any]:
     return _mcp_state()
 
 
+def _skill_view(skill: Dict[str, Any]) -> Dict[str, Any]:
+    keys = ("id", "name", "phrase", "params", "enabled", "runs", "tokens_saved")
+    return {**{k: skill[k] for k in keys}, "draft": bool(skill.get("draft")), "ask": example_ask(skill), "steps": [describe_action(s) for s in skill["steps"]]}
+
+
+async def _skills_state() -> Dict[str, Any]:
+    await _mobile_refresh_playbooks()  # điện thoại đang nối cũng thấy danh sách mới
+    return {"skills": [_skill_view(s) for s in skills.list()]}
+
+
+class SkillBody(BaseModel):
+    name: Optional[str] = None
+    phrase: Optional[str] = None
+    enabled: Optional[bool] = None
+    keep: bool = False  # đồng ý lưu bản Lumi vừa đề nghị
+
+
+@app.get("/api/skills")
+async def list_skills() -> Dict[str, Any]:
+    return {"skills": [_skill_view(s) for s in skills.list()]}
+
+
+@app.get("/api/skills/{skill_id}")
+async def get_skill(skill_id: str) -> Dict[str, Any]:
+    """Cả bản nháp đang chờ người dùng quyết định; không còn nữa thì `skill` là None."""
+    skill = skills.get(skill_id)
+    return {"skill": _skill_view(skill) if skill else None}
+
+
+@app.patch("/api/skills/{skill_id}")
+async def update_skill(skill_id: str, body: SkillBody) -> Dict[str, Any]:
+    try:
+        skills.update(skill_id, name=body.name, phrase=body.phrase, enabled=body.enabled, keep=body.keep)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Kĩ Năng này không còn nữa.") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return await _skills_state()
+
+
+@app.delete("/api/skills/{skill_id}")
+async def delete_skill(skill_id: str) -> Dict[str, Any]:
+    skills.delete(skill_id)
+    return await _skills_state()
+
+
+@app.post("/api/skills/{skill_id}/restore")
+async def restore_skill(skill_id: str) -> Dict[str, Any]:
+    skills.restore(skill_id)
+    return await _skills_state()
+
+
 class PlaybookBody(BaseModel):
     title: str
     keywords: List[str] = []
@@ -1218,6 +1273,7 @@ async def api_fs_quick_pick(
 @app.get("/api/backup/export")
 async def api_backup_export(include_keys: bool = False, include_sessions: bool = True) -> Dict[str, Any]:
     backup = store.export_backup(include_keys=include_keys, include_sessions=include_sessions)
+    backup["skills"] = skills.export()
     backup["config"]["mcp_servers"] = mcp_servers.export(with_secrets=include_keys)
     return {"backup": backup}
 
@@ -1226,6 +1282,7 @@ async def api_backup_export(include_keys: bool = False, include_sessions: bool =
 async def api_backup_import(body: BackupImportBody) -> Dict[str, Any]:
     try:
         summary = store.import_backup(body.data, merge=body.merge, include_dangerous=body.include_dangerous)
+        skills.load(body.data.get("skills"))  # lệnh máy tính nằm trong Kĩ Năng thì lần chạy nào cũng hỏi
         if body.include_dangerous:
             mcp_servers.restore((body.data.get("config") or {}).get("mcp_servers") or [])
         return {"ok": True, "summary": summary, "config": store.get_public_config()}

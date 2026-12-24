@@ -64,7 +64,7 @@ def test_next_step_sees_the_whole_file(engine, tmp_path):
 
 def test_cut_reply_is_asked_again_with_more_room(engine):
     asked = script(engine, [CUT, DONE])
-    assert run_cdp(engine) == {"status": "done", "summary": DONE["final_answer"]}
+    assert run_cdp(engine) == {"status": "done", "finished": True, "summary": DONE["final_answer"]}
     assert asked[1]["max_tokens"] > asked[0]["max_tokens"]
     assert "không phải JSON" in asked[1]["user_prompt"]
 

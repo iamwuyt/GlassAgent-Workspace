@@ -291,6 +291,35 @@ def read_window() -> Optional[Dict[str, Any]]:
         return None
 
 
+def bring_front(program: str) -> bool:
+    """Đưa cửa sổ của chương trình này lên trên, kể cả khi đang thu nhỏ. False nếu nó chưa mở."""
+    if sys.platform != "win32" or not program:
+        return False
+    try:
+        import psutil
+        from ctypes import wintypes
+        user32 = _dll("user32")
+        user32.GetWindow.restype = user32.GetTopWindow.restype = wintypes.HWND
+        user32.GetWindow.argtypes = [wintypes.HWND, ctypes.c_uint]
+        pids = {p.pid for p in psutil.process_iter(["name"]) if (p.info["name"] or "").lower() == program.lower()}
+        hwnd = user32.GetTopWindow(None)
+        for _ in range(2000):
+            if not hwnd:
+                return False
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+            if pid.value in pids and user32.IsWindowVisible(wintypes.HWND(hwnd)) and user32.GetWindowTextLengthW(wintypes.HWND(hwnd)):
+                if user32.IsIconic(wintypes.HWND(hwnd)):
+                    user32.ShowWindow(wintypes.HWND(hwnd), 9)
+                user32.SetForegroundWindow(wintypes.HWND(hwnd))
+                time.sleep(0.2)
+                return True
+            hwnd = user32.GetWindow(hwnd, 2)
+    except Exception:
+        return False
+    return False
+
+
 def give_focus(view: Optional[Dict[str, Any]]) -> None:
     """Vừa bấm duyệt thì bàn phím đang ở GlassAgent: trả về cửa sổ đang làm trước khi gõ, kẻo gõ nhầm chỗ."""
     if sys.platform != "win32" or not view:

@@ -1014,6 +1014,43 @@ try {
     await closeSettings();
   });
 
+  await step('Kĩ Năng: làm xong thì hỏi lưu, lần sau chạy không tốn AI, sửa câu gọi, tắt, xóa và hoàn tác', async () => {
+    const send = async (text) => { await newChat(); await setMode('Agent'); await page.locator('textarea').first().fill(text); await page.getByTitle('Gửi lệnh').click(); };
+    await send('Tìm tai nghe trên shop rồi lọc giá #trang-mau');
+    for (const what of ['Nhập vào', 'Bấm']) await page.getByTestId('lumi-ask').filter({ hasText: what }).getByRole('button', { name: 'Cho phép', exact: true }).click(); // chế độ hỏi từng bước
+    const offer = page.getByTestId('skill-offer');
+    await offer.getByText('Lưu 3 bước này thành Kĩ Năng?').waitFor({ timeout: 20000 });
+    await shot('30-de-nghi-luu');
+    await offer.getByRole('button', { name: 'Lưu', exact: true }).click();
+    await page.getByText('Đã lưu Kĩ Năng').waitFor();
+    await openSettings('Lumi đã học');
+    const list = page.getByTestId('lumi-skills');
+    const pick = async (name) => { await list.getByRole('button', { name: /^Tùy chọn của/ }).click(); await page.getByRole('menuitem', { name, exact: true }).click(); };
+    await pick('Sửa câu gọi');
+    const phrase = list.getByLabel('Câu gọi');
+    assert.equal(await phrase.inputValue(), 'Tìm {{từ khóa}} trên shop rồi lọc giá #trang-mau');
+    await phrase.fill('Tìm {{từ khóa}} ở shop quen');
+    await shot('31-sua-cau-goi');
+    await list.getByRole('button', { name: 'Lưu câu gọi' }).click();
+    await list.getByText('0 lần').waitFor();
+    await closeSettings();
+    await send('Lumi ơi tìm loa kéo ở shop quen giúp mình');
+    await page.getByText('chạy bằng Kĩ Năng đã học').waitFor({ timeout: 20000 });
+    await page.getByText('0 token').first().waitFor();
+    await shot('32-chay-lai');
+    await openSettings('Lumi đã học');
+    await list.getByText('1 lần').waitFor();
+    await list.getByText(/^Đỡ tốn [\d.]+ token$/).waitFor();
+    await shot('33-ky-nang');
+    await pick('Tắt');
+    await list.getByText('Đang tắt').waitFor();
+    await pick('Xóa');
+    await list.getByText('Chưa có Kĩ Năng nào.').waitFor();
+    await list.getByRole('button', { name: 'Hoàn tác' }).click();
+    await list.getByText('Đang tắt').waitFor();
+    await closeSettings();
+  });
+
   await step('Trung tâm Hướng dẫn: đủ 6 mục, nút đi tắt mở đúng trang, chạy lại hướng dẫn từng bước', async () => {
     // Mục, nút đi tắt, và trang phải được mở.
     await openSettings('Hướng dẫn');
