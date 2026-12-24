@@ -163,6 +163,7 @@ def pc(tmp_path, monkeypatch):
     async def broadcast(evt):
         events.append(evt)
     store = ConfigStore()
+    store.config["settings"]["local_confirm"] = "off"  # câu Lumi hỏi lại có bài riêng ở test_local_confirm.py
     timers = TimerCenter(tmp_path / "timers.json", broadcast)
     llm = MultiProviderLLM(store)
 
@@ -363,6 +364,7 @@ def test_api_lists_and_cancels(monkeypatch):
 def test_phone_command_is_done_at_once(monkeypatch):
     import main
     monkeypatch.setattr(windows, "lock", lambda: None)
+    monkeypatch.setitem(main.store.config["settings"], "local_confirm", "off")
     reports = []
 
     async def on_status(state, text, **_more):

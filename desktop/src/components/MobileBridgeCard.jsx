@@ -194,6 +194,13 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange, light
 
   return (
     <>
+      {connected && (
+        <div className="s-card" data-testid="lan-scene">
+          <div className="lan-scene">
+            <LanCanvas names={['PC này', ...clients.map((c) => c.device_name)]} latency={clients.length === 1 ? clients[0].latency_ms : null} light={lightInk} width={420} />
+          </div>
+        </div>
+      )}
       {st.running && <LanDoctorCard port={st.port} clients={clients} lightInk={lightInk} />}
       <div className="s-card">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -348,11 +355,6 @@ export default function MobileBridgeCard({ playbooks = [], onConfigChange, light
           </button>
         </div>
         {!connected && <div style={hintStyle}>Chưa có điện thoại nào. Quét mã QR ở trên bằng app GlassAgent trên điện thoại, nhiều máy cùng quét được.</div>}
-        {connected && (
-          <div className="lan-scene" data-testid="lan-scene">
-            <LanCanvas names={['PC này', ...clients.map((c) => c.device_name)]} latency={clients.length === 1 ? clients[0].latency_ms : null} light={lightInk} width={420} />
-          </div>
-        )}
         {clients.map((c) => (
           <div key={c.id} style={{ fontSize: 12.5, display: 'flex', justifyContent: 'space-between', gap: 8 }}>
             <span>

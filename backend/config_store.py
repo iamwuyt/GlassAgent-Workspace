@@ -221,6 +221,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "autonomy_mode": "approve_each",  # "approve_each" | "full_auto"
         # Tầng Cam (gửi, đăng, xóa, đặt mua, chạy lệnh): hỏi trước cả khi đang để Tự động
         "orange_ask": True,
+        # Lumi hỏi lại trước khi chạy lệnh nhanh: "auto" (khi dễ nhầm) | "always" | "off" (chỉ hỏi việc Tầng Cam)
+        "local_confirm": "auto",
         "auto_pause_on_quota": True,
         "auto_rotate_until_done": True,
         "auto_minimize_to_pill": True,
@@ -633,6 +635,12 @@ class ConfigStore:
             if text:
                 session["title"] = text[:42] + ("..." if len(text) > 42 else "")
         self._save_sessions()
+
+    def take_back(self, session_id: str, text: str) -> None:
+        """Rút lại câu vừa ghi của người dùng, khi việc được chuyển cho phần khác tự ghi lại."""
+        session = self.get_session(session_id)
+        if session and session["messages"] and (session["messages"][-1].get("role"), session["messages"][-1].get("content")) == ("user", text):
+            session["messages"].pop()
 
     def set_session_mode(self, session_id: str, mode: str) -> None:
         """Chế độ của lượt chạy gần nhất, để lọc danh sách phiên. Lưu xuống đĩa cùng tin nhắn kế tiếp."""

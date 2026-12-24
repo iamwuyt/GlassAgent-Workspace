@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import logging
 import subprocess
 import threading
 import time
 import uuid
-from typing import Any, Awaitable, Callable, Coroutine, Dict, Optional, Set
+from typing import Any, Awaitable, Callable, Coroutine, Dict, List, Optional, Set
 
 import run_log
 
@@ -21,14 +22,20 @@ CHANGES_SETTINGS = ("08", "10", "80", "91", "96", "97", "100", "158", "193", "19
 
 
 class LocalAsk:
-    """Một việc Tầng Cam đang chờ người dùng duyệt. Đứng chung danh sách với AgentEngine nên có cùng các hàm RunPool cần."""
+    """Một việc đang chờ người dùng duyệt hoặc chọn. Đứng chung danh sách với AgentEngine nên có cùng các hàm RunPool cần.
 
-    def __init__(self, session_id: str, name: str, description: str) -> None:
+    `others` khác None: Lumi hỏi lại vì câu dễ nhầm, kèm tên tối đa hai lệnh gần nghĩa khác.
+    """
+
+    def __init__(self, session_id: str, name: str, description: str, others: Optional[List[str]] = None) -> None:
         self.session_id, self.status, self.was_stopped, self.stopping = session_id, "awaiting_approval", False, threading.Event()
-        self.asking = {"step": 1, "action": {"type": "local", "name": name}, "description": description, "can_always": False}
-        self._answer: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+        self.asking = {"step": 1, "action": {"type": "local", "name": name}, "description": description, "can_always": False,
+                       **({} if others is None else {"others": others})}
+        self._choices = {"allow_once": "run", "allow_always": "run", **({} if others is None else {"ai": "ai", **{f"other_{i}": str(i) for i in range(1, len(others) + 1)}})}
+        self._answer: asyncio.Future[str] = asyncio.get_running_loop().create_future()
 
-    async def allowed(self) -> bool:
+    async def choice(self) -> str:
+        """"run": chạy lệnh đang hỏi, "1" hoặc "2": chạy lệnh gần nghĩa, "ai": để AI xử lý, "": không làm."""
         try:
             return await self._answer
         finally:
@@ -36,7 +43,7 @@ class LocalAsk:
 
     def resolve_approval(self, decision: str) -> None:
         if not self._answer.done():
-            self._answer.set_result(decision in ("allow_once", "allow_always"))
+            self._answer.set_result(self._choices.get(decision, ""))
 
     async def stop(self, _reason: str = "") -> None:
         self.was_stopped = True
@@ -65,6 +72,13 @@ class LocalRunner:
     def match(prompt: str) -> Optional[router.Match]:
         return router.match(prompt, registry.PLATFORM)
 
+    def guess(self, prompt: str, sure: bool = False, near: bool = True) -> Optional[router.Guess]:
+        """Lệnh đã hiểu. `sure`: người dùng đã xác nhận ở máy kia, hoặc lệnh chạy theo lịch, nên không hỏi lại."""
+        if sure:
+            found = self.match(prompt)
+            return router.Guess(found) if found else None
+        return router.guess(prompt, registry.PLATFORM, near=near and self.ctx.store.config["settings"].get("local_confirm", "auto") != "off")
+
     async def _attempt(self, work: Callable[..., Any], *args: Any) -> tuple[Any, bool]:
         try:
             return await asyncio.to_thread(work, *args), True
@@ -76,9 +90,39 @@ class LocalRunner:
             log.exception("Tác vụ tại máy bị lỗi")
             return registry.Reply("Mình gặp lỗi lạ khi làm việc này nên đã dừng lại. Bạn gửi báo lỗi trong Cài đặt giúp mình nhé."), False
 
+    async def confirm(self, guess: router.Guess, session_id: str, prompt: str, emit: EmitFn, chat_mode: str,
+                      hold: Callable[[LocalAsk], None], to_ai: Callable[[], Awaitable[Any]]) -> bool:
+        """Lumi hỏi lại rồi mới chạy. False: không cần hỏi. Phần còn lại chạy nền khi có câu trả lời."""
+        settings = self.ctx.store.config["settings"]
+        if not guess.must_ask(settings.get("local_confirm", "auto"), settings.get("orange_ask", True)):
+            return False
+        now = dt.datetime.now()
+        ask = LocalAsk(session_id, guess.best.name, router.question(guess.best, now), [router.label(m, now) for m in guess.others])
+        hold(ask)
+        self.ctx.store.set_session_mode(session_id, chat_mode)
+        self.ctx.store.append_message(session_id, {"role": "user", "content": prompt, "ts": time.time()})
+        await emit({"type": "approval_required", "session_id": session_id, "request_id": uuid.uuid4().hex[:8], "thought": "", "action_type": "local",
+                    "action_desc": ask.asking["description"], "screenshot": None, **ask.asking})
+        self._later(self._chosen(ask, guess, prompt, emit, chat_mode, hold, to_ai))
+        return True
+
+    async def _chosen(self, ask: LocalAsk, guess: router.Guess, prompt: str, emit: EmitFn, chat_mode: str,
+                      hold: Callable[[LocalAsk], None], to_ai: Callable[[], Awaitable[Any]]) -> None:
+        try:
+            choice = await ask.choice()
+        finally:
+            ask.status = "idle"
+        if not choice:
+            await self._report(guess.best, ask.session_id, prompt, emit, registry.Reply("Mình dừng ở đây, chưa làm gì cả."), False, time.time())
+            return
+        found = guess.others[int(choice) - 1] if choice.isdigit() else guess.best
+        if choice == "ai" or not await self.run(found, ask.session_id, prompt, emit, chat_mode, hold, told=True):
+            self.ctx.store.take_back(ask.session_id, prompt)  # AI tự ghi lại câu này khi bắt đầu
+            await to_ai()
+
     async def run(self, found: router.Match, session_id: str, prompt: str, emit: EmitFn, chat_mode: str,
-                  hold: Callable[[LocalAsk], None] = lambda _ask: None) -> bool:
-        """Chạy tác vụ. False: máy này không làm được theo cách có sẵn, hãy để AI xử lý (chưa ghi gì vào phiên).
+                  hold: Callable[[LocalAsk], None] = lambda _ask: None, told: bool = False) -> bool:
+        """Chạy tác vụ. False: máy này không làm được theo cách có sẵn, hãy để AI xử lý. `told`: câu nói đã ghi vào phiên rồi.
 
         `hold` nhận việc đang chờ duyệt; lúc đó hàm trả về ngay, phần còn lại chạy nền khi có câu trả lời.
         """
@@ -96,8 +140,9 @@ class LocalRunner:
                 plan, ok = await self._attempt(registry.run, found, self.ctx)
         except registry.HandOver:
             return False
-        store.set_session_mode(session_id, chat_mode)
-        store.append_message(session_id, {"role": "user", "content": prompt, "ts": started})
+        if not told:
+            store.set_session_mode(session_id, chat_mode)
+            store.append_message(session_id, {"role": "user", "content": prompt, "ts": started})
         if waiting:
             job = LocalAsk(session_id, found.name, "")
             job.status = "running"
@@ -131,7 +176,7 @@ class LocalRunner:
 
     async def _after(self, ask: LocalAsk, plan: registry.Plan, found: router.Match, prompt: str, emit: EmitFn) -> None:
         try:
-            if await ask.allowed():
+            if await ask.choice():
                 started = time.time()
                 reply, ok = await self._attempt(registry.call, self.ctx, found.name, plan.do)
             else:

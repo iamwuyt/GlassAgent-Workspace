@@ -304,6 +304,8 @@ try {
     await Promise.all([saved(), rpm1.press('Enter')]);
     const model = page.getByLabel('Model của Sub-Agent 1', { exact: true });
     await Promise.all([saved(), model.selectOption({ index: 1 })]);
+    // Máy chủ đã lưu nhưng giao diện có thể chưa vẽ lại, nên chờ ô chọn hiện đúng model.
+    await model.locator('option:checked:not([value=""])').waitFor({ state: 'attached' });
     const picked = await model.inputValue();
     // Key Gemini 2 đã nằm ở ô 1 nên ô 2 tự lấy Gemini 1 và không cho chọn trùng
     await page.getByTestId('subagent-2').getByText('Gemini 1', { exact: false }).first().waitFor();
@@ -874,7 +876,9 @@ try {
     await say('nghe thử hiệu ứng âm thanh');
     await page.getByTestId('lumi-sound').getByText('Nhạc theo tác vụ, phát một lần').waitFor();
     await page.keyboard.press('Escape');
+    const yes = () => page.getByTestId('lumi-ask').getByRole('button', { name: 'Chạy ngay' }).click();
     await say('khóa GlassAgent bằng vân tay');
+    await yes();
     await page.locator('.msg.assistant').getByText(/Từ lần mở app sau/).waitFor();
     await page.reload();
     const lock = page.getByTestId('lumi-lock');
@@ -884,7 +888,35 @@ try {
     await lock.waitFor({ state: 'detached' });
     await page.locator('.ph-input').waitFor();
     await say('tắt khóa ứng dụng');
+    await yes();
     await page.locator('.msg.assistant').getByText('Đã bỏ khóa GlassAgent.').waitFor();
+  });
+
+  await step('Lumi hỏi lại câu dễ nhầm: chọn lệnh gần nghĩa, hủy, và ba chế độ trong Cài đặt', async () => {
+    const say = async (text) => { await page.locator('.ph-input').fill(text); await page.keyboard.press('Enter'); };
+    const ask = page.getByTestId('lumi-ask');
+    await page.getByTitle('Cuộc trò chuyện mới').first().click();
+    await say('hẹn giờ');
+    await ask.getByText('Ý bạn là hẹn giờ 5 phút phải không?').waitFor();
+    assert.deepEqual(await ask.getByRole('button').allInnerTexts(), ['Chạy ngay', 'Hẹn giờ 10 phút', 'Hẹn giờ 30 phút', 'Để AI xử lý', 'Hủy']);
+    await shot('lumi-hoi-lai');
+    await ask.getByRole('button', { name: 'Hẹn giờ 30 phút' }).click();
+    const strip = page.getByTestId('lumi-timers');
+    await strip.getByText(/29:/).waitFor();
+    await say('dừng hẹn giờ');
+    await ask.getByRole('button', { name: 'Hủy' }).click();
+    await page.locator('.msg.assistant').getByText('Mình dừng ở đây, chưa làm gì cả.').waitFor();
+    await strip.getByText(/29:/).waitFor();
+    await openSettings('Quyền hệ thống');
+    const pick = page.getByTestId('local-confirm');
+    assert.equal(await pick.getByRole('radio', { name: /Chỉ hỏi khi dễ nhầm/ }).isChecked(), true);
+    await pick.getByText('Chạy ngay lệnh an toàn').click();
+    await pick.scrollIntoViewIfNeeded();
+    await shot('ba-che-do-hoi-lai');
+    await page.keyboard.press('Escape');
+    await say('dừng hẹn giờ');
+    await strip.waitFor({ state: 'detached' });
+    assert.equal(await ask.count(), 0);
   });
 
   await step('Báo lỗi: nối kho riêng tư, gửi kèm ảnh, hiện trong danh sách đã gửi', async () => {

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Maximize2, Pause, Pin, Play, Square } from 'lucide-react';
 import { clockText, isLive } from '../runs.mjs';
 import Lumi from './Lumi';
+import LumiAsk from './LumiAsk';
 import { useMiniClock } from './LocalParts';
 
 const FACE_KEY = 'glass.miniBarFace';
@@ -136,7 +137,8 @@ export default function LumiMiniBar({ run, timers, note, orb, onOrb, look, light
                 <p title={s.desc}>{s.desc}</p>
               </div>
             ))}
-            {approval && (
+            {approval?.others && <LumiAsk approval={approval} onDecide={onDecision} size={0} />}
+            {approval && !approval.others && (
               <div className="lumi-mini-ask">
                 <p>{approval.description || 'Thao tác này cần bạn xác nhận.'}</p>
                 <div>

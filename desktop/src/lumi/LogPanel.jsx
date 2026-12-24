@@ -1,6 +1,7 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, X } from 'lucide-react';
 import Lumi from './Lumi';
+import LumiAsk from './LumiAsk';
 import { isLive } from '../runs.mjs';
 import { TIERS, clock, duration, endLabel, filterLog, stepLabel, stepRows, summarize, summaryText, took } from '../runLog.mjs';
 
@@ -30,7 +31,7 @@ const Row = memo(function Row({ entry }) {
 });
 
 function pauseReason(run) {
-  if (run.status === 'waiting_approval') return ['Chờ bạn duyệt', run.approval?.description || ''];
+  if (run.status === 'waiting_approval') return [run.approval?.others ? 'Lumi hỏi lại' : 'Chờ bạn duyệt', run.approval?.others ? '' : run.approval?.description || ''];
   if (run.status === 'paused_quota') return [run.problem?.title || 'Chờ nguồn AI', 'Việc đang làm được giữ nguyên.'];
   return ['Bạn đã tạm dừng', 'Bấm Tiếp tục khi sẵn sàng.'];
 }
@@ -103,7 +104,7 @@ export default function LogPanel({ title, entries, run, light, onClose, onResume
               <b>Đang tạm dừng tại bước {(last?.n || 0) + (run.status === 'waiting_approval' ? 1 : 0) || 1} ({why})</b>
               {more && <span>{more}</span>}
             </div>
-            {run.status === 'waiting_approval' ? (
+            {run.approval?.others ? <LumiAsk approval={run.approval} onDecide={onDecide} size={0} /> : run.status === 'waiting_approval' ? (
               <>
                 <button type="button" className="main" onClick={() => onDecide('allow_once')}>Cho phép</button>
                 <button type="button" onClick={() => onDecide('deny')}>Từ chối</button>

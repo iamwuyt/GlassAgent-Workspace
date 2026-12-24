@@ -5,6 +5,7 @@ câu hỏi và câu nhiều việc tự rơi về AI. Câu có dấu so với lu
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 import unicodedata
@@ -41,12 +42,41 @@ class Match:
     op: str = ""
     args: Dict[str, str] = field(default_factory=dict)
     data: Dict[str, str] = field(default_factory=dict)
+    eg: str = ""  # câu nói mẫu đã điền thông số, trừ {time}, xem `label`
+    risk: str = ""  # state: đổi trạng thái máy, wipe: dọn xóa, lan: điều khiển máy khác
 
     @property
     def act(self) -> str:
         """Hàm sẽ chạy: tác vụ có sẵn mà luật trỏ tới, một hàm dùng chung, hoặc hàm riêng của tác vụ."""
         return self.data.get("as") or next((name for name, keys in (("do", ("do", "then")), ("open", ("open",)), ("say", ("say",)))
                                             if any(k in self.data for k in keys)), self.id)
+
+
+@dataclass(frozen=True)
+class Guess:
+    """Điều Lumi hiểu từ một câu. `best` đứng đầu, `others` là tối đa hai lệnh gần nghĩa khác."""
+    best: Match
+    others: Tuple[Match, ...] = ()
+    confidence: int = 100
+    exact: bool = True  # False: không luật nào khớp trọn câu, `best` chỉ là lệnh có lời nói giống nhất
+
+    def must_ask(self, mode: str, orange_asks: bool = True) -> bool:
+        """Có hỏi lại trước khi chạy không. Việc Tầng Cam đã có câu hỏi riêng nên chỉ hỏi thêm khi câu dễ nhầm."""
+        unsure = self.confidence < SURE
+        if not self.exact:
+            return True
+        if mode == "off":
+            return False
+        if self.best.tier == "orange" and orange_asks:
+            return unsure
+        return mode == "always" or unsure or bool(self.best.risk) or self.best.tier == "orange"
+
+
+MODES = ("auto", "always", "off")  # chỉ hỏi khi dễ nhầm, luôn xác nhận, chạy ngay lệnh an toàn
+SURE = 80
+NEAR = 80  # điểm giống tối thiểu để đoán một câu không luật nào khớp
+TIMED = {"44": False, "283": True, "358": True, "362": False}  # việc hẹn theo giờ, giá trị là `guess` mà hàm của việc đó dùng
+KIN = 62  # điểm giống tối thiểu để đứng vào các lệnh gần nghĩa khác
 
 
 def clean(text: str) -> str:
@@ -94,35 +124,184 @@ def _rules(platform: str, plain: bool) -> List[Tuple[Dict[str, Any], Dict[str, A
 
 def match(text: str, platform: str = "pc") -> Optional[Match]:
     """Tác vụ tại máy khớp với câu này, hoặc None để chuyển cho AI."""
+    return next(iter(_matches(text, platform)), None)
+
+
+def guess(text: str, platform: str = "pc", now: Optional[dt.datetime] = None, *, near: bool = True) -> Optional[Guess]:
+    """Như `match` nhưng kèm độ tin cậy và các lệnh gần nghĩa. `near`: đoán cả câu chưa luật nào khớp trọn."""
+    found = _matches(text, platform)
+    said = clean(text)
+    if not found:
+        tries = _missing(said, platform) if near else []
+        if tries:
+            return Guess(tries[0], tuple(tries[1:3]), 50, False)
+        close = _near(said, platform, NEAR) if near else []
+        return Guess(close[0][0], tuple(m for m, _ in close[1:3]), close[0][1] - 21, False) if close else None
+    best, rest = found[0], _apart(found)[1:3]
+    score = 100 - 25 * len(rest)
+    if "vague" in best.args and best.id in TIMED:
+        score -= 25
+        at = _due(best, now or dt.datetime.now())
+        rest = [_at_hour(best, at + dt.timedelta(hours=12)), *rest]
+        best = _at_hour(best, at)
+    if _unmarked(said) and not _same_with_marks(said, best, platform):
+        score -= 30
+    kin = [m for m, _ in _near(said, platform, KIN, skip=best)] if score < SURE or best.risk else []
+    return Guess(best, tuple(_apart([best, *rest, *kin])[1:3]), score)
+
+
+def _at_hour(m: Match, at: dt.datetime) -> Match:
+    """Câu nói "6 giờ" chưa rõ sáng hay chiều, giờ đã chọn một nửa ngày."""
+    return replace(m, args={**{k: v for k, v in m.args.items() if k != "vague"}, "time": f"{at:%H:%M}"})
+
+
+def _due(m: Match, now: dt.datetime) -> dt.datetime:
+    return clock.when(m.args, now, guess=TIMED.get(m.id, False))
+
+
+def _missing(said: str, platform: str) -> List[Match]:
+    """Câu thiếu thông số, như "hẹn giờ": vài lệnh đủ thông số để người dùng chọn."""
+    plain = _unmarked(said)
+    said = _bare(said, _shared(plain))
+    rows = (row for row in RULES["missing"] if _compile(row["re"], plain).fullmatch(said))
+    return [m for row in rows for m in (match(t, platform) for t in row["try"]) if m][:3]
+
+
+def _bare(said: str, shared: Dict[str, Pattern[str]]) -> str:
+    """Bỏ mọi lời đưa đẩy ở đầu và cuối câu."""
+    while said and said != (shorter := shared["after"].sub("", shared["before"].sub("", said))):
+        said = shorter
+    return said
+
+
+def _unmarked(said: str) -> bool:
+    return calc.fold(said) == said.lower()
+
+
+def _same_with_marks(said: str, best: Match, platform: str) -> bool:
+    """Câu vốn không cần dấu, như "15*23" hay "ping": luật có dấu cũng nhận ra đúng việc đó."""
+    if best.id in ("59", "138"):
+        return True
+    again = next(iter(_try(said, platform, False)), None)
+    return bool(again and (again.id, again.op) == (best.id, best.op))
+
+
+def _apart(found: List[Match]) -> List[Match]:
+    """Bỏ các lệnh trùng, và bỏ "mở ứng dụng" khi đã có lệnh khớp hơn: luật đó nhận mọi câu bắt đầu bằng "mở"."""
+    out: List[Match] = []
+    for m in found:
+        same = any((m.id, m.op, m.args.get("time")) == (o.id, o.op, o.args.get("time")) or (m.eg.lower(), m.args) == (o.eg.lower(), o.args) for o in out)
+        if not same and not (out and m.id == "171"):
+            out.append(m)
+    return out
+
+
+@lru_cache(maxsize=None)
+def _samples(platform: str) -> Tuple[List[Tuple[Match, List[str], List[str]]], Dict[str, int]]:
+    """Các câu mẫu chạy được ngay (không cần thông số), kèm trọng số từng tiếng: tiếng càng hiếm càng nặng."""
+    rows, count = [], {}
+    for action, rule, _ in _rules(platform, False):
+        m = match(rule["eg"], platform) if "{" not in rule["eg"] else None
+        if not m or (m.id, m.op) != (action["id"], rule.get("op", "")) or any((o.id, o.op, o.eg) == (m.id, m.op, m.eg) for o, _, _ in rows):
+            continue
+        marked = clean(m.eg).lower().split()
+        folded = sorted({calc.fold(w) for w in marked})
+        rows.append((m, folded, marked))
+        for w in folded:
+            count[w] = count.get(w, 0) + 1
+    return rows, {w: max(2, 10 - n.bit_length()) for w, n in count.items()}
+
+
+def _near(said: str, platform: str, least: int, skip: Optional[Match] = None) -> List[Tuple[Match, int]]:
+    """Các lệnh có câu mẫu giống câu này, điểm từ 0 đến 100, giống nhất đứng trước."""
+    plain = _unmarked(said)
+    if _shared(plain)[f"other_{platform}"].search(said):
+        return []
+    words = _bare(said, _shared(plain)).lower().split()
+    mine = sorted({calc.fold(w) for w in words})
+    if not 2 <= len(words) <= 10:
+        return []
+    rows, weight = _samples(platform)
+    guard, heavy = ({calc.fold(w) if plain else w for w in RULES[k]} for k in ("guard", "heavy"))
+    total = sum(weight.get(w, 10) for w in mine)
+    out = []
+    for m, folded, marked in rows:
+        theirs = set(folded if plain else marked)
+        if skip and (m.id, m.op) == (skip.id, skip.op) or any(w in guard and w not in theirs for w in words):
+            continue
+        if not skip and any(w in heavy and w not in words for w in theirs):  # không đoán "hẹn giờ" thành "dừng hẹn giờ"
+            continue
+        both = sum(weight[w] for w in folded if w in mine)
+        score = 200 * both // (total + sum(weight[w] for w in folded))
+        if score >= least:
+            out.append((m, score))
+    return sorted(out, key=lambda x: -x[1])
+
+
+def label(m: Match, now: dt.datetime) -> str:
+    """Việc sắp làm, viết thành lời: "đặt báo thức 06:30 ngày mai"."""
+    if not m.eg:
+        return m.name[0].lower() + m.name[1:]
+    return m.eg.replace("{time}", clock.spoken_time(_due(m, now), now)) if "time" in m.args else m.eg
+
+
+def question(m: Match, now: dt.datetime) -> str:
+    return f"Ý bạn là {label(m, now)} phải không?"
+
+
+def answer(text: str) -> str:
+    """Câu trả lời bằng lời cho câu hỏi của Lumi: "yes", "no", "ai", hoặc rỗng khi không rõ."""
+    said = clean(text)
+    plain = _unmarked(said)
+    shared = _shared(plain)
+    while said:
+        for kind in ("ai", "no", "yes"):
+            if _compile(RULES["answers"][kind], plain).fullmatch(said):
+                return kind
+        shorter = shared["after"].sub("", shared["before"].sub("", said))
+        if shorter == said:
+            break
+        said = shorter
+    return ""
+
+
+def _matches(text: str, platform: str) -> List[Match]:
+    """Mọi tác vụ có luật khớp trọn câu, theo thứ tự ưu tiên."""
     raw = unicodedata.normalize("NFC", text).strip()  # đường dẫn có dấu ? và dấu chấm nên xét trước khi bỏ dấu câu
     link = re.fullmatch(RULES["url"], raw, re.IGNORECASE)
     if link:
-        return _fixed("59", "url", {"url": link[1]})
+        return [_fixed("59", "url", {"url": link[1]}, "mở " + link[1])]
     site = _site(raw.rstrip("?!. "))
     if site:
-        return _fixed("138", "", {"site": site})
+        return [_fixed("138", "", {"site": site}, f"kiểm tra trang {site} còn sống không")]
     link = LINK.search(raw)  # `clean` bỏ dấu chấm và hai chấm nên cất link, địa chỉ email đi trước
     if link:
         text = text.replace(link[0], "a@b" if "@" in link[0] and "://" not in link[0] else "httpslink")
     if len(text) > MAX_LENGTH or "\n" in text.strip():
-        return None
+        return []
     said = clean(text)
-    plain = calc.fold(said) == said.lower()
+    found = _try(said, platform, _unmarked(said))
+    return [_with_commas(_with_link(m, link[0]) if link else m, raw) for m in found]
+
+
+def _try(said: str, platform: str, plain: bool) -> List[Match]:
     shared = _shared(plain)
     # Thử cả câu gốc trước, vì "giúp", "cho tôi" đôi khi thuộc về nội dung cần nhắc.
     while said:
         found = _match(said, platform, plain, shared)
         if found:
-            return _with_commas(_with_link(found, link[0]) if link else found, raw)
+            return found
         shorter = shared["after"].sub("", shared["before"].sub("", said))
         if shorter == said:
-            return None
+            break
         said = shorter
-    return None
+    return []
 
 
 def _with_link(found: Match, link: str) -> Match:
-    return replace(found, args={k: v.replace("a@b", link).replace("httpslink", link) for k, v in found.args.items()})
+    def back(text: str) -> str:
+        return text.replace("a@b", link).replace("httpslink", link)
+    return replace(found, args={k: back(v) for k, v in found.args.items()}, eg=back(found.eg))
 
 
 def _with_commas(found: Match, raw: str) -> Match:
@@ -137,9 +316,9 @@ def _with_commas(found: Match, raw: str) -> Match:
     return replace(found, args={**found.args, "text": spoken[0]}) if spoken and spoken[0] else found
 
 
-def _fixed(action_id: str, op: str, args: Dict[str, str]) -> Match:
+def _fixed(action_id: str, op: str, args: Dict[str, str], eg: str) -> Match:
     found = next(a for a in RULES["actions"] if a["id"] == action_id)
-    return Match(action_id, found["name"], found["tier"], op, args)
+    return Match(action_id, found["name"], found["tier"], op, args, eg=eg)
 
 
 def _site(raw: str) -> str:
@@ -151,7 +330,8 @@ def _site(raw: str) -> str:
     return next((m[1].lower() for m in found if m and re.search(r"\.[a-z]{2,}(?:/|$)", m[1].lower())), "")
 
 
-def _match(said: str, platform: str, plain: bool, shared: Dict[str, Pattern[str]]) -> Optional[Match]:
+def _match(said: str, platform: str, plain: bool, shared: Dict[str, Pattern[str]]) -> List[Match]:
+    out: List[Match] = []
     for action, rule, pattern in _rules(platform, plain):
         m = pattern.fullmatch(said)
         if not m:
@@ -161,11 +341,21 @@ def _match(said: str, platform: str, plain: bool, shared: Dict[str, Pattern[str]
         rest = said.replace(groups["text"], " ") if "text" in groups else said
         data, fixed = split(action, rule, platform)
         if not action.get("lan") and "here" not in data and shared[f"other_{platform}"].search(rest):
-            return None
+            return out
         args = _args(action["id"], rule.get("op", ""), groups, shared, sure=bool(fixed.pop("sure", "")))
         if args is not None:
-            return Match(action["id"], action["name"], action["tier"], rule.get("op", ""), {**fixed, **args}, data)
-    return None
+            out.append(Match(action["id"], action["name"], action["tier"], rule.get("op", ""), {**fixed, **args}, data, _told(rule["eg"], groups, args), rule.get("risk", "")))
+    return out
+
+
+def _told(eg: str, groups: Dict[str, str], args: Dict[str, str]) -> str:
+    """Điền thông số đã hiểu vào câu mẫu. {time} để lại cho `label` vì còn tùy lúc đó là mấy giờ."""
+    known = {**groups, **{k: args[k] for k in ("text", "app") if k in args}}
+    if "time" in args:
+        known["clock"] = args["time"]
+    if "sec" in args:
+        known["len"] = clock.spoken_length(int(args["sec"]))
+    return re.sub(r"\{([a-z]+)\}", lambda m: m[0] if m[1] == "time" else known.get(m[1], ""), eg)
 
 
 def split(action: Dict[str, Any], rule: Dict[str, Any], platform: str) -> Tuple[Dict[str, str], Dict[str, str]]:

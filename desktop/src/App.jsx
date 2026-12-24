@@ -47,6 +47,7 @@ import { setLumiEyes, setLumiGaze, setLumiSaver } from './lumi/Lumi';
 import { AppLock, Veil, isVeilKey } from './lumi/Veil';
 import { lumiPortrait } from './lumi/portrait';
 import LanMeet from './lumi/LanMeet';
+import LumiAsk from './lumi/LumiAsk';
 import { LocalChips, TimerStrip } from './lumi/LocalParts';
 import CalmScreen from './lumi/CalmScreen';
 import { CHIME, NOISES } from './lumi/calm.mjs';
@@ -437,9 +438,9 @@ export default function App() {
           notify(runSid, 'Lumi đang chờ bạn', evt.guard.title);
           if (!here && !pillModeRef.current) showToast(`“${titleOf(runSid)}”: ${evt.guard.title}.`);
         } else if (evt.type === 'approval_required') {
-          sound.sfx('ask');
-          notify(runSid, 'Lumi cần bạn duyệt', evt.description || evt.request?.description || '');
-          if (!here && !pillModeRef.current) showToast(`“${titleOf(runSid)}” đang chờ bạn duyệt.`);
+          sound.sfx(evt.others ? 'curious' : 'ask');
+          notify(runSid, evt.others ? 'Lumi hỏi lại cho chắc' : 'Lumi cần bạn duyệt', evt.description || evt.request?.description || '');
+          if (!here && !pillModeRef.current) showToast(`“${titleOf(runSid)}” ${evt.others ? 'đang hỏi lại bạn' : 'đang chờ bạn duyệt'}.`);
         } else if (evt.type === 'quota_paused') {
           if (!before.problem?.retrying) sound.sfx('pause');
           if (!evt.problem) showToast(evt.message || 'Hết quota API — hãy đổi key trong Cài đặt.');
@@ -1590,7 +1591,7 @@ export default function App() {
       : lumiFlash || (isRunning && activeRunMode === 'agent' ? (run.remaining === null ? 'infinite' : 'agent_timer') : isRunning ? 'think' : null);
   useEffect(() => {
     window.glassElectron?.setTrayState?.({
-      text: run.guard ? run.guard.title : pendingApproval ? 'Lumi đang xin duyệt' : agentStatus === 'paused_user' ? 'Lumi đang tạm dừng' : isRunning ? 'Lumi đang xử lý' : 'Lumi đang rảnh',
+      text: run.guard ? run.guard.title : pendingApproval ? (pendingApproval.others ? 'Lumi đang hỏi lại' : 'Lumi đang xin duyệt') : agentStatus === 'paused_user' ? 'Lumi đang tạm dừng' : isRunning ? 'Lumi đang xử lý' : 'Lumi đang rảnh',
       running: isRunning,
       paused: agentStatus === 'paused_user',
       canPause: agentStatus === 'running' && activeRunMode === 'agent',
@@ -1860,7 +1861,7 @@ export default function App() {
             <LumiDock
               mood={lumiMood}
               light={lumi.lightInk}
-              label={pendingApproval ? 'Lumi đang xin duyệt' : run.guard ? run.guard.title : agentStatus === 'paused_user' ? 'Lumi đang tạm dừng' : agentStatus === 'paused_quota' ? 'Đang chờ nguồn AI' : 'Lumi đang xử lý'}
+              label={pendingApproval ? (pendingApproval.others ? 'Lumi đang hỏi lại' : 'Lumi đang xin duyệt') : run.guard ? run.guard.title : agentStatus === 'paused_user' ? 'Lumi đang tạm dừng' : agentStatus === 'paused_quota' ? 'Đang chờ nguồn AI' : 'Lumi đang xử lý'}
               detail={run.guard ? run.guard.body : statusText}
               held={Boolean(run.guard)}
               time={clockText(run.remaining)}
@@ -2041,7 +2042,8 @@ export default function App() {
                     );
                   })}
 
-                  {pendingApproval && (
+                  {pendingApproval?.others && <LumiAsk approval={pendingApproval} onDecide={handleApprovalDecision} light={lumi.lightInk} />}
+                  {pendingApproval && !pendingApproval.others && (
                     <div className="approval-bar">
                       <div style={{ fontWeight: 600 }}>
                         Xin duyệt bước {pendingApproval.step}: {pendingApproval.description}

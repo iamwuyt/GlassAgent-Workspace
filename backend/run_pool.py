@@ -63,20 +63,34 @@ class RunPool:
 
     # ---------- chạy ----------
     def local_match(self, user_prompt: str, chat_mode: str = "agent", **options: Any) -> Optional[Match]:
-        """Câu lệnh làm được ngay tại máy, không cần AI. Có tệp hay thư mục đính kèm thì luôn để AI đọc."""
-        if not self._local or chat_mode not in ("agent", "chat") or options.get("attachment") or options.get("folder_path"):
-            return None
-        return self._local.match(user_prompt)
+        """Câu lệnh làm được ngay tại máy, không cần AI."""
+        return self._local.match(user_prompt) if self._local and self._quick(chat_mode, options) else None
 
-    async def start_run(self, session_id: str, user_prompt: str, emit: EmitFn, chat_mode: str = "agent", **options: Any) -> bool:
+    @staticmethod
+    def _quick(chat_mode: str, options: Dict[str, Any]) -> bool:
+        """Có tệp hay thư mục đính kèm thì luôn để AI đọc."""
+        return chat_mode in ("agent", "chat") and not options.get("attachment") and not options.get("folder_path")
+
+    async def start_run(self, session_id: str, user_prompt: str, emit: EmitFn, chat_mode: str = "agent", *, sure: bool = False, near: bool = True, **options: Any) -> bool:
+        """`sure`, `near`: xem LocalRunner.guess."""
         # Việc tại máy không giữ chuột, bàn phím nên chạy được cả khi Agent đang bận ở phiên khác.
-        found = None if session_id in self._active() else self.local_match(user_prompt, chat_mode, **options)
-        if found:
-            def hold(ask: LocalAsk) -> None:  # việc Tầng Cam chờ duyệt
+        sure = sure or bool(options.get("unattended"))  # chạy theo lịch, có thể không ai ngồi trước máy
+        free = self._local and session_id not in self._active() and self._quick(chat_mode, options)
+        guess = self._local.guess(user_prompt, sure, near) if self._local and free else None
+        if self._local and guess:
+            def hold(ask: LocalAsk) -> None:  # việc đang chờ duyệt hoặc chọn
                 self._runs = {**self._active(), session_id: ask}
                 self._modes[session_id] = "local"
-            if await self._local.run(found, session_id, user_prompt, emit, chat_mode, hold):
+
+            async def to_ai() -> bool:
+                return await self._start_ai(session_id, user_prompt, emit, chat_mode, options)
+            if not sure and await self._local.confirm(guess, session_id, user_prompt, emit, chat_mode, hold, to_ai):
                 return True
+            if await self._local.run(guess.best, session_id, user_prompt, emit, chat_mode, hold):
+                return True
+        return await self._start_ai(session_id, user_prompt, emit, chat_mode, options)
+
+    async def _start_ai(self, session_id: str, user_prompt: str, emit: EmitFn, chat_mode: str, options: Dict[str, Any]) -> bool:
         reason = self.busy_reason(session_id, chat_mode)
         if reason:
             await emit({"type": "error", "busy": True, "session_id": session_id, "message": reason})

@@ -573,7 +573,14 @@ const agentKind = {
         await this.pauseFor(problem);
         if (!alive()) return;
       }
-      if (mode === 'chat') await this.chat(sid, prompt, data, alive);
+      if (low.includes('#hoi')) {
+        this.status = 'waiting_approval';
+        this.emit({ type: 'approval_required', step: 1, action: { type: 'local' }, description: 'Ý bạn là đặt báo thức 07:00 sáng mai phải không?', can_always: false, others: ['đặt báo thức 19:00 hôm nay', 'nhắc việc lúc 07:00 sáng mai'] });
+        const decision = await new Promise((r) => (this.approvalResolver = r));
+        if (!alive()) return;
+        this.status = 'running';
+        pushMsg(sid, { role: 'assistant', agent: 'local', agentName: 'Lumi', content: decision === 'deny' ? 'Đã hủy, chưa làm gì cả.' : 'Đã đặt báo thức.', ts: Date.now() });
+      } else if (mode === 'chat') await this.chat(sid, prompt, data, alive);
       else if (mode === 'image_gen') await this.image(sid, prompt, alive);
       else if (mode === 'web_builder' || mode === 'code_studio') await this.code(sid, prompt, mode, alive);
       else await this.computerUse(sid, prompt, data, alive);

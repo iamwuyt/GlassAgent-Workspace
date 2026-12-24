@@ -9,6 +9,7 @@
     "dev": "concurrently -k \"npm run dev:vite\" \"npm run dev:electron\"",
     "preview:web": "vite --config vite.preview.config.js",
     "build:preview": "vite build --config vite.preview.config.js",
+    "build": "vite build",
     "build:vite": "vite build",
     "build:win": "npm run build:vite && electron-builder --win --x64",
     "test:e2e": "node e2e/smoke.mjs",

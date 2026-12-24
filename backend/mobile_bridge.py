@@ -45,7 +45,7 @@ from mobile_tls import TlsIdentity, ensure_identity
 
 EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
 StatusFn = Callable[..., Awaitable[None]]  # (state, message, **tiến độ) của cmd_status, xem CMD_EXTRA trong mobile_hub.py
-StartAgentFn = Callable[[str, Optional[StatusFn]], Awaitable[Dict[str, Any]]]
+StartAgentFn = Callable[..., Awaitable[Dict[str, Any]]]
 ControlAgentFn = Callable[[str, str], Awaitable[bool]]  # (session_id, action) -> còn việc để điều khiển hay không
 PlaybookPromptFn = Callable[[str], Optional[str]]
 SkillHandlerFn = Callable[[Dict[str, Any]], Any]
@@ -979,7 +979,7 @@ class MobileBridge:
         if p.get("local") and not (self.knows_local and self.knows_local(prompt)):
             started["reason"] = "PC không có lệnh này trong bộ lệnh tại máy."
         elif self.settings.get("accept_voice_agent") and self.start_agent:
-            started = await self.start_agent(prompt, on_status)
+            started = await self.start_agent(prompt, on_status, **({"sure": True} if p.get("local") else {}))
             run["session"] = str(started.get("session_id") or "")
         if on_status and not started.get("ok"):
             await on_status("rejected", str(started.get("reason") or "PC không nhận lệnh"))

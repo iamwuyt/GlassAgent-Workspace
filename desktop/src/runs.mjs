@@ -81,7 +81,7 @@ export function reduceRun(run, evt, now) {
     case 'message_stream_end':
       return { ...run, text: `${evt.message?.agentName || 'Lumi'}: ${(evt.message?.content || '').slice(0, 64)}` };
     case 'approval_required':
-      return { ...run, status: 'waiting_approval', mode: evt.action?.type === 'local' ? 'local' : run.mode, approval: { step: evt.step, action: evt.action, description: evt.description, can_always: evt.can_always }, text: `Xin duyệt: ${evt.description}` };
+      return { ...run, status: 'waiting_approval', mode: evt.action?.type === 'local' ? 'local' : run.mode, approval: { step: evt.step, action: evt.action, description: evt.description, can_always: evt.can_always, others: evt.others }, text: evt.others ? evt.description : `Xin duyệt: ${evt.description}` };
     case 'quota_paused': {
       const name = String(evt.provider || '').toUpperCase();
       return {
