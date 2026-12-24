@@ -123,6 +123,66 @@ def test_orange_goes_by_the_real_name(engine, monkeypatch):
     assert len(cards) == 1 and [a["label"] for a in done] == ["mở thư"]  # tên dài của lá thư không bị coi là nút bấm
 
 
+def by_text(engine, monkeypatch, replies, **key):
+    """Vai nhìn màn hình dùng key Gemini; ghi lại từng lượt hỏi là loại việc gì và có kèm ảnh không."""
+    config = engine.store.config
+    config["model_roles"]["vision"] = {"provider": "gemini", "model": "gemini-auto"}
+    config["providers"]["gemini"]["keys"] = [{"id": "g1", "label": "g1", "key": "K", "enabled": True, "status": "ok", **key}]
+    asked, real = [], engine._ask_json
+
+    async def spy(**kw):
+        if kw["role"] == "vision":
+            asked.append((kw["kind"], kw["image_base64"] is not None))
+        return await real(**kw)
+    engine._ask_json = spy
+    done, _ = play(engine, monkeypatch, replies)
+    return asked, done
+
+
+def test_buttons_are_picked_from_text_and_the_end_is_checked_on_a_picture(engine, monkeypatch):
+    asked, done = by_text(engine, monkeypatch, [do(type="click", element_id=2), DONE, DONE])
+    assert asked == [("tap", False), ("tap", False), ("step", True)] and len(done) == 1
+
+
+def test_text_step_asks_for_a_picture_when_unsure(engine, monkeypatch):
+    asked, done = by_text(engine, monkeypatch, [do(type="look"), do(type="click", x=140, y=144, label="Lưu"), do(type="click", x=1, y=1), do(type="click", element_id=2), DONE, DONE])
+    assert asked == [("tap", False), ("step", True)] * 3 and [a["label"] for a in done] == ["Lưu", "Lưu"]
+
+
+def test_a_repeated_click_calls_a_strong_model_with_a_picture(engine, monkeypatch):
+    asked, _ = by_text(engine, monkeypatch, [do(type="click", element_id=2), do(type="click", element_id=2), do(type="wait", seconds=0), DONE, DONE])
+    assert asked[:3] == [("tap", False), ("tap", False), ("plan", True)]
+
+
+def test_paid_keys_always_look_at_the_screen(engine, monkeypatch):
+    asked, _ = by_text(engine, monkeypatch, [do(type="click", element_id=2), DONE], billing_tier="paid")
+    assert asked == [("step", True)] * 2
+
+
+def test_groq_looks_first_then_the_planner_replans(engine, monkeypatch):
+    config = engine.store.config
+    config["model_roles"]["coordinator"] = {"provider": "groq", "model": "groq-auto"}
+    config["providers"]["groq"]["keys"] = [{"id": "q1", "label": "q1", "key": "K", "enabled": True, "status": "ok"}]
+    looked = []
+
+    async def complete(**kw):
+        looked.append((kw["role"], kw["kind"], kw["image_base64"]))
+        return "Có hộp thoại xin quyền đang che nút Lưu.", {}
+    monkeypatch.setattr(engine.llm, "complete", complete)
+    monkeypatch.setattr(agent_engine, "capture_screen_base64", lambda: ("ANH", 1000, 800))
+    asked = script(engine, [{"new_mode": "desktop_vision", "reason_vi": "đóng hộp thoại", "new_plan": ["Đóng hộp thoại"]}])
+
+    async def main():
+        async def emit(_evt):
+            pass
+        return await engine._replan_from_obstacle(
+            session_id=engine.store.create_session()["id"], user_prompt="Lưu tệp", current_mode="desktop_vision",
+            obstacle_reason="bấm 3 lần không đổi", history_lines=[], coord_tag="x", emit=emit)
+    assert asyncio.run(main())["new_plan"] == ["Đóng hộp thoại"]
+    assert looked == [("vision", "step", "ANH")] and asked[0]["kind"] == "plan" and asked[0]["image_base64"] is None
+    assert "hộp thoại xin quyền" in asked[0]["user_prompt"]
+
+
 FORM = r"""
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $f = New-Object Windows.Forms.Form; $f.Text = 'GlassAgent thu nut'; $f.StartPosition = 'Manual'; $f.Location = '80,80'; $f.Size = '520,320'; $f.TopMost = $true

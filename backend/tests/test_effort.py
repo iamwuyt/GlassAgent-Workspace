@@ -41,6 +41,7 @@ def test_gemini_3_level(effort):
     assert "thinkingConfig" not in lp.gemini_generation_config("gemini-flash-latest", 500)
     effort("high")
     assert lp.gemini_generation_config("gemini-3.1-pro", 500)["thinkingConfig"] == {"thinkingLevel": "high"}
+    assert lp.gemini_generation_config("gemma-4-31b-it", 500)["thinkingConfig"] == {"thinkingLevel": "minimal"}
     # model không có chế độ suy nghĩ
     assert "thinkingConfig" not in lp.gemini_generation_config("gemini-2.0-flash", 500)
     assert "thinkingConfig" not in lp.gemini_generation_config("gemini-2.5-flash-image", 500)

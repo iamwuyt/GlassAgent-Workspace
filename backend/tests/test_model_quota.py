@@ -39,6 +39,11 @@ def test_ladder(case):
     assert [list(x) for x in got] == case["want"]
 
 
+@pytest.mark.parametrize("case", DATA["chat"], ids=lambda c: (c["said"] or [""])[-1][:40])
+def test_chat_difficulty(case):
+    assert mq.chat_kind(case["said"], case["think"]) == case["want"]
+
+
 @pytest.mark.parametrize("case", DATA["errors"], ids=lambda c: c["name"])
 def test_reads_google_errors(case):
     assert mq.is_daily(case["body"]) is case["daily"] and mq.is_search_limit(case["body"]) is case["search"]
@@ -245,14 +250,48 @@ def test_picked_model_goes_first_then_falls_back(clock, google):
     assert asyncio.run(ask(llm)) == ["gemini-helium"]
 
 
+def test_long_task_uses_gemma_then_flash_lite_each_minute(clock, google):
+    """15 phút, 300 bước, một key: mỗi phút hết phần của hai Gemma thì Flash-Lite bấm tiếp, phút sau quay lại Gemma."""
+    llm = make(clock, auto_rotate_until_done=False)
+    llm.store.config["model_roles"]["coordinator"] = {"provider": "gemini", "model": "gemini-helium", "user_overridden": True}
+    screen, used = "Nút Mua ngay ở giữa màn hình. " * 300, []
+    for _ in range(300):
+        used.append(asyncio.run(llm.complete(role="coordinator", system_prompt="s", user_prompt=screen, json_example="{}", kind=mq.TAP))[1]["model"])
+        clock.now += 1.4
+    assert google.refused == [] and set(used) <= {m.id for m in GEMINI if m.tier != "strong"}
+    lite = [i for i, m in enumerate(used) if "lite" in m]
+    assert used[0] == "gemma-4-31b-it" and "gemma-4-26b-a4b-it" in used[:lite[0]] and "gemma-4-31b-it" in used[lite[0]:]
+
+
+def test_strong_model_is_saved_for_steps_only_on_free_keys(clock, google):
+    llm = make(clock)
+    llm.store.config["model_roles"]["chat"] = {"provider": "gemini", "model": "gemini-helium", "user_overridden": True}
+
+    def first(kind):
+        return asyncio.run(ask(llm, kind=kind))[0]
+    assert [first(k) for k in (mq.TAP, mq.STEP, mq.PLAN, mq.DEEP, mq.CHAT)] == [
+        "gemma-4-31b-it", "gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-helium", "gemini-helium",
+    ]
+    llm.store.config["providers"]["gemini"]["keys"][0]["billing_tier"] = "paid"
+    assert first(mq.TAP) == "gemini-helium"
+
+
+def test_a_stuck_step_climbs_to_better_models(clock, google):
+    llm, used = make(clock), []
+    for _ in range(7):
+        _text, meta = asyncio.run(llm.complete(role="coordinator", system_prompt="s", user_prompt="x", json_example="{}", kind=mq.TAP, avoid=mq.outgrown(used)))
+        used.append(meta["model"])
+    assert used == ["gemma-4-31b-it", "gemini-3.5-flash-lite", *mq.HARD_ORDER]
+    assert mq.outgrown(["gemini-3.5-flash-lite"]) >= {"gemma-4-31b-it"}
+
+
 def test_rotation_off_keeps_the_key_but_still_changes_models(clock, google):
     llm = make(clock, keys=2, auto_rotate_until_done=False)
     llm.store.get_active_keys = lambda p: llm.store.config["providers"].get(p, {}).get("keys", [])[:1]
     google.day_out.update({"gemini-helium", "gemini-4-hydrogen"})
     assert asyncio.run(ask(llm)) == ["gemini-3.8-flash"]
     llm.store.config["model_roles"]["chat"] = {"provider": "gemini", "model": "gemini-helium", "user_overridden": True}
-    with pytest.raises(lp.QuotaLimitError):
-        asyncio.run(ask(llm))
+    assert asyncio.run(ask(llm)) == ["gemini-3.8-flash"]
 
 
 def test_paid_key_is_not_held_to_the_free_table(clock, google):
@@ -353,6 +392,30 @@ def test_groq_question_too_long_is_not_repeated_on_every_model(clock, monkeypatc
         asyncio.run(ask(llm))
     assert server.refused == ["openai/gpt-oss-120b"]
     assert llm.quota.key_out_for("groq:x1") == 0
+
+
+def test_groq_agent_follows_its_own_order(clock, monkeypatch):
+    llm, _server = compat(clock, monkeypatch, "groq", lambda m, log: None)
+    llm.store.config["model_roles"]["coordinator"] = {"provider": "groq", "model": "openai/gpt-oss-120b", "user_overridden": True}
+    assert asyncio.run(ask(llm, 1, "coordinator", kind=mq.PLAN)) == ["openai/gpt-oss-120b"]
+    assert asyncio.run(ask(llm, 1, "vision", kind=mq.STEP, image_base64="AA")) == ["qwen/qwen3.8-27b"]
+    clock.now += 61
+    llm.quota.note("groq:x1", "openai/gpt-oss-20b", 4000)
+    assert asyncio.run(ask(llm, 1, "coordinator", kind=mq.TAP)) == ["openai/gpt-oss-20b"]
+    llm.quota.note("groq:x1", "openai/gpt-oss-20b", 4000)  # hết token phút này
+    assert asyncio.run(ask(llm, 1, "coordinator", kind=mq.TAP)) == ["openai/gpt-oss-120b"]
+    clock.now += 61
+    assert asyncio.run(ask(llm, 1, "coordinator", kind=mq.TAP)) == ["openai/gpt-oss-20b"]
+
+
+def test_lead_provider_follows_the_key_roles(clock, google):
+    llm = make(clock)
+    assert llm.lead_provider("coordinator") == "gemini"
+    llm.store.config["providers"]["groq"] = {"keys": [key_entry("x1")]}
+    llm.store.config["model_roles"]["coordinator"] = {"provider": "groq", "model": "groq-auto"}
+    assert llm.lead_provider("coordinator") == "groq" and llm.lead_provider("vision") == "gemini"
+    llm.store.config["providers"].pop("gemini")
+    assert llm.lead_provider("vision") == "groq"
 
 
 def test_groq_picture_goes_to_the_model_that_sees(clock, monkeypatch):
