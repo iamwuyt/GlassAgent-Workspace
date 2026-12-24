@@ -623,6 +623,13 @@ body:has(.lumi-calm, .lumi-veil) .lumi-fly { visibility: hidden; }
 .lumi-mini-note { display: flex; align-items: center; gap: 6px; font-size: 12.5px; line-height: 1.4; color: var(--accent-ink); overflow-wrap: anywhere; }
 .lumi-mini-note svg { flex-shrink: 0; color: var(--accent-ink); }
 .lumi-mini-step { font-size: 13px; line-height: 1.45; color: var(--t2); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; animation: lumiStep 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.lumi-mini-ask { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 5px 0 13px; border-radius: 18px; border: 1px solid var(--line); background: rgb(var(--ink, 255 255 255) / 0.05); }
+.lumi-mini-ask:focus-within { border-color: #f97316; }
+.lumi-mini-ask input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 13.5px; color: var(--t1); user-select: text; }
+.lumi-mini-ask input::placeholder { color: var(--t3); }
+.lumi-mini-ask button { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; color: #fff; background: var(--accent-solid); }
+.lumi-mini-ask button:disabled { opacity: 0.35; cursor: default; }
+.lumi-mini-reply { max-height: 210px; overflow-y: auto; font-size: 13.5px; line-height: 1.5; color: var(--t1); overflow-wrap: anywhere; user-select: text; }
 .lumi-mini-wave { width: 100%; height: 18px; display: block; margin-top: 2px; }
 
 @media (prefers-reduced-motion: reduce) { .lumi-mini, .lumi-mini-step { animation: none; } }

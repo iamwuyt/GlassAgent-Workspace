@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fake_llm  # noqa: E402
 
 fake_llm.install()
+os.environ["GLASS_HOME"] = tempfile.mkdtemp(prefix="glass-e2e-home-")
 
 import uvicorn  # noqa: E402
 

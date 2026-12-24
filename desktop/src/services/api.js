@@ -115,16 +115,11 @@ export const api = {
     request(`/api/always-allowed/${encodeURIComponent(actionType)}`, {
       method: 'DELETE',
     }),
-  saveMcpServers: (servers) =>
-    request('/api/mcp/servers', {
-      method: 'PUT',
-      body: JSON.stringify({ servers }),
-    }),
-  testMcpServer: (server) =>
-    request('/api/mcp/test', {
-      method: 'POST',
-      body: JSON.stringify({ server }),
-    }),
+  listMcp: () => request('/api/mcp'),
+  addMcp: (config) => request('/api/mcp', { method: 'POST', body: JSON.stringify({ config }) }),
+  updateMcp: (name, change) => request(`/api/mcp/${encodeURIComponent(name)}`, { method: 'PATCH', body: JSON.stringify(change) }),
+  removeMcp: (name) => request(`/api/mcp/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  testMcp: (name) => request(`/api/mcp/${encodeURIComponent(name)}/test`, { method: 'POST' }),
   listDailyPlaybooks: () => request('/api/daily-playbooks'),
   listPlaybooks: () => request('/api/playbooks'),
   savePlaybook: (payload) =>

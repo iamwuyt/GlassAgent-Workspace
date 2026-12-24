@@ -122,6 +122,10 @@ label.set-row { cursor: pointer; }
 .set-more-body p { margin: 0; display: flex; justify-content: space-between; gap: 12px; }
 .set-more-body ol, .set-steps { margin: 0; padding-left: 20px; line-height: 1.6; list-style: decimal; }
 .set-more-body label:not(.set-choice label, .set-row) { display: flex; flex-direction: column; gap: 6px; color: var(--t1); }
+.set-tools { list-style: none; margin: 0; padding: 0 0 12px 20px; font-size: 13.5px; color: var(--t2); }
+.set-tools li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; }
+.set-tools li > span { overflow-wrap: anywhere; min-width: 0; }
+.set-tools em { font-style: normal; color: var(--t3); padding: 0 10px; white-space: nowrap; }
 .set-more-body .set-row { border: 0; padding: 0; min-height: 40px; font-size: 13.5px; }
 .set-steps { font-size: 14px; }
 .set-steps a { color: var(--accent-ink); }

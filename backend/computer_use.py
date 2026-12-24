@@ -112,14 +112,27 @@ def _norm_to_px(x_norm: float, y_norm: float) -> Tuple[int, int]:
     return x, y
 
 
+def _target_px(action: Dict[str, Any]) -> Tuple[int, int]:
+    """Điểm bấm: giữa phần tử đọc được từ cửa sổ (`px`), không có thì đổi từ tọa độ trên ảnh."""
+    if action.get("px"):
+        return int(action["px"][0]), int(action["px"][1])
+    return _norm_to_px(action["x"], action["y"])
+
+
+def _place(action: Dict[str, Any]) -> str:
+    """Chỗ sắp chạm: chữ trên nút nếu biết, không thì tọa độ."""
+    label = " ".join(str(action.get("label") or "").split())
+    return f"“{label[:60]}”" if label else f"({action.get('x')}, {action.get('y')})"
+
+
 def describe_action(action: Dict[str, Any]) -> str:
     atype = action.get("type", "unknown")
     if atype == "click":
-        return f"Click chuột trái ({action.get('x')}, {action.get('y')})"
+        return f"Click chuột trái {_place(action)}"
     if atype == "double_click":
-        return f"Double-click ({action.get('x')}, {action.get('y')})"
+        return f"Double-click {_place(action)}"
     if atype == "right_click":
-        return f"Click chuột phải ({action.get('x')}, {action.get('y')})"
+        return f"Click chuột phải {_place(action)}"
     if atype == "move_mouse":
         return f"Di chuyển chuột ({action.get('x')}, {action.get('y')})"
     if atype == "drag":
@@ -265,17 +278,17 @@ def execute_action(action: Dict[str, Any], cancel: Optional[threading.Event] = N
             raise RuntimeError("PyAutoGUI không khả dụng trong môi trường hiện tại.")
 
     if atype == "click":
-        x, y = _norm_to_px(action["x"], action["y"])
+        x, y = _target_px(action)
         pyautogui.click(x, y)
         return f"Đã click tại ({x}, {y})."
 
     if atype == "double_click":
-        x, y = _norm_to_px(action["x"], action["y"])
+        x, y = _target_px(action)
         pyautogui.doubleClick(x, y)
         return f"Đã double-click tại ({x}, {y})."
 
     if atype == "right_click":
-        x, y = _norm_to_px(action["x"], action["y"])
+        x, y = _target_px(action)
         pyautogui.rightClick(x, y)
         return f"Đã right-click tại ({x}, {y})."
 
@@ -285,7 +298,7 @@ def execute_action(action: Dict[str, Any], cancel: Optional[threading.Event] = N
         return f"Đã di chuyển chuột tới ({x}, {y})."
 
     if atype == "drag":
-        x1, y1 = _norm_to_px(action["x"], action["y"])
+        x1, y1 = _target_px(action)
         x2, y2 = _norm_to_px(action["to_x"], action["to_y"])
         pyautogui.moveTo(x1, y1, duration=0.15)
         pyautogui.dragTo(x2, y2, duration=0.35, button="left")
@@ -302,6 +315,9 @@ def execute_action(action: Dict[str, Any], cancel: Optional[threading.Event] = N
     if atype == "type_text":
         text = str(action.get("text", ""))
         press_enter = bool(action.get("press_enter", False))
+        if action.get("px"):  # biết rõ ô nào thì bấm vào ô đó trước
+            pyautogui.click(*_target_px(action))
+            time.sleep(0.12)
         if pyperclip is not None:
             prev_clip = None
             try:

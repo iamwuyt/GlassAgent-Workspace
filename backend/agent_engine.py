@@ -13,7 +13,7 @@ import urllib.parse
 import httpx
 import time
 import uuid
-from typing import Any, Awaitable, Callable, Dict, Iterator, List, Optional
+from typing import Any, Awaitable, Callable, Dict, Iterator, List, Optional, Tuple
 
 from chrome_cdp import ChromeCDPClient
 from computer_use import capture_screen_base64, describe_action, execute_action, forget_pointer, mark_pointer, pointer_moved
@@ -28,6 +28,7 @@ import rate_limiter
 import ai_problems
 import run_log
 import safety
+import ui_tree
 from llm_providers import MultiProviderLLM, ai_profile_instruction, effort_from_profile
 from mcp.client import McpError
 from mcp.registry import McpRegistry, describe_call
@@ -138,13 +139,14 @@ VAI TRÒ LẦN NÀY: Agent Vision tự chủ điều khiển Windows 10/11 (Comp
 Tọa độ màn hình chuẩn hóa 0..1000 theo x (ngang) và y (dọc).
 
 Các action hợp lệ:
-- {"type": "click", "x": 500, "y": 300, "label": "chữ trên nút hoặc ô sắp chạm"}
+- {"type": "click", "element_id": 12} (bấm đúng giữa phần tử số 12 trong mục PHẦN TỬ TRÊN CỬA SỔ; double_click, right_click cũng nhận element_id)
+- {"type": "click", "x": 500, "y": 300, "label": "chữ trên nút hoặc ô sắp chạm"} (chỉ khi thứ cần bấm không có trong danh sách)
 - {"type": "double_click", "x": 500, "y": 300}
 - {"type": "right_click", "x": 500, "y": 300}
 - {"type": "move_mouse", "x": 500, "y": 300}
 - {"type": "drag", "x": 100, "y": 100, "to_x": 400, "to_y": 400}
 - {"type": "scroll", "amount": -500, "x": 500, "y": 500}
-- {"type": "type_text", "text": "nội dung", "press_enter": true, "label": "tên ô đang nhập"}
+- {"type": "type_text", "element_id": 5, "text": "nội dung", "press_enter": true} (tự bấm vào ô số 5 rồi gõ; bỏ element_id và ghi "label" nếu ô không có trong danh sách)
 - {"type": "press_key", "key": "enter"}
 - {"type": "hotkey", "keys": ["ctrl", "l"]}
 - {"type": "open_url", "url": "https://google.com"}
@@ -162,6 +164,7 @@ Các action hợp lệ:
 - {"type": "wait", "seconds": 2}
 
 QUY TẮC THÍCH ỨNG:
+- Ưu tiên element_id vì chính xác tuyệt đối; tọa độ trên ảnh chỉ là phỏng đoán.
 - Không lặp lại cùng một click thất bại quá 2 lần: nếu giao diện khác dự kiến, tự thử phím tắt, tự mở ứng dụng/lệnh khác qua run_command, hoặc gọi "replan".
 - Hệ thống đã tự chờ tải trang sau click/open_url, hạn chế dùng "wait".
 - Gặp Captcha hoặc bước xác minh "không phải robot" thì KHÔNG tự giải: trả action {"type": "need_human"} để nhờ người dùng.
@@ -782,28 +785,33 @@ class AgentEngine:
         return await self._hold(emit, "smart_stop", f"Đã đủ {done_steps} bước", "Bấm Tiếp tục để Lumi làm thêm, hoặc Dừng nếu vậy là đủ.")
 
     @staticmethod
-    def _label_for(action: Dict[str, Any], thought: str, page: Optional[Dict[str, Any]]) -> str:
-        """Chữ trên nút hoặc ô sắp chạm; nhìn màn hình mà AI không ghi chữ trên nút thì dùng lời giải thích của bước."""
+    def _labels_for(action: Dict[str, Any], thought: str, page: Optional[Dict[str, Any]], target: Optional[Dict[str, Any]] = None) -> List[str]:
+        """Chữ trên nút hoặc ô sắp chạm: tên thật do cửa sổ khai và tên AI ghi, xét cả hai.
+
+        Không có tên nào thì dùng lời giải thích của bước.
+        """
         if str(action.get("type")).startswith("cdp_"):
-            return safety.label_of(safety.element_of(page, action))
-        return str(action.get("label") or thought)
+            return [safety.label_of(safety.element_of(page, action))]
+        return [name for name in (ui_tree.name_of(target), str(action.get("label") or "")) if name] or [thought]
 
     async def _red_lock(
-        self, emit: EmitFn, step_idx: int, action: Dict[str, Any], thought: str, history_lines: List[str], page: Optional[Dict[str, Any]] = None
+        self, emit: EmitFn, step_idx: int, action: Dict[str, Any], thought: str, history_lines: List[str], page: Optional[Dict[str, Any]] = None,
+        view: Optional[Dict[str, Any]] = None, target: Optional[Dict[str, Any]] = None,
     ) -> Optional[bool]:
         """Tầng Đỏ: None nếu thao tác không bị khóa, True nếu người dùng đã tự làm thay, False nếu phải dừng hẳn.
 
         Áp dụng cả khi chạy tự động và khi thao tác đã được "luôn cho phép".
         """
-        label = self._label_for(action, thought, page)
+        labels = self._labels_for(action, thought, page, target)
         if action.get("type") == "mcp_call":
             reason = "tiền, mật khẩu hoặc quyền quản trị" if self.mcp.tier(action) == "red" else ""
         elif str(action.get("type")).startswith("cdp_"):
             field = safety.element_of(page, action).get("field", "")
-            reason = safety.red_reason(action, label=label, field=field, url=str((page or {}).get("url") or ""))
+            reason = safety.red_reason(action, label=labels[0], field=field, url=str((page or {}).get("url") or ""))
         else:
-            window = await asyncio.to_thread(safety.front_window)
-            reason = safety.red_reason(action, label=label, window=window)
+            window = view["window"] if view else await asyncio.to_thread(safety.front_window)
+            field = "password" if target and target["password"] else ""
+            reason = next(filter(None, (safety.red_reason(action, label=label, field=field, window=window) for label in labels)), "")
         if not reason:
             return None
         masked = run_log.title_of(action)
@@ -1142,19 +1150,22 @@ class AgentEngine:
         emit: EmitFn,
         screenshot: Optional[str] = None,
         page: Optional[Dict[str, Any]] = None,
+        view: Optional[Dict[str, Any]] = None,
+        target: Optional[Dict[str, Any]] = None,
     ) -> str:
         # Tầng Cam luôn hỏi, kể cả khi chạy Tự động hoặc loại thao tác này đã được "luôn cho phép".
         if atype == "mcp_call":
             action_desc = describe_call(action)
         orange = atype == "mcp_call" and self.mcp.tier(action) != "green"  # công cụ MCP Tầng Cam hỏi cả khi đã tắt orange_ask
         if atype != "mcp_call" and self.store.config["settings"].get("orange_ask", True):
-            where: Dict[str, Any] = {"label": self._label_for(action, thought, page)}
+            where: Dict[str, Any] = {}
             if str(atype).startswith("cdp_"):
                 where["element"] = safety.element_of(page, action)
             elif atype in safety.TOUCH:
-                where["window"] = await asyncio.to_thread(safety.front_window)
-            orange = safety.needs_approval(action, **where)
-            if orange and safety.sends_by_enter(action, **where):
+                where["window"] = view["window"] if view else await asyncio.to_thread(safety.front_window)
+            labels = self._labels_for(action, thought, page, target)
+            orange = any(safety.needs_approval(action, label=label, **where) for label in labels)
+            if orange and any(safety.sends_by_enter(action, label=label, **where) for label in labels):
                 action_desc += ", rồi nhấn Enter để gửi"
         always_allowed = self.store.config.get("always_allowed_actions", [])
         safe_readonly_actions = {"cdp_goto", "cdp_read", "cdp_scroll", "scroll", "wait", "screenshot", "cdp_back"}
@@ -1514,6 +1525,15 @@ class AgentEngine:
 
         return {"status": "done", "summary": f"Đã đạt giới hạn tối đa {max_steps} bước."}
 
+    async def _aim_again(self, action: Dict[str, Any], view: Dict[str, Any], target: Dict[str, Any], screen: Tuple[int, int]) -> Dict[str, Any]:
+        """Ngắm lại ngay trước khi bấm: từ lúc nhìn tới giờ cửa sổ có thể đã dời chỗ hoặc bị thay."""
+        mark = ui_tree.anchor(view, target)
+        now = await asyncio.to_thread(ui_tree.read_window)
+        found = ui_tree.find(now, mark)
+        if not found:
+            raise LookupError(f"Màn hình vừa đổi, không còn thấy {target['role']} “{target['name'] or target['auto_id']}”. Hãy nhìn lại.")
+        return ui_tree.aimed(action, found, screen)
+
     async def _run_vision_loop(
         self,
         session_id: str,
@@ -1552,7 +1572,7 @@ class AgentEngine:
             if self._holds != holds:
                 history_lines.append(AFTER_HOLD)
             await emit({"type": "status", "status": "running", "scan": "vision", "message": f"Bước {step_idx}: Vision đang quan sát màn hình..."})
-            screenshot_b64, sw, sh = await asyncio.to_thread(capture_screen_base64)
+            (screenshot_b64, sw, sh), view = await asyncio.gather(asyncio.to_thread(capture_screen_base64), asyncio.to_thread(ui_tree.read_window))
 
             vision_res = await self._ask_json(
                 role="vision",
@@ -1562,6 +1582,10 @@ class AgentEngine:
                     self._plan_section(plan),
                     self._session_section("Agent"),
                     Section("Màn hình Windows:", f"{sw}x{sh}", floor=20, rank=0),
+                    Section(
+                        "PHẦN TỬ TRÊN CỬA SỔ (dùng số trong ngoặc làm element_id):", limit=1300, floor=500, rank=3,
+                        render=lambda size, seen=view: context_packer.window_block(seen, size, user_prompt),
+                    ),
                     self._history_section(history_lines),
                     self._tools_section(user_prompt, 400),
                 ],
@@ -1634,7 +1658,15 @@ class AgentEngine:
                 history_lines.append(f"Bước {step_idx}: Chưa gọi được công cụ. {missing}")
                 continue
 
-            locked = await self._red_lock(emit, step_idx, action, thought, history_lines)
+            try:
+                action, target = ui_tree.aim(action, view, (sw, sh))
+            except LookupError as err:
+                history_lines.append(f"Bước {step_idx}: Chưa bấm được. {err} Hãy chọn lại số đang có trong danh sách.")
+                continue
+            if target and target["name"] and (action.get("px") or not action.get("label")):
+                action = {**action, "label": target["name"]}
+
+            locked = await self._red_lock(emit, step_idx, action, thought, history_lines, view=view, target=target)
             if locked is not None:
                 forget_pointer()
                 if not locked:
@@ -1651,6 +1683,8 @@ class AgentEngine:
                 action_desc=action_desc,
                 emit=emit,
                 screenshot=screenshot_b64,
+                view=view,
+                target=target,
             )
             if verdict != "auto":
                 forget_pointer()
@@ -1678,6 +1712,10 @@ class AgentEngine:
                 if atype == "mcp_call":
                     result_str = await self._call_mcp(action)
                 else:
+                    if action.get("px") and target:
+                        action = await self._aim_again(action, view, target, (sw, sh))
+                    elif atype in ("type_text", "press_key", "hotkey"):
+                        await asyncio.to_thread(ui_tree.give_focus, view)
                     result_str = await asyncio.to_thread(execute_action, action, self._cancel_actions)
                     mark_pointer()
             except Exception as exec_err:

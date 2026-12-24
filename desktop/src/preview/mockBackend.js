@@ -33,6 +33,11 @@ window.glassElectron = {
   hideForCapture: async () => true,
   onGlobalKillSwitch: () => noop,
   onOpenGlassLens: () => noop,
+  onSummon: (fn) => { window.__summon = fn; return noop; },
+  keepWindow: noop,
+  hotkeyListen: noop,
+  hotkeyGet: async () => ({ wanted: 'Alt+Space', active: params.get('hotkey') === 'taken' ? 'Ctrl+Alt+Space' : 'Alt+Space' }),
+  hotkeySet: async (combo) => ({ wanted: combo, active: combo, ok: /Ctrl|Alt|Win/.test(combo) }),
 };
 
 // ---------------------------------------------------------------- Dữ liệu giả
@@ -112,6 +117,11 @@ const db = {
     },
   ],
   gallery: [],
+  mcp: [
+    { name: 'Tệp Tài liệu', where: 'npx', enabled: true, state: 'on', error: '', tools: [['list_directory', 'green'], ['read_text_file', 'green'], ['search_files', 'green'], ['write_file', 'orange'], ['move_file', 'orange']].map(([name, tier]) => ({ name, tier, raised: false, description: '' })) },
+    { name: 'GitHub', where: 'api.githubcopilot.com', enabled: true, state: 'error', error: 'Máy chủ MCP từ chối mã truy cập. Hãy kiểm tra lại mã.', tools: [] },
+    { name: 'Notion', where: 'npx', enabled: false, state: 'off', error: '', tools: [] },
+  ],
   logs: {},
 };
 // ?look=dark, ?wallpaper=black: mở sẵn một màu hoặc hình nền để xem hoặc chụp ảnh.
@@ -227,14 +237,19 @@ const routes = [
     db.config.always_allowed_actions = (db.config.always_allowed_actions || []).filter((a) => a !== t);
     return { ok: true, config: db.config };
   }],
-  ['PUT', /^\/api\/mcp\/servers$/, (_m, body) => {
-    db.config.mcp_servers = body.servers || [];
-    return { ok: true, config: db.config };
+  ['GET', /^\/api\/mcp$/, () => ({ ok: true, servers: db.mcp })],
+  ['POST', /^\/api\/mcp$/, (_m, body) => {
+    for (const [name, cfg] of Object.entries(JSON.parse(body.config).mcpServers)) db.mcp.push({ name, where: cfg.command || new URL(cfg.url).hostname, enabled: true, state: 'on', error: '', tools: db.mcp[0].tools });
+    return { ok: true, servers: db.mcp };
   }],
-  ['POST', /^\/api\/mcp\/test$/, async () => {
-    await sleep(400);
-    return { ok: true, tools: [{ name: 'list_directory' }, { name: 'read_file' }] };
+  ['PATCH', /^\/api\/mcp\/([^/]+)$/, (m, body) => {
+    const s = db.mcp.find((x) => x.name === decodeURIComponent(m[1]));
+    if (body.enabled != null) Object.assign(s, { enabled: body.enabled, state: body.enabled ? 'on' : 'off' });
+    if (body.tool) Object.assign(s.tools.find((t) => t.name === body.tool), { raised: body.ask, tier: body.ask ? 'orange' : 'green' });
+    return { ok: true, servers: db.mcp };
   }],
+  ['DELETE', /^\/api\/mcp\/([^/]+)$/, (m) => { db.mcp = db.mcp.filter((x) => x.name !== decodeURIComponent(m[1])); return { ok: true, servers: db.mcp }; }],
+  ['POST', /^\/api\/mcp\/([^/]+)\/test$/, async () => { await sleep(400); return { ok: true, servers: db.mcp }; }],
   ['GET', /^\/api\/daily-playbooks$/, () => ({
     groups: [{
       name: 'Tin tức, tra cứu',

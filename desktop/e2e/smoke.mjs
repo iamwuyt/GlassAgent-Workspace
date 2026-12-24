@@ -54,7 +54,7 @@ await page.addInitScript(() => {
 });
 await page.addInitScript((tok) => {
   // Electron thật trả đường dẫn đầy đủ của tệp; trên trình duyệt thì ghép với thư mục tệp mẫu.
-  window.glassElectron = { getAuthToken: () => tok, notify: (n) => { (window.__notes ||= []).push(n); }, setTrayState: (s) => { window.__tray = s; }, getPathForFile: (f) => window.__e2eDir + '/' + f.name };
+  window.glassElectron = { onSummon: (fn) => { window.__summon = fn; }, getAuthToken: () => tok, notify: (n) => { (window.__notes ||= []).push(n); }, setTrayState: (s) => { window.__tray = s; }, getPathForFile: (f) => window.__e2eDir + '/' + f.name };
 }, TOKEN);
 
 async function shot(name) {
@@ -63,7 +63,7 @@ async function shot(name) {
 
 // Cài đặt là một danh sách bên trái; vài trang nằm trong trang khác.
 const NAV = '.set > nav';
-const PARENTS = { 'Chế độ Key API': 'API Key', 'Quy trình có sẵn': 'Kĩ Năng', 'Lịch chạy': 'Kĩ Năng', MCP: 'Kĩ Năng' };
+const PARENTS = { 'Chế độ Key API': 'API Key', 'Quy trình có sẵn': 'Kĩ Năng', 'Lịch chạy': 'Kĩ Năng', 'Cổng kết nối MCP': 'Kĩ Năng' };
 const pageTitle = (name) => page.locator('.set-page h2').getByText(name, { exact: true });
 
 /** Thanh bên chứa danh sách phiên, ô tìm và nút Cài đặt. */
@@ -265,6 +265,35 @@ try {
       await page.locator('.set-back').click();
       await pageTitle(parent).waitFor();
     }
+    await closeSettings();
+  });
+
+  await step('Cổng kết nối MCP: thêm máy chủ, xem tầng từng công cụ, nâng lên Cần duyệt, tắt và xóa', async () => {
+    await openSettings('Cổng kết nối MCP');
+    await page.getByRole('button', { name: 'Thêm máy chủ' }).click();
+    await page.getByRole('radiogroup', { name: 'Mẫu máy chủ' }).getByText('GitHub', { exact: true }).click();
+    assert.equal(await page.getByLabel('Mã truy cập GitHub').getAttribute('type'), 'password');
+    await shot('05-mcp-them');
+    await page.getByRole('radiogroup', { name: 'Mẫu máy chủ' }).getByText('Dán cấu hình', { exact: true }).click();
+    const fake = new URL('../../backend/tests/fake_mcp.py', import.meta.url).pathname;
+    await page.getByLabel('JSON của máy chủ MCP').fill(JSON.stringify({ mcpServers: { 'Ghi chú': { command: process.env.PYTHON || 'python3', args: [fake, 'stdio', 'modern'], env: { NOTE_TOKEN: 'khong-duoc-hien-ra' } } } }));
+    await page.getByRole('button', { name: 'Kết nối', exact: true }).click();
+    const server = page.getByTestId('mcp-server');
+    await server.getByText('11 công cụ').waitFor();
+    await server.getByRole('button', { name: /^Ghi chú/ }).click();
+    await server.getByRole('button', { name: 'search: An toàn' }).click();
+    await server.getByRole('button', { name: 'search: Cần duyệt' }).waitFor();
+    assert.equal(await server.getByRole('button', { name: /create_payment/ }).count(), 0, 'công cụ Tầng Đỏ không đổi được');
+    await shot('05-mcp');
+    assert.ok(!(await page.content()).includes('khong-duoc-hien-ra'));
+    await server.getByRole('button', { name: 'Tùy chọn của Ghi chú' }).click();
+    await page.getByRole('menuitem', { name: 'Kiểm tra kết nối' }).click();
+    await page.getByText('Ghi chú đã kết nối, có 11 công cụ.').waitFor();
+    await server.getByRole('switch', { name: 'Bật Ghi chú' }).click();
+    await server.getByLabel('Đang tắt').waitFor();
+    await server.getByRole('button', { name: 'Tùy chọn của Ghi chú' }).click();
+    await page.getByRole('menuitem', { name: 'Xóa' }).click();
+    await page.getByText('Chưa nối máy chủ nào.').waitFor();
     await closeSettings();
   });
 
@@ -678,7 +707,9 @@ try {
     await page.getByRole('button', { name: 'Thu gọn ngay' }).click();
     await mini.waitFor();
     await page.waitForTimeout(300);
-    assert.ok((await size())[1] < asking[1], 'không còn câu hỏi thì thẻ thấp lại');
+    const idle = await size();
+    await shot('15-mini-ranh');
+    assert.ok(idle[1] < asking[1], `không còn câu hỏi thì thẻ thấp lại: ${idle} so với ${asking}`);
     await mini.getByRole('button', { name: 'Thu nhỏ còn Lumi' }).click();
     await page.waitForTimeout(400);
     const orb = await size();
@@ -686,6 +717,19 @@ try {
     await shot('15-orb');
     await mini.getByRole('button', { name: 'Mở thẻ chi tiết' }).click();
     await mini.getByRole('button', { name: 'Mở lại cửa sổ GlassAgent' }).click();
+    await mini.waitFor({ state: 'detached' });
+    await page.waitForTimeout(900);
+
+    // Phím gọi Lumi: con trỏ nằm sẵn trong ô hỏi, câu trả lời hiện ngay trong thẻ, bấm lần nữa thì về cửa sổ cũ.
+    await page.evaluate(() => window.__summon({ open: true }));
+    const ask = mini.getByLabel('Nhờ Lumi');
+    await ask.waitFor();
+    assert.ok(await ask.evaluate((el) => el === document.activeElement), 'con trỏ nằm sẵn trong ô hỏi');
+    await ask.fill('12 cộng 30 bằng mấy');
+    await ask.press('Enter');
+    await mini.getByTestId('mini-reply').getByText('42').first().waitFor();
+    await shot('16-mini-hoi-nhanh');
+    await page.evaluate(() => window.__summon({ open: false }));
     await mini.waitFor({ state: 'detached' });
 
     await page.waitForTimeout(900);

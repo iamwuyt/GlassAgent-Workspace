@@ -341,6 +341,37 @@ def _elements_block(elements: Sequence[Dict[str, Any]], limit: int, goal: str) -
     return "\n".join([*lines, f"(đã lược {len(unique) - len(lines)} phần tử ít quan trọng, cuộn trang để xem thêm)"])
 
 
+def window_block(view: Optional[Dict[str, Any]], limit: int, goal: str = "") -> str:
+    """Nút, ô nhập, mục của cửa sổ Windows đang mở, mỗi thứ một dòng, gói vừa số token."""
+    items = (view or {}).get("elements") or []
+    if not items:
+        return "(Cửa sổ này không khai phần tử nào, hãy nhìn ảnh và dùng tọa độ)"
+
+    def line(e: Dict[str, Any]) -> str:
+        notes = "".join(f" ({note})" for key, note in (("password", "mật khẩu"), ("focused", "đang chọn")) if e.get(key))
+        return f"[{e['id']}] {e['role']} \"{e['name'][:70] or e['auto_id']}\"{notes}"
+
+    head = f"CỬA SỔ: {view['window'][:120]} ({view['program']})\n"
+    goal_words = _words(goal)
+
+    def rank(e: Dict[str, Any]) -> int:
+        if e.get("focused") or e["role"].startswith("ô"):
+            return 0
+        if goal_words & _words(e["name"]):
+            return 1
+        return 2 if e["role"] in ("nút", "tab", "mục menu", "nút chọn") else 3
+
+    room, kept = limit - estimate_tokens(head) - 25, set()
+    for e in sorted(items, key=rank):
+        cost = estimate_tokens(line(e)) + 1
+        if cost <= room:
+            room -= cost
+            kept.add(e["id"])
+    lines = [line(e) for e in items if e["id"] in kept]
+    left = len(items) - len(lines)
+    return head + "\n".join([*lines, *([f"(đã lược {left} phần tử ít liên quan)"] if left else [])])
+
+
 def page_block(snap: Optional[Dict[str, Any]], limit: int, goal: str = "") -> str:
     """Trang đang mở: chữ trên trang và các phần tử bấm được, gói vừa số token."""
     if not snap:

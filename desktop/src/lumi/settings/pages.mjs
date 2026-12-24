@@ -17,7 +17,7 @@ export const TITLES = {
   skills: 'Kĩ Năng',
   daily: 'Quy trình có sẵn',
   schedules: 'Lịch chạy',
-  mcp: 'MCP',
+  mcp: 'Cổng kết nối MCP',
   memories: 'Lumi đã học',
   logs: 'Nhật ký',
   guide: 'Hướng dẫn',

@@ -191,6 +191,12 @@ def _bare(said: str, shared: Dict[str, Pattern[str]]) -> str:
     return said
 
 
+def plain_ask(text: str) -> str:
+    """Câu nhờ sau khi bỏ dấu câu và lời đưa đẩy ("Lumi ơi", "giúp mình với")."""
+    said = clean(text)
+    return _bare(said, _shared(False)) or said
+
+
 def _unmarked(said: str) -> bool:
     return calc.fold(said) == said.lower()
 
