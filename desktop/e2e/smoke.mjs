@@ -61,22 +61,30 @@ async function shot(name) {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
 }
 
-// Cài đặt có 6 mục, mỗi mục gồm vài trang.
-const NAV = '.lumi-tabs';
+// Cài đặt là một danh sách bên trái; vài trang nằm trong trang khác.
+const NAV = '.set > nav';
+const PARENTS = { 'Chế độ Key API': 'API Key', 'Quy trình có sẵn': 'Kĩ Năng', 'Lịch chạy': 'Kĩ Năng', MCP: 'Kĩ Năng' };
+const pageTitle = (name) => page.locator('.set-page h2').getByText(name, { exact: true });
 
-async function openSettings(tabLabel) {
+/** Thanh bên chứa danh sách phiên, ô tìm và nút Cài đặt. */
+async function openHistory() {
+  const opener = page.getByTitle('Mở lịch sử cuộc trò chuyện'); // chỉ có khi thanh bên đang thu lại
+  if (await opener.count()) await opener.click();
+}
+
+async function openSettings(label) {
+  await openHistory();
   await page.getByRole('button', { name: 'Cài đặt', exact: true }).click();
   await page.locator(NAV).waitFor();
-  if (!tabLabel) return;
-  const groups = page.locator('.lumi-tab-grid button');
-  for (let i = 0; i < (await groups.count()); i += 1) {
-    await groups.nth(i).click();
-    const sub = page.locator('.lumi-subtabs').getByRole('button', { name: tabLabel, exact: true });
-    if (await sub.count()) return void (await sub.click());
-    if ((await groups.nth(i).innerText()).trim() === tabLabel) return;
-  }
-  throw new Error(`Không thấy trang Cài đặt ${tabLabel}`);
+  if (!label) return;
+  const parent = PARENTS[label];
+  await page.locator(NAV).getByRole('button', { name: parent || label }).click();
+  if (parent) await page.locator('.set-page .set-row').filter({ hasText: label }).click();
+  await pageTitle(label).waitFor();
 }
+
+/** Bấm một lựa chọn trên hàng có tên cho trước. */
+const pickChoice = (row, name) => page.getByRole('radiogroup', { name: row }).getByText(name, { exact: true }).click();
 
 async function closeSettings() {
   await page.getByLabel('Đóng cài đặt').click();
@@ -100,9 +108,7 @@ async function sendAndWait(text) {
 }
 
 async function newChat() {
-  const opener = page.getByTitle('Mở lịch sử cuộc trò chuyện');
-  if (await opener.count()) await opener.click();
-  await page.locator('.left-sidebar:not(.collapsed) .sb-new').click();
+  await page.getByTitle('Cuộc trò chuyện mới').click();
   await page.waitForTimeout(300);
 }
 
@@ -115,6 +121,12 @@ async function setMode(label) {
 /** Các nút phụ nằm trong nút "+". */
 async function openPlus() {
   await page.getByTestId('lumi-plus').click();
+}
+
+/** Giới hạn thời gian, cách duyệt, model, Key API... nằm trong Tùy chọn của nút "+". */
+async function openOptions() {
+  await openPlus();
+  await page.getByTestId('lumi-options').click();
 }
 
 async function closePlus() {
@@ -163,8 +175,8 @@ try {
     assert.equal(await intro.count() + await tour.count(), 0, 'đã xem rồi thì không chiếu lại');
     await shot('01-home');
 
-    await openSettings('Giao diện');
-    await page.getByText('Xem lại hướng dẫn 8 bước').click();
+    await openSettings('Hướng dẫn');
+    await page.getByRole('button', { name: 'Xem lại hướng dẫn từng bước' }).click();
     await tour.waitFor();
     await page.keyboard.press('Escape');
     await tour.waitFor({ state: 'detached' });
@@ -182,7 +194,7 @@ try {
     await page.getByTestId('lumi-poke').click({ force: true });
     assert.ok((await tones()) > before, 'chạm vào Lumi phải có tiếng');
     await openSettings('Giao diện');
-    const soundSwitch = page.getByTestId('lumi-sound').locator('input[type=checkbox]');
+    const soundSwitch = page.getByLabel('Tiếng của Lumi');
     await soundSwitch.click();
     await page.getByTestId('sound-volume').waitFor({ state: 'detached' });
     await closeSettings();
@@ -199,13 +211,12 @@ try {
 
   await step('Màu mắt, hình nền tự đổi theo giờ và theo chế độ, Code Web có sẵn ở chế độ Cơ bản', async () => {
     await openSettings('Giao diện');
-    const pick = (name) => page.locator('.mode-choice-card').filter({ hasText: name }).first().click();
     const saved = async (key, value) => { for (let i = 0; i < 40; i += 1) { if ((await api('/api/config')).settings[key] === value) return; await page.waitForTimeout(50); } assert.fail(`${key} chưa lưu`); };
-    await pick('Luôn là mắt trắng');
+    await pickChoice('Màu mắt', 'Trắng');
     await saved('lumi_eyes', 'white');
-    await pick('Theo nền sáng hoặc tối');
+    await pickChoice('Màu mắt', 'Tự động');
     await saved('lumi_eyes', 'auto');
-    await pick('Mỗi chế độ một hình nền');
+    await pickChoice('Hình nền', 'Theo chế độ');
     await saved('lumi_wallpaper_auto', 'mode');
     await closeSettings();
     const back = () => page.locator('.lumi-backdrop').getAttribute('style');
@@ -219,35 +230,41 @@ try {
     assert.notEqual(await back(), chat);
     await shot('wallpaper-time');
     await openSettings('Giao diện');
-    await page.locator('.lumi-wp-grid button').first().click();
+    await page.locator('.set-walls button').first().click();
     await saved('lumi_wallpaper_auto', 'off');
     await closeSettings();
   });
 
   await step('Nút Key API có trong menu của thanh chat, đang tắt', async () => {
-    await openPlus();
+    await openOptions();
     const chip = page.getByTestId('key-mode-chip');
     await chip.waitFor();
     assert.ok(!(await chip.getAttribute('class')).includes('active'));
     await closePlus();
   });
 
-  await step('Mở mọi tab Cài đặt không lỗi', async () => {
+  await step('Mở mọi trang Cài đặt không lỗi, mỗi trang nhiều nhất một nút cam', async () => {
+    const look = async (name) => {
+      await pageTitle(name).waitFor();
+      await page.waitForTimeout(100);
+      assert.ok((await page.locator('.set-main').count()) <= 1, `${name} có hơn một nút cam`);
+      await shot(`02-cai-dat-${name}`);
+    };
     await openSettings();
-    const groups = page.locator('.lumi-tab-grid button');
-    assert.equal(await groups.count(), 6);
-    let pages = 0;
-    for (let i = 0; i < 6; i += 1) {
-      await groups.nth(i).click();
-      const subs = page.locator('.lumi-subtabs button');
-      for (let k = 0; k < (await subs.count()); k += 1) {
-        await subs.nth(k).click();
-        await page.waitForTimeout(100);
-      }
-      pages += Math.max(1, await subs.count());
-      await shot(`02-cai-dat-${i + 1}`);
+    const list = page.locator(`${NAV} div button`);
+    const names = await list.allInnerTexts();
+    assert.deepEqual(names.map((n) => n.trim()), ['Model', 'API Key', 'Hạn mức', 'Thiết bị', 'An toàn', 'Giao diện', 'Kĩ Năng', 'Lumi đã học', 'Nhật ký', 'Hướng dẫn', 'Báo lỗi', 'Cập nhật']);
+    for (let i = 0; i < names.length; i += 1) {
+      await list.nth(i).click();
+      await look(names[i].trim());
     }
-    assert.equal(pages, 15, 'đủ 13 trang cũ, trang nhật ký và trang báo lỗi');
+    for (const [name, parent] of Object.entries(PARENTS)) {
+      await page.locator(NAV).getByRole('button', { name: parent }).click();
+      await page.locator('.set-page .set-row').filter({ hasText: name }).click();
+      await look(name);
+      await page.locator('.set-back').click();
+      await pageTitle(parent).waitFor();
+    }
     await closeSettings();
   });
 
@@ -255,9 +272,9 @@ try {
     const { groups } = await api('/api/daily-playbooks');
     assert.equal(groups.flatMap((g) => g.playbooks).length, 100);
     await openSettings('Quy trình có sẵn');
-    await page.getByPlaceholder('Tìm trong 100 quy trình...').waitFor();
+    await page.getByPlaceholder('Tìm trong 100 quy trình').waitFor();
     await shot('02a-quy-trinh-co-san');
-    await page.getByPlaceholder('Tìm trong 100 quy trình...').fill('so sanh gia');
+    await page.getByPlaceholder('Tìm trong 100 quy trình').fill('so sanh gia');
     const row = page.getByTestId('daily_price_compare');
     await row.getByRole('button', { name: 'Chạy' }).click();
     await row.getByText('Bạn muốn xem giá sản phẩm nào?').waitFor();
@@ -272,21 +289,21 @@ try {
   });
 
   await step('Bật Chế độ Key API từ nút trên thanh chat', async () => {
-    await openPlus();
+    await openOptions();
     await page.getByTestId('key-mode-chip').click();
-    await page.getByText('Chế độ Key API', { exact: false }).first().waitFor();
-    const card = page.locator('.s-card', { hasText: 'Chế độ Key API' });
-    await card.locator('input[type=checkbox]').click();
+    await pageTitle('Chế độ Key API').waitFor();
+    const card = page.locator('.set-page');
+    await card.getByTestId('key-roles').click();
     const coordSelect = card.getByLabel('Key Điều phối', { exact: true });
     await coordSelect.waitFor();
     await coordSelect.selectOption(keys[0]);
-    await page.getByText('Sub-Agent 2', { exact: false }).first().waitFor();
+    await page.getByTestId('subagent-2').waitFor();
     await shot('02-key-mode');
     const cfg = await api('/api/config');
     assert.equal(cfg.settings.key_roles_enabled, true);
     assert.equal(cfg.settings.coordinator_key, keys[0]);
     await closeSettings();
-    await openPlus();
+    await openOptions();
     assert.ok((await page.getByTestId('key-mode-chip').getAttribute('class')).includes('active'));
     await closePlus();
   });
@@ -304,9 +321,11 @@ try {
     await Promise.all([saved(), rpm1.press('Enter')]);
     const model = page.getByLabel('Model của Sub-Agent 1', { exact: true });
     await Promise.all([saved(), model.selectOption({ index: 1 })]);
+    // Máy chủ đã lưu nhưng giao diện có thể chưa vẽ lại, nên chờ ô chọn hiện đúng model.
+    await model.locator('option:checked:not([value=""])').waitFor({ state: 'attached' });
     const picked = await model.inputValue();
     // Key Gemini 2 đã nằm ở ô 1 nên ô 2 tự lấy Gemini 1 và không cho chọn trùng
-    await page.getByTestId('subagent-2').getByText('Gemini 1', { exact: false }).first().waitFor();
+    await page.getByLabel('Key của Sub-Agent 2', { exact: true }).locator('option:checked', { hasText: 'Gemini 1' }).waitFor({ state: 'attached' });
     assert.equal(await page.getByLabel('Key của Sub-Agent 2', { exact: true }).locator(`option[value="${keys[2]}"]`).count(), 0);
     const { settings } = await api('/api/config');
     assert.equal(settings.coordinator_rpm, 30);
@@ -316,10 +335,10 @@ try {
     await closeSettings();
   });
 
-  await step('Chọn Chế độ AI "Cẩn trọng" (mức high)', async () => {
-    await openSettings('Chế độ và An toàn');
-    await page.locator('.mode-choice-card', { hasText: 'Cẩn trọng' }).click();
-    await page.getByText('Cẩn trọng = high', { exact: false }).waitFor();
+  await step('Chọn cách trả lời "Cẩn trọng" (mức high)', async () => {
+    await openSettings('Model');
+    await pickChoice('Cách trả lời', 'Cẩn trọng');
+    await page.locator('.set-choice .on', { hasText: 'Cẩn trọng' }).waitFor();
     await page.waitForTimeout(300);
     const cfg = await api('/api/config');
     assert.equal(cfg.settings.ai_profile, 'careful');
@@ -361,17 +380,17 @@ try {
   });
 
   await step('Lịch sử: mở, tìm, đổi chủ đề', async () => {
-    const toggle = page.getByTitle('Mở lịch sử cuộc trò chuyện');
-    if (await toggle.count()) await toggle.click();
-    await page.getByPlaceholder('Tìm tên phiên hoặc nội dung...').fill('Agent');
+    await openHistory();
+    const find = page.getByLabel('Tìm tên phiên hoặc nội dung');
+    await find.fill('Agent');
     await page.waitForTimeout(300);
-    await page.getByPlaceholder('Tìm tên phiên hoặc nội dung...').fill('');
+    await find.fill('');
     await shot('05-history');
   });
 
   await step('Tắt Chế độ Key API', async () => {
     await openSettings('Chế độ Key API');
-    await page.locator('.s-card', { hasText: 'Chế độ Key API' }).locator('input[type=checkbox]').click();
+    await page.getByTestId('key-roles').click();
     await page.waitForTimeout(500);
     assert.equal((await api('/api/config')).settings.key_roles_enabled, false);
     await closeSettings();
@@ -406,7 +425,7 @@ try {
     await shot('lan-meet');
     await page.getByTestId('lumi-meet').getByRole('button').click();
 
-    await openSettings('Kết nối điện thoại');
+    await openSettings('Thiết bị');
     const card = page.getByTestId('mobile-files');
     await page.evaluate((d) => { window.__e2eDir = d; }, dir);
     await page.waitForFunction(() => document.body.innerText.includes('Pixel E2E'), null, { timeout: 10000 });
@@ -464,11 +483,11 @@ try {
     assert.equal(fromPc.state, 'done', JSON.stringify(fromPc));
     assert.ok(fromPc.message.includes('Chào PC'), fromPc.message);
 
-    await openSettings('Kết nối điện thoại');
-    const card = page.locator('.s-card', { hasText: 'Chạy Agent trên điện thoại' });
+    await openSettings('Thiết bị');
+    const card = page.getByTestId('remote-command');
     await card.getByLabel('Chọn máy nhận').selectOption({ label: 'Android E2E' });
-    await card.locator('textarea').fill('mở Zalo');
-    await card.getByText('Chạy Agent trên điện thoại').click();
+    await card.getByLabel('Việc cần làm').fill('mở Zalo');
+    await card.getByRole('button', { name: 'Gửi lệnh' }).click();
     await card.getByText('Android E2E đã làm xong').waitFor();
     assert.equal(await card.getByTestId('mobile-run').count(), 1, 'iPhone không được nhận lệnh gửi riêng cho Android');
     await card.scrollIntoViewIfNeeded();
@@ -481,15 +500,14 @@ try {
     const stage = page.locator('.stage.theme-pack-lumi');
     const settings = async () => (await api('/api/config')).settings;
     await openSettings('Giao diện');
-    assert.equal(await page.locator('.lumi-tab-grid button').count(), 6);
     for (const gone of ['Bộ giao diện', 'Cổ điển', 'Studio 5 chế độ', 'Chất liệu kính']) {
-      assert.equal(await page.locator('.settings-pane').getByText(gone, { exact: true }).count(), 0, `${gone} phải được gỡ`);
+      assert.equal(await page.locator('.set-page').getByText(gone, { exact: true }).count(), 0, `${gone} phải được gỡ`);
     }
     for (const [name, look] of [['Tối', 'dark'], ['Sáng', 'light'], ['Kính lỏng', 'liquid']]) {
-      await page.locator('.mode-choice-card', { has: page.getByText(name, { exact: true }) }).click();
+      await pickChoice('Màu', name);
       await page.locator(`.stage.lumi-${look}`).waitFor();
     }
-    const videos = page.locator('.lumi-wp-grid button', { hasText: 'Video' });
+    const videos = page.locator('.set-walls button', { hasText: 'Video' });
     assert.equal(await videos.count(), 5);
     const seen = new Set();
     for (let i = 0; i < 5; i += 1) {
@@ -515,7 +533,7 @@ try {
     await sendAndWait('Xin chào sau khi đổi màu');
 
     await openSettings('Giao diện');
-    await page.locator('.mode-choice-card', { has: page.getByText('Sáng', { exact: true }) }).click();
+    await pickChoice('Màu', 'Sáng');
     await page.getByRole('button', { name: 'Trắng', exact: true }).first().click();
     await page.locator('.stage.lumi-light.lumi-wp-light').waitFor();
     await closeSettings();
@@ -542,7 +560,7 @@ try {
     await shot('10-het-luot');
     await card.getByRole('button', { name: 'Để sau' }).click();
     await page.getByTestId('problem-strip').getByRole('button', { name: 'Xử lý ngay' }).click();
-    await card.getByRole('button', { name: 'Chuyển sang Gemini ngay' }).click();
+    await card.getByRole('button', { name: 'Chuyển sang Gemini' }).click();
     await answered(before);
     await card.waitFor({ state: 'detached' });
 
@@ -551,12 +569,12 @@ try {
     before = await countReplies();
     await ask('Kể tên ba loại bánh #sai-key');
     await card.getByLabel('API Key mới').fill('sai');
-    await card.getByRole('button', { name: 'Kiểm tra và dùng key này' }).click();
+    await card.getByRole('button', { name: 'Dùng key này' }).click();
     await card.getByText('Key này chưa dùng được').waitFor();
     await shot('11-sai-key');
     await card.getByLabel('Hãng của key').selectOption('groq');
     await card.getByLabel('API Key mới').fill('gsk_e2e_moi');
-    await card.getByRole('button', { name: 'Kiểm tra và dùng key này' }).click();
+    await card.getByRole('button', { name: 'Dùng key này' }).click();
     await answered(before);
     await card.waitFor({ state: 'detached' });
     await page.getByTitle('Gửi lệnh').waitFor(); // xong rồi thì nút Dừng phải trở lại nút Gửi
@@ -584,7 +602,10 @@ try {
     assert.equal(await row('Việc máy tính').locator('.sb-run.live').count(), 1, 'việc máy tính vẫn đang chạy');
     await shot('12-hai-phien');
     await page.getByText(/^Đã xong: “Việc máy tính/).waitFor({ timeout: 15000 });
-    await page.getByRole('group', { name: 'Lọc theo chế độ' }).getByRole('button', { name: 'Agent', exact: true }).click();
+    const filters = page.getByRole('group', { name: 'Lọc theo chế độ' });
+    assert.equal(await filters.count(), 0, 'chưa tìm thì không có hàng nút lọc');
+    await page.getByLabel('Tìm tên phiên hoặc nội dung').click();
+    await filters.getByRole('button', { name: 'Agent', exact: true }).click();
     assert.equal(await row('Trò chuyện song song').count(), 0);
     await row('Việc máy tính').click();
     await page.getByText('Điều phối trả lời: Việc máy tính').first().waitFor();
@@ -603,7 +624,7 @@ try {
     await remove();
     await page.getByRole('button', { name: 'Hoàn tác' }).waitFor({ state: 'detached', timeout: 8000 });
     assert.equal(await saved(), false);
-    await page.getByRole('group', { name: 'Lọc theo chế độ' }).getByRole('button', { name: 'Tất cả' }).click();
+    await filters.getByRole('button', { name: 'Tất cả' }).click();
   });
 
   await step('Nhật ký Agent: xem từng bước, duyệt ngay trong nhật ký, lọc và xuất tệp', async () => {
@@ -647,10 +668,13 @@ try {
     assert.match(await mini.locator('.lumi-mini-ring button').innerText(), /^\d\d:\d\d$/);
     await mini.getByRole('button', { name: 'Nét mặt Lumi' }).click();
     await allow.click();
+    await mini.locator('.lumi-mini-step').waitFor();
+    await page.waitForTimeout(350);
+    await shot('14-mini-dang-chay');
     await mini.waitFor({ state: 'detached', timeout: 15000 });
 
     // Thu nhỏ bằng tay khi không có việc: thẻ thấp hơn, ORB nhỏ hẳn.
-    await openSettings('Chế độ và An toàn');
+    await openSettings('An toàn');
     await page.getByRole('button', { name: 'Thu gọn ngay' }).click();
     await mini.waitFor();
     await page.waitForTimeout(300);
@@ -665,9 +689,9 @@ try {
     await mini.waitFor({ state: 'detached' });
 
     await page.waitForTimeout(900);
-    await openSettings('Việc đã chạy');
+    await openSettings('Nhật ký');
     await shot('16-viec-da-chay');
-    await page.locator('.lumi-loglist button', { hasText: 'Dọn thư mục' }).click();
+    await page.getByTestId('log-list').getByRole('button', { name: 'Dọn thư mục' }).click();
     await page.getByRole('dialog', { name: 'Nhật ký Agent' }).getByText('Lượt chạy đã xong').waitFor();
     await page.keyboard.press('Escape');
   });
@@ -693,14 +717,12 @@ try {
     await page.getByText('Bạn đã nhập thẻ, mình làm nốt').first().waitFor();
 
     await page.waitForTimeout(900);
-    await openSettings('Chế độ và An toàn');
-    const card = page.getByTestId('safety-card');
-    await card.scrollIntoViewIfNeeded();
-    await card.getByLabel('Đủ số bước tối đa').click(); // ô tích đổi sau khi backend lưu xong
+    await openSettings('An toàn');
+    await page.getByTestId('smart-stop').getByLabel('Đủ số bước').click(); // công tắc đổi sau khi backend lưu xong
     await page.waitForTimeout(400);
     await shot('19-an-toan');
     assert.equal((await api('/api/config')).settings.smart_stop_target, true);
-    const orange = card.getByTestId('orange-ask');
+    const orange = page.getByTestId('orange-ask');
     assert.equal(await orange.isChecked(), true);
     await orange.click();
     await page.waitForTimeout(400);
@@ -753,7 +775,7 @@ try {
   await step('Agent chạy không giới hạn thời gian: đồng hồ hiện vô cực', async () => {
     await newChat();
     await setMode('Agent');
-    await page.getByTestId('lumi-plus').click();
+    await openOptions();
     const limit = page.getByTitle('Đổi giới hạn thời gian');
     for (let i = 0; i < 6 && !(await limit.getByText('Không giới hạn', { exact: true }).count()); i += 1) {
       await limit.click();
@@ -765,7 +787,7 @@ try {
     assert.equal((await api('/api/config')).settings.default_time_limit_sec, 0);
     await chip.click();
     await chip.waitFor({ state: 'detached' }); // về mức mặc định 5 phút thì ô nhập không còn nhãn
-    await page.getByTestId('lumi-plus').click();
+    await openOptions();
     await limit.getByText('5 phút', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
   });
@@ -773,6 +795,8 @@ try {
   await step('Việc làm tại máy: gợi ý bấm là chạy, 0 token, hẹn giờ đếm ngược rồi bỏ được', async () => {
     await page.getByTitle('Cuộc trò chuyện mới').first().click();
     const chips = page.getByTestId('lumi-chips').getByRole('button');
+    assert.equal(await chips.count(), 0, 'chưa chạm ô nhập thì không có gợi ý');
+    await page.locator('.ph-input').click();
     assert.equal(await chips.count(), 4);
     await shot('goi-y-tai-may');
     await page.locator('.ph-input').fill('hẹn giờ 10 phút');
@@ -788,6 +812,7 @@ try {
     await page.getByText('Hẹn giờ và Pomodoro · Cục bộ · 0 token').waitFor();
     await page.keyboard.press('Escape');
     await page.getByTitle('Cuộc trò chuyện mới').first().click();
+    await page.locator('.ph-input').click();
     await page.getByTestId('lumi-chips').getByRole('button').last().click();
     await page.locator('.msg.assistant').getByText(/Ổ đĩa hệ thống còn trống/).waitFor();
   });
@@ -796,11 +821,12 @@ try {
     await page.getByTitle('Cuộc trò chuyện mới').first().click();
     await page.locator('.ph-input').fill('gom gọn thư mục tải xuống');
     await page.keyboard.press('Enter');
-    const bar = page.locator('.approval-bar');
+    const bar = page.getByTestId('lumi-ask');
     await bar.getByText(/Chuyển 1 tệp ở thư mục Tải xuống/).waitFor();
-    assert.equal(await bar.getByRole('button', { name: 'Luôn luôn cho phép' }).count(), 0);
+    assert.equal(await bar.getByRole('button', { name: 'Luôn phép' }).count(), 0);
+    await page.waitForTimeout(400);
     await shot('hoi-duyet-tai-may');
-    await bar.getByRole('button', { name: 'Không cho phép' }).click();
+    await bar.getByRole('button', { name: 'Từ chối' }).click();
     await page.locator('.msg.assistant').getByText(/chưa làm gì cả/).waitFor();
     await bar.waitFor({ state: 'detached' });
   });
@@ -872,9 +898,11 @@ try {
     await page.getByText('Phiên tạm', { exact: true }).waitFor({ state: 'detached' });
 
     await say('nghe thử hiệu ứng âm thanh');
-    await page.getByTestId('lumi-sound').getByText('Nhạc theo tác vụ, phát một lần').waitFor();
+    await page.getByTestId('lumi-sound').getByText('Nhạc theo tác vụ').waitFor();
     await page.keyboard.press('Escape');
+    const yes = () => page.getByTestId('lumi-ask').getByRole('button', { name: 'Chạy ngay' }).click();
     await say('khóa GlassAgent bằng vân tay');
+    await yes();
     await page.locator('.msg.assistant').getByText(/Từ lần mở app sau/).waitFor();
     await page.reload();
     const lock = page.getByTestId('lumi-lock');
@@ -884,28 +912,102 @@ try {
     await lock.waitFor({ state: 'detached' });
     await page.locator('.ph-input').waitFor();
     await say('tắt khóa ứng dụng');
+    await yes();
     await page.locator('.msg.assistant').getByText('Đã bỏ khóa GlassAgent.').waitFor();
+  });
+
+  await step('Lumi hỏi lại câu dễ nhầm: chọn lệnh gần nghĩa, hủy, và ba chế độ trong Cài đặt', async () => {
+    const say = async (text) => { await page.locator('.ph-input').fill(text); await page.keyboard.press('Enter'); };
+    const ask = page.getByTestId('lumi-ask');
+    await page.getByTitle('Cuộc trò chuyện mới').first().click();
+    await say('hẹn giờ');
+    await ask.getByText('Ý bạn là hẹn giờ 5 phút phải không?').waitFor();
+    assert.deepEqual(await ask.getByRole('button').allInnerTexts(), ['Chạy ngay', 'Ý khác', 'Hủy']);
+    await ask.getByRole('button', { name: 'Ý khác' }).click();
+    assert.deepEqual(await ask.getByRole('button').allInnerTexts(), ['Chạy ngay', 'Hẹn giờ 10 phút', 'Hẹn giờ 30 phút', 'Để AI xử lý', 'Hủy']);
+    await shot('lumi-hoi-lai');
+    await ask.getByRole('button', { name: 'Hẹn giờ 30 phút' }).click();
+    const strip = page.getByTestId('lumi-timers');
+    await strip.getByText(/29:/).waitFor();
+    await say('dừng hẹn giờ');
+    await ask.getByRole('button', { name: 'Hủy' }).click();
+    await page.locator('.msg.assistant').getByText('Mình dừng ở đây, chưa làm gì cả.').waitFor();
+    await strip.getByText(/29:/).waitFor();
+    await openSettings('An toàn');
+    const pick = page.getByTestId('local-confirm');
+    assert.equal(await pick.getByRole('radio', { name: 'Khi dễ nhầm' }).isChecked(), true);
+    await pick.getByText('Chỉ việc Tầng Cam').click();
+    await pick.scrollIntoViewIfNeeded();
+    await shot('ba-che-do-hoi-lai');
+    await page.keyboard.press('Escape');
+    await say('dừng hẹn giờ');
+    await strip.waitFor({ state: 'detached' });
+    assert.equal(await ask.count(), 0);
+  });
+
+  await step('Lumi nhớ thói quen: nói lại là chạy luôn, xóa, hoàn tác và xóa hết trong Lumi đã học', async () => {
+    const strip = page.getByTestId('lumi-timers');
+    await api('/api/settings', { method: 'PUT', body: JSON.stringify({ local_confirm: 'auto' }) });
+    await page.locator('.ph-input').fill('Hẹn  giờ!');
+    await page.keyboard.press('Enter');
+    await strip.getByText(/29:/).waitFor();
+    assert.equal(await page.getByTestId('lumi-ask').count(), 0, 'đã học rồi thì không hỏi nữa');
+    await openSettings('Lumi đã học');
+    const habits = page.getByTestId('lumi-habits');
+    const row = habits.getByRole('group', { name: 'hẹn giờ' });
+    await row.getByText('Hẹn giờ 30 phút').waitFor();
+    await row.getByText('2 lần').waitFor();
+    await habits.scrollIntoViewIfNeeded();
+    await shot('thoi-quen');
+    await habits.getByRole('button', { name: 'Xóa thói quen hẹn giờ' }).click();
+    await row.waitFor({ state: 'detached' });
+    await habits.getByRole('button', { name: 'Hoàn tác' }).click();
+    await row.getByText('2 lần').waitFor();
+    await habits.getByRole('button', { name: 'Xóa tất cả' }).click();
+    await habits.getByRole('button', { name: 'Xóa hết' }).click();
+    await habits.getByText('Chưa có câu nào.').waitFor();
+    assert.deepEqual((await api('/api/habits')).habits, []);
+    await closeSettings();
+  });
+
+  await step('Trung tâm Hướng dẫn: đủ 6 mục, nút đi tắt mở đúng trang, chạy lại hướng dẫn từng bước', async () => {
+    // Mục, nút đi tắt, và trang phải được mở.
+    await openSettings('Hướng dẫn');
+    const topics = page.getByTestId('lumi-guide').getByRole('button');
+    assert.equal(await topics.count(), 6);
+    for (const [i, link, title] of [[0, 'Mở Giao diện', 'Giao diện'], [1, 'Xem câu Lumi đã học', 'Lumi đã học'], [2, 'Mở phần An toàn', 'An toàn'], [3, 'Mở Thiết bị', 'Thiết bị'], [5, 'Gửi báo lỗi', 'Báo lỗi']]) {
+      await page.locator(NAV).getByRole('button', { name: 'Hướng dẫn' }).click();
+      await topics.nth(i).click();
+      await page.locator('.lumi-guide').getByRole('button', { name: link }).click();
+      await pageTitle(title).waitFor();
+      await page.locator(`${NAV} [aria-current=page]`).filter({ hasText: title }).waitFor();
+    }
+    await page.locator(NAV).getByRole('button', { name: 'Hướng dẫn' }).click();
+    await page.getByRole('button', { name: 'Xem lại hướng dẫn từng bước' }).click();
+    await page.getByTestId('lumi-tour').getByText('1/8', { exact: true }).waitFor();
+    assert.equal(await page.locator(NAV).count(), 0);
+    await page.keyboard.press('Escape');
+    await page.getByTestId('lumi-tour').waitFor({ state: 'detached' });
   });
 
   await step('Báo lỗi: nối kho riêng tư, gửi kèm ảnh, hiện trong danh sách đã gửi', async () => {
     const token = 'github_pat_' + 'a'.repeat(40);
-    const openHistory = page.getByTitle('Mở lịch sử cuộc trò chuyện'); // chỉ có khi thanh bên đang thu lại
-    if (await openHistory.isVisible()) await openHistory.click();
-    await page.locator('.sb-bug').click();
+    await openSettings('Báo lỗi');
     const card = page.getByTestId('bug-card');
     await card.getByLabel('Mô tả vấn đề').fill('Nút gửi bị lệch khi thu nhỏ cửa sổ');
     await page.getByTestId('bug-files').setInputFiles({ name: 'lỗi.png', mimeType: 'image/png', buffer: await page.screenshot() });
     await card.getByAltText('lỗi.png').waitFor();
     await shot('bao-loi');
     await card.getByRole('button', { name: 'Gửi', exact: true }).click();
-    await card.getByText(/chưa gửi được/).waitFor(); // chưa nối kho thì nằm lại trên máy
+    await page.getByRole('alert').getByText(/chưa gửi được/).waitFor(); // chưa nối kho thì nằm lại trên máy
     const connect = page.getByTestId('bug-connect');
+    await connect.getByRole('button', { name: 'Nối kho góp ý, làm một lần' }).click();
     await connect.getByLabel('Mã truy cập GitHub').fill('sai-ma-truy-cap-hoan-toan');
-    await connect.getByRole('button').click();
+    await connect.getByRole('button', { name: 'Kiểm tra và lưu' }).click();
     await connect.getByText(/sai hoặc đã hết hạn/).waitFor();
     await connect.getByLabel('Mã truy cập GitHub').fill(token);
-    await connect.getByRole('button').click();
-    await page.getByTestId('bug-list').getByText('Đã gửi:').waitFor(); // tự gửi báo lỗi đang chờ
+    await connect.getByRole('button', { name: 'Kiểm tra và lưu' }).click();
+    await page.getByTestId('bug-list').getByText('Đã gửi', { exact: true }).waitFor(); // tự gửi báo lỗi đang chờ
     await shot('bao-loi-da-gui');
     assert.ok(!(await page.content()).includes(token));
     await page.keyboard.press('Escape');

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  PanelLeft,
-  Plus,
+  Menu,
+  SquarePen,
   Clock,
   Shield,
   Paperclip,
@@ -13,7 +13,6 @@ import {
   Minimize2,
   X,
   User,
-  Settings,
   Bot,
   MessageCircle,
   ListChecks,
@@ -33,10 +32,10 @@ import {
 } from 'lucide-react';
 import { api, buildMediaUrl, createAgentSocket } from './services/api';
 import { initGlassMotion } from './utils/glassMotion';
-import Lumi from './lumi/Lumi';
 import { LumiRing } from './lumi/LumiFly';
 import SendButton from './lumi/SendButton';
-import { LumiBackdrop, LumiDock, LumiHome, LumiModeMenu, LumiPlusMenu } from './lumi/LumiParts';
+import { LumiBackdrop, LumiDock, LumiHome, LumiModeMenu, LumiPlusMenu, LumiSuggest } from './lumi/LumiParts';
+import { holdHintDone, showHoldHint } from './lumi/holdHint.mjs';
 import Intro, { anotherIntro, nextIntro } from './lumi/Intro';
 import ProblemCard from './lumi/ProblemCard';
 import LogPanel from './lumi/LogPanel';
@@ -47,12 +46,13 @@ import { setLumiEyes, setLumiGaze, setLumiSaver } from './lumi/Lumi';
 import { AppLock, Veil, isVeilKey } from './lumi/Veil';
 import { lumiPortrait } from './lumi/portrait';
 import LanMeet from './lumi/LanMeet';
+import LumiAsk from './lumi/LumiAsk';
 import { LocalChips, TimerStrip } from './lumi/LocalParts';
 import CalmScreen from './lumi/CalmScreen';
 import { CHIME, NOISES } from './lumi/calm.mjs';
 import { NO_TIMERS, chipsFor, ringNote } from './lumi/timers.mjs';
 import { sound, soundOptions } from './lumi/sound';
-import SettingsModal from './components/SettingsModal';
+import Settings from './lumi/settings/Settings';
 import LumiMiniBar from './lumi/LumiMiniBar';
 import ChatSidebar, { ago } from './components/ChatSidebar';
 import AtMentionMenu from './components/AtMentionMenu';
@@ -84,7 +84,7 @@ function formatDuration(sec) {
   return `${m}m ${r}s`;
 }
 
-const LUMI_HINT = 'Hỏi hoặc giao việc PC...';
+const LUMI_HINT = 'Hỏi hoặc giao việc';
 const CALM = { clock: 'Đồng hồ toàn màn hình', breathe: 'Thở thư giãn', workout: 'Bài tập theo hiệp', stretch: 'Giãn cổ và vai', devices: 'Thử camera và micro' };
 
 /** Câu chào kế tiếp, luôn khác câu đang hiện: mỗi khung giờ có 7 hoặc 8 câu nên bước 1 đến 6 không quay về chỗ cũ. */
@@ -145,6 +145,8 @@ export default function App() {
   const [lensPrompt, setLensPrompt] = useState('');
   const [capturingScreen, setCapturingScreen] = useState(false);
   const [lumiFlash, setLumiFlash] = useState(null);
+  const [composerFocus, setComposerFocus] = useState(false);
+  const [holdHint, setHoldHint] = useState(showHoldHint);
   const [intro, setIntro] = useState(null);
   const [touring, setTouring] = useState(false);
   const [themeMediaUrls, setThemeMediaUrls] = useState({});
@@ -437,9 +439,9 @@ export default function App() {
           notify(runSid, 'Lumi đang chờ bạn', evt.guard.title);
           if (!here && !pillModeRef.current) showToast(`“${titleOf(runSid)}”: ${evt.guard.title}.`);
         } else if (evt.type === 'approval_required') {
-          sound.sfx('ask');
-          notify(runSid, 'Lumi cần bạn duyệt', evt.description || evt.request?.description || '');
-          if (!here && !pillModeRef.current) showToast(`“${titleOf(runSid)}” đang chờ bạn duyệt.`);
+          sound.sfx(evt.others ? 'curious' : 'ask');
+          notify(runSid, evt.others ? 'Lumi hỏi lại cho chắc' : 'Lumi cần bạn duyệt', evt.description || evt.request?.description || '');
+          if (!here && !pillModeRef.current) showToast(`“${titleOf(runSid)}” ${evt.others ? 'đang hỏi lại bạn' : 'đang chờ bạn duyệt'}.`);
         } else if (evt.type === 'quota_paused') {
           if (!before.problem?.retrying) sound.sfx('pause');
           if (!evt.problem) showToast(evt.message || 'Hết quota API — hãy đổi key trong Cài đặt.');
@@ -1454,6 +1456,11 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e) => {
+      if (e.ctrlKey && e.key === ',') {
+        e.preventDefault();
+        setSettingsOpen(true);
+        return;
+      }
       if (!isVeilKey(e)) return;
       e.preventDefault();
       setVeiled((v) => !v);
@@ -1590,7 +1597,7 @@ export default function App() {
       : lumiFlash || (isRunning && activeRunMode === 'agent' ? (run.remaining === null ? 'infinite' : 'agent_timer') : isRunning ? 'think' : null);
   useEffect(() => {
     window.glassElectron?.setTrayState?.({
-      text: run.guard ? run.guard.title : pendingApproval ? 'Lumi đang xin duyệt' : agentStatus === 'paused_user' ? 'Lumi đang tạm dừng' : isRunning ? 'Lumi đang xử lý' : 'Lumi đang rảnh',
+      text: run.guard ? run.guard.title : pendingApproval ? (pendingApproval.others ? 'Lumi đang hỏi lại' : 'Lumi đang xin duyệt') : agentStatus === 'paused_user' ? 'Lumi đang tạm dừng' : isRunning ? 'Lumi đang xử lý' : 'Lumi đang rảnh',
       running: isRunning,
       paused: agentStatus === 'paused_user',
       canPause: agentStatus === 'running' && activeRunMode === 'agent',
@@ -1631,6 +1638,12 @@ export default function App() {
     sound.sfx('glass_slide');
   }
 
+  function replayTour() {
+    setSettingsOpen(false);
+    handleNewChat();
+    setTouring(true);
+  }
+
   /** Tiếng tạm biệt dài gần nửa giây nên cửa sổ đợi một nhịp rồi mới đóng. */
   function closeApp() {
     if (!glassSound) { window.glassElectron?.close?.(); return; }
@@ -1660,6 +1673,24 @@ export default function App() {
 
   const agentRunning = isRunning && activeRunMode === 'agent';
   const showProblem = problem && !pendingApproval;
+  // Nền trơn đúng màu chữ thì câu trả lời không cần khung.
+  const onPlain = lumi.look !== 'liquid' && lumi.wallpaper.id === (lumi.lightInk ? 'white' : 'black');
+  const windowButtons = (
+    <>
+      <button className="win-btn" onClick={() => window.glassElectron?.minimize?.()} title="Thu nhỏ"><Minus size={14} /></button>
+      <button className="win-btn" onClick={() => window.glassElectron?.maximize?.()} title="Phóng to"><Maximize2 size={12} /></button>
+      <button className="win-btn close" onClick={() => closeApp()} title="Đóng"><X size={14} /></button>
+    </>
+  );
+  const linkedText = `Đang nối ${phones.map((p) => p.device_name).join(', ')}`;
+  function fillPrompt(text) {
+    setPrompt(text);
+    requestAnimationFrame(() => {
+      const el = composerRef.current;
+      el?.focus();
+      el?.setSelectionRange(text.length, text.length);
+    });
+  }
   const lumiModes = [
     { id: 'chat', label: 'Chat', hint: 'Trò chuyện, tìm kiếm, đọc tệp', icon: MessageCircle },
     { id: 'image_gen', label: 'Tạo ảnh', hint: 'Vẽ ảnh từ mô tả', icon: ImageIcon },
@@ -1671,34 +1702,32 @@ export default function App() {
   ];
   const keyRolesOn = Boolean(config?.settings?.key_roles_enabled);
   const canvasMode = chatMode === 'web_builder' || chatMode === 'code_studio'; // hiệu ứng ở trên đã chặn chế độ chưa được mở
-  const lumiPlusGroups = [
-    chatMode === 'chat' ? [
+  const lumiPlusItems = [
+    { label: 'Đính kèm', icon: Paperclip, onClick: () => fileInputRef.current?.click(), title: 'Đính kèm tệp' },
+    { label: 'Thư mục', icon: FolderOpen, value: selectedFolder?.name || '', onClick: handlePickFolder, title: 'Chọn thư mục tài liệu (Local Folder Agent)' },
+    { label: 'Màn hình phía sau', icon: ScanEye, onClick: handleOpenLens, title: 'Glass Lens — Nhìn màn hình phía sau (Ctrl+Shift+G)' },
+    ...(chatMode === 'chat' ? [
       { label: 'Tìm kiếm', icon: Globe, toggle: true, active: chatSearch, onClick: () => setChatSearch((v) => !v), title: 'Tìm kiếm sâu thông tin mới nhất trên web' },
       { label: 'Suy nghĩ', icon: Brain, toggle: true, active: chatThinking, onClick: () => { if (!chatThinking) sound.sfx('ambient_zen_bg'); setChatThinking(!chatThinking); }, title: 'Suy nghĩ chuyên sâu từng bước trước khi trả lời' },
-    ] : chatMode === 'agent' ? [
-      { label: 'Giới hạn thời gian', icon: Clock, stay: true, value: TIME_PRESETS[timePresetIdx].label, onClick: handleCycleTime, title: 'Đổi giới hạn thời gian' },
-      { label: 'Cách duyệt', icon: Shield, stay: true, value: isFullAuto ? 'Tự động' : 'Xin duyệt', onClick: handleToggleAutonomy, title: 'Chuyển chế độ Tự động / Xin duyệt' },
     ] : chatMode === 'image_gen' ? [
       { label: 'Ảnh mẫu', icon: ImageIcon, value: refImages.length ? `${refImages.length}/4` : '', onClick: () => refInputRef.current?.click(), title: 'Tải ảnh tham chiếu (tối đa 4 ảnh, hỗ trợ dán Ctrl+V)' },
-      { label: 'Tỉ lệ khung hình', icon: Sparkles, stay: true, value: imageAspect, onClick: handleCycleAspect, title: 'Đổi tỉ lệ khung hình ảnh tạo' },
       { label: 'Thư viện ảnh', icon: Images, value: galleryImages.length || '', onClick: handleToggleGallery, title: 'Mở thư viện ảnh đã tạo (generated_images)' },
     ] : canvasMode ? [
       { label: activeArtifact ? 'Ẩn Canvas' : 'Mở Canvas', icon: Code2, onClick: handleToggleCanvas, title: 'Mở / Đóng khung xem trước và chạy mã Canvas' },
-    ] : [],
-    [
-      { label: 'Đính kèm tệp', icon: Paperclip, onClick: () => fileInputRef.current?.click(), title: 'Đính kèm tệp' },
-      { label: 'Chọn thư mục', icon: FolderOpen, value: selectedFolder?.name || '', onClick: handlePickFolder, title: 'Chọn thư mục tài liệu (Local Folder Agent)' },
-      { label: 'Hỏi về màn hình phía sau', icon: ScanEye, onClick: handleOpenLens, title: 'Glass Lens — Nhìn màn hình phía sau (Ctrl+Shift+G)' },
-    ],
-    [
+    ] : []),
+  ];
+  const lumiPlusOptions = [
+    ...(chatMode === 'agent' ? [
+      { label: 'Giới hạn thời gian', icon: Clock, stay: true, value: TIME_PRESETS[timePresetIdx].label, onClick: handleCycleTime, title: 'Đổi giới hạn thời gian' },
+      { label: 'Cách duyệt', icon: Shield, stay: true, value: isFullAuto ? 'Tự động' : 'Xin duyệt', onClick: handleToggleAutonomy, title: 'Chuyển chế độ Tự động / Xin duyệt' },
+    ] : chatMode === 'image_gen' ? [
+      { label: 'Tỉ lệ khung hình', icon: Sparkles, stay: true, value: imageAspect, onClick: handleCycleAspect, title: 'Đổi tỉ lệ khung hình ảnh tạo' },
+    ] : []),
       { label: 'Model', icon: Sparkles, value: activeModelName, onClick: () => openSettingsTab('roles'), title: 'Chọn model cho từng việc' },
       { label: 'Key API', icon: KeyRound, active: keyRolesOn, value: keyRolesOn ? 'Đang bật' : 'Đang tắt', testId: 'key-mode-chip', onClick: () => openSettingsTab('keyroles'), title: 'Chế độ Key API: 1 key Điều phối, các key khác là Sub-Agent' },
       { label: 'Hạn mức', icon: Clock, onClick: () => openSettingsTab('usage'), title: 'Xem hạn mức đã dùng' },
-    ],
-    [
       { label: 'Ghim luôn nổi trên cùng', icon: Pin, toggle: true, active: glassAlwaysOnTop, onClick: handleTogglePinTop, title: 'Ghim cửa sổ nổi trên cùng' },
       { label: 'Thu gọn thành Mini-Bar', icon: Minimize2, onClick: handleMinimizeToPill, title: 'Thu gọn thành thanh Mini-Bar nổi' },
-    ],
   ];
   // Lựa chọn khác mặc định hiện ngay phía trên ô nhập, vì nút + che chúng đi.
   const lumiActive = [
@@ -1805,7 +1834,7 @@ export default function App() {
       onSend={handleSend}
       onState={(state) => {
         setVoiceState(state);
-        if (state === 'listening') sound.sfx('voice');
+        if (state === 'listening') { sound.sfx('voice'); holdHintDone(); setHoldHint(false); }
         else if (state === 'writing') sound.sfx('voice_stop');
       }}
       onText={(text) => {
@@ -1817,14 +1846,13 @@ export default function App() {
   );
 
   return (
-    <div className={`stage theme-pack-lumi lumi-${lumi.look} ${lumi.lightInk ? 'lumi-ink-dark' : 'lumi-ink-light'} ${lumi.wallpaper.light ? 'lumi-wp-light' : 'lumi-wp-dark'} ${glassPrismaticRim ? 'prismatic-on' : ''} ${pillTransition === 'to-pill' ? 'stage-to-pill' : ''} ${pillTransition === 'stage-enter' ? 'stage-from-pill' : ''}`}>
+    <div className={`stage theme-pack-lumi lumi-${lumi.look} ${lumi.lightInk ? 'lumi-ink-dark' : 'lumi-ink-light'} ${lumi.wallpaper.light ? 'lumi-wp-light' : 'lumi-wp-dark'} ${onPlain ? 'lumi-plain' : ''} ${glassPrismaticRim ? 'prismatic-on' : ''} ${pillTransition === 'to-pill' ? 'stage-to-pill' : ''} ${pillTransition === 'stage-enter' ? 'stage-from-pill' : ''}`}>
       <LumiBackdrop wallpaper={lumi.wallpaper} mediaUrls={themeMediaUrls} />
 
       <div className="frame">
         <ChatSidebar
           sidebarOpen={sidebarOpen}
           onClose={() => setSidebarOpen(false)}
-          onNewChat={handleNewChat}
           sessions={trash ? sessions.filter((s) => s.id !== trash.id) : sessions}
           activeSessionId={activeSessionId}
           onSelectSession={openSession}
@@ -1832,27 +1860,24 @@ export default function App() {
           onDeleteSession={handleDeleteSession}
           onTogglePinSession={handleTogglePinSession}
           onRenameSession={handleRenameSession}
-          onReportBug={() => { setSettingsTab('bugs'); setSettingsOpen(true); }}
+          onOpenSettings={() => openSettingsTab('keys')}
         />
 
         <div className="main-pane">
           <header className="nav lumi-nav drag-region">
             <div className="lumi-nav-side no-drag">
               {!sidebarOpen && (
-                <button className="sb-icon-btn" onClick={() => { sound.sfx('glass_slide'); setSidebarOpen(true); }} title="Mở lịch sử cuộc trò chuyện">
-                  <PanelLeft size={16} />
+                <button className="sb-icon-btn" onClick={() => { sound.sfx('glass_slide'); setSidebarOpen(true); }} title="Mở lịch sử cuộc trò chuyện" data-testid="lumi-menu">
+                  <Menu size={18} />
                 </button>
               )}
-              {hasMessages && <Lumi size={28} light={lumi.lightInk} mood={lumiMood} className="lumi-pop-in" />}
               <LumiModeMenu modes={lumiModes} current={chatMode} onPick={(id) => { sound.sfx('blink'); setChatMode(id); }} />
+              {phones.length > 0 && <span className="lumi-linked" role="img" aria-label={linkedText} title={linkedText} />}
             </div>
             <div className="lumi-nav-side no-drag">
-              <button className="sb-icon-btn" onClick={handleNewChat} title="Cuộc trò chuyện mới"><Plus size={18} /></button>
-              <button className="sb-icon-btn" onClick={() => openSettingsTab('keys')} aria-label="Cài đặt" title="Cài đặt"><Settings size={16} /></button>
-              <span className="lumi-nav-sep" />
-              <button className="win-btn" onClick={() => window.glassElectron?.minimize?.()} title="Thu nhỏ"><Minus size={14} /></button>
-              <button className="win-btn" onClick={() => window.glassElectron?.maximize?.()} title="Phóng to"><Maximize2 size={12} /></button>
-              <button className="win-btn close" onClick={() => closeApp()} title="Đóng"><X size={14} /></button>
+              <button className="sb-icon-btn" onClick={handleNewChat} title="Cuộc trò chuyện mới"><SquarePen size={17} /></button>
+              <span className="lumi-nav-gap" />
+              {windowButtons}
             </div>
           </header>
 
@@ -1860,7 +1885,7 @@ export default function App() {
             <LumiDock
               mood={lumiMood}
               light={lumi.lightInk}
-              label={pendingApproval ? 'Lumi đang xin duyệt' : run.guard ? run.guard.title : agentStatus === 'paused_user' ? 'Lumi đang tạm dừng' : agentStatus === 'paused_quota' ? 'Đang chờ nguồn AI' : 'Lumi đang xử lý'}
+              label={pendingApproval ? (pendingApproval.others ? 'Lumi đang hỏi lại' : 'Lumi đang xin duyệt') : run.guard ? run.guard.title : agentStatus === 'paused_user' ? 'Lumi đang tạm dừng' : agentStatus === 'paused_quota' ? 'Đang chờ nguồn AI' : 'Lumi đang xử lý'}
               detail={run.guard ? run.guard.body : statusText}
               held={Boolean(run.guard)}
               time={clockText(run.remaining)}
@@ -1881,21 +1906,10 @@ export default function App() {
                 name={config?.settings?.user_name}
                 slot={slot}
                 seed={greetSeed}
-                mode={chatMode}
                 light={lumi.wallpaper.light}
                 mood={lumiMood}
                 onPoke={flashLumi}
-                onSuggest={(text) => {
-                  setPrompt(text);
-                  requestAnimationFrame(() => {
-                    const el = composerRef.current;
-                    el?.focus();
-                    el?.setSelectionRange(text.length, text.length);
-                  });
-                }}
-              >
-                {(chatMode === 'agent' || chatMode === 'chat') && <LocalChips chips={chipsFor(localChips, slot, phones.length > 0, copiedChips)} onRun={runChip} />}
-              </LumiHome>
+              />
             )}
 
             <div className="chat-stage">
@@ -2041,26 +2055,7 @@ export default function App() {
                     );
                   })}
 
-                  {pendingApproval && (
-                    <div className="approval-bar">
-                      <div style={{ fontWeight: 600 }}>
-                        Xin duyệt bước {pendingApproval.step}: {pendingApproval.description}
-                      </div>
-                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                        <button className="mini-btn peach" onClick={() => handleApprovalDecision('allow_once')}>
-                          Cho phép lần này
-                        </button>
-                        {pendingApproval.can_always !== false && (
-                          <button className="mini-btn" onClick={() => handleApprovalDecision('allow_always')}>
-                            Luôn luôn cho phép
-                          </button>
-                        )}
-                        <button className="mini-btn danger" onClick={() => handleApprovalDecision('deny')}>
-                          Không cho phép
-                        </button>
-                      </div>
-                    </div>
-                  )}
+                  {pendingApproval && <LumiAsk approval={pendingApproval} onDecide={handleApprovalDecision} />}
 
                   {showProblem && (
                     <ProblemCard
@@ -2121,10 +2116,12 @@ export default function App() {
                   {attached}
                 </div>
               )}
-              <div className="lumi-hold">
-                <span>Nhấn giữ ↑ để nói · Hoặc giữ Ctrl + phím cách</span>
-                {phones.length > 0 && <span title={`Đang nối ${phones.map((p) => p.device_name).join(', ')}`}>{phones[0].latency_ms ? `LAN ${phones[0].latency_ms} ms` : 'LAN'}</span>}
-              </div>
+              {composerFocus && !hasMessages && !prompt && (
+                <LumiSuggest mode={chatMode} onSuggest={fillPrompt}>
+                  {(chatMode === 'agent' || chatMode === 'chat') && <LocalChips chips={chipsFor(localChips, slot, phones.length > 0, copiedChips)} onRun={runChip} />}
+                </LumiSuggest>
+              )}
+              {holdHint && !hasMessages && !composerFocus && <div className="lumi-hold">Giữ ↑ hoặc Ctrl + phím cách để nói</div>}
               <div
                 className={`card no-drag ${chatMode === 'chat' ? 'mode-chat' : 'mode-agent'} ${dragOverCard ? 'is-drag-over' : ''}`}
                 onPointerMove={handleComposerMove}
@@ -2148,7 +2145,7 @@ export default function App() {
                   onHover={setAtIndex}
                   onSelect={handleSelectAtItem}
                 />
-                <LumiPlusMenu groups={lumiPlusGroups} />
+                <LumiPlusMenu items={lumiPlusItems} options={lumiPlusOptions} optionsLabel={chatMode === 'agent' ? 'Tùy chọn Agent' : 'Tùy chọn'} />
                 {attachInput}
                 {refImageInput}
                 <textarea
@@ -2156,6 +2153,8 @@ export default function App() {
                   className="ph-input"
                   placeholder={voiceState === 'listening' ? 'Đang nghe, nói xong thì thả nút...' : voiceState === 'writing' ? 'Đang chép lời nói...' : LUMI_HINT}
                   value={prompt}
+                  onFocus={() => setComposerFocus(true)}
+                  onBlur={() => setComposerFocus(false)}
                   onChange={(e) => handlePromptChange(e.target.value, e.target.selectionStart)}
                   onPaste={(e) => {
                     if (chatMode !== 'image_gen') return;
@@ -2214,19 +2213,18 @@ export default function App() {
         </div>
       </div>
 
-      <SettingsModal
-        open={settingsOpen}
-        initialTab={settingsTab}
-        config={config}
-        onClose={() => { setSettingsOpen(false); setBrowseSounds(false); }}
-        browseSounds={browseSounds}
-        onConfigChange={setConfig}
-        onMinimizeToPill={() => togglePillMode(true)}
-        onRunPlaybook={handleRunPlaybook}
-        logSessions={settingsOpen ? sessions.filter((s) => sessionMode(s) === 'agent' || (s.messages || []).some((m) => m.local)).map((s) => ({ id: s.id, title: s.title, when: ago(s.updated_at) })) : []}
-        onOpenLog={(id) => { setSettingsOpen(false); openSession(id); openLog(id); }}
-        onReplayTour={() => { setSettingsOpen(false); handleNewChat(); setTouring(true); }}
-      />
+      {settingsOpen && config && (
+        <Settings
+          initialTab={settingsTab} browseSounds={browseSounds} config={config} linked={phones.length > 0} windowButtons={windowButtons}
+          onClose={() => { setSettingsOpen(false); setBrowseSounds(false); }}
+          onConfigChange={setConfig}
+          onMinimizeToPill={() => togglePillMode(true)}
+          onRunPlaybook={handleRunPlaybook}
+          onReplayTour={replayTour}
+          logSessions={sessions.filter((s) => sessionMode(s) === 'agent' || (s.messages || []).some((m) => m.local)).map((s) => ({ id: s.id, title: s.title, when: ago(s.updated_at) }))}
+          onOpenLog={(id) => { setSettingsOpen(false); openSession(id); openLog(id); }}
+        />
+      )}
 
       {log && !pillMode && (
         <LogPanel

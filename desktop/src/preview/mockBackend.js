@@ -93,6 +93,11 @@ const db = {
       updated_at: nowSec() - 4000,
     },
   ],
+  habits: [
+    { said: 'tat wifi', to: '05', op: 'off', say: '', count: 6, last: 3, name: 'Tắt Wi-Fi' },
+    { said: 'hẹn giờ', to: '41', op: '', say: 'hẹn giờ 10 phút', count: 3, last: 2, name: 'Hẹn giờ 10 phút' },
+    { said: 'khóa máy tính', to: 'always_ai', op: '', say: '', count: 1, last: 1, name: 'Hỏi AI' },
+  ],
   memories: [
     { id: 'm1', category: 'preference', content: 'Quýt thích câu trả lời ngắn, có gạch đầu dòng.', created_at: nowSec() - 9000 },
   ],
@@ -250,6 +255,11 @@ const routes = [
     db.playbooks = db.playbooks.filter((p) => p.id !== m[1]);
     return { ok: true };
   }],
+  ['GET', /^\/api\/bug-report$/, () => ({ connected: true, repo: 'glassagent-gop-y', default_repo: 'glassagent-gop-y', waiting: [], sent: [] })],
+  ['GET', /^\/api\/habits$/, () => ({ habits: db.habits })],
+  ['DELETE', /^\/api\/habits$/, () => { db.habits = []; return { habits: [] }; }],
+  ['POST', /^\/api\/habits\/forget$/, (_m, body) => { db.habits = db.habits.filter((h) => h.said !== body.said); return { habits: db.habits }; }],
+  ['POST', /^\/api\/habits\/restore$/, (_m, body) => { db.habits = [...db.habits, body].sort((a, b) => b.last - a.last); return { habits: db.habits }; }],
   ['GET', /^\/api\/memories$/, () => ({ ok: true, memories: db.memories })],
   ['POST', /^\/api\/memories$/, (_m, body) => {
     const mem = { id: uid(), created_at: nowSec(), ...body };
@@ -573,7 +583,14 @@ const agentKind = {
         await this.pauseFor(problem);
         if (!alive()) return;
       }
-      if (mode === 'chat') await this.chat(sid, prompt, data, alive);
+      if (low.includes('#hoi')) {
+        this.status = 'waiting_approval';
+        this.emit({ type: 'approval_required', step: 1, action: { type: 'local' }, description: 'Ý bạn là đặt báo thức 07:00 sáng mai phải không?', can_always: false, others: ['đặt báo thức 19:00 hôm nay', 'nhắc việc lúc 07:00 sáng mai'] });
+        const decision = await new Promise((r) => (this.approvalResolver = r));
+        if (!alive()) return;
+        this.status = 'running';
+        pushMsg(sid, { role: 'assistant', agent: 'local', agentName: 'Lumi', content: decision === 'deny' ? 'Đã hủy, chưa làm gì cả.' : 'Đã đặt báo thức.', ts: Date.now() });
+      } else if (mode === 'chat') await this.chat(sid, prompt, data, alive);
       else if (mode === 'image_gen') await this.image(sid, prompt, alive);
       else if (mode === 'web_builder' || mode === 'code_studio') await this.code(sid, prompt, mode, alive);
       else await this.computerUse(sid, prompt, data, alive);
@@ -594,11 +611,11 @@ const agentKind = {
   problem(name) {
     const gemini = { provider: 'gemini', label: 'Gemini', retry_at: null, auto_retry_at: null, backup: null };
     return {
-      quota: { ...gemini, kind: 'quota', code: 'HTTP 429', title: 'Gemini đã hết lượt dùng', body: 'Lumi đã giữ nguyên cuộc trò chuyện. Bạn có thể đổi sang nguồn khác hoặc thêm một key mới.', retry_at: Date.now() + 8048000, backup: { provider: 'groq', label: 'Groq', model: 'openai/gpt-oss-120b' } },
-      key: { ...gemini, kind: 'auth', code: 'HTTP 401', title: 'Key Gemini không dùng được', body: 'Key có thể đã hết hạn, bị thu hồi hoặc dán thiếu ký tự. Dán key mới vào ô bên dưới rồi kiểm tra.' },
-      mang: { ...gemini, kind: 'network', code: 'Không có kết nối', title: 'Mất kết nối tới máy chủ AI', body: 'Lumi giữ nguyên việc đang làm và tự thử lại. Bạn nên kiểm tra Wi-Fi hoặc mạng dây.', auto_retry_at: Date.now() + 5000 },
-      ban: { ...gemini, kind: 'busy', code: 'HTTP 503', title: 'Gemini đang quá tải', body: 'Máy chủ của hãng đang bận, thường chỉ vài phút là hết. Tin nhắn của bạn vẫn còn trong ô nhập.' },
-      nokey: { ...gemini, provider: '', label: 'Nguồn AI', kind: 'no_key', code: '', title: 'Chưa có key AI nào đang bật', body: 'Dán một key vào ô bên dưới để bắt đầu. Groq và Gemini có gói miễn phí.' },
+      quota: { ...gemini, kind: 'quota', code: 'HTTP 429', title: 'Gemini đã hết lượt dùng', body: 'Đổi sang nguồn khác hoặc thêm key mới là chạy tiếp.', retry_at: Date.now() + 8048000, backup: { provider: 'groq', label: 'Groq', model: 'openai/gpt-oss-120b' } },
+      key: { ...gemini, kind: 'auth', code: 'HTTP 401', title: 'Key Gemini không dùng được', body: 'Key đã hết hạn, bị thu hồi hoặc dán thiếu ký tự.' },
+      mang: { ...gemini, kind: 'network', code: 'Không có kết nối', title: 'Mất kết nối tới máy chủ AI', body: 'Lumi đang tự thử lại. Bạn kiểm tra mạng nhé.', auto_retry_at: Date.now() + 5000 },
+      ban: { ...gemini, kind: 'busy', code: 'HTTP 503', title: 'Gemini đang quá tải', body: 'Thường vài phút là hết.' },
+      nokey: { ...gemini, provider: '', label: 'Nguồn AI', kind: 'no_key', code: '', title: 'Chưa có key AI nào đang bật', body: 'Groq và Gemini có gói miễn phí.' },
     }[name];
   },
   async pauseFor(problem) {

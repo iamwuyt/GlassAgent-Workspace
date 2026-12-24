@@ -1,6 +1,6 @@
 """Chế độ Key API: 1 key làm Điều phối, các key còn lại làm Sub-Agent (chỉ gọi khi cần).
 
-Bật trong Cài đặt → Chế độ Key API.
+Bật trong Cài đặt, API Key, Chế độ Key API.
 - Key Điều phối xử lý mọi việc thường ngày ở mọi chế độ (Trò chuyện, Tìm kiếm, Suy nghĩ, Code,
   Tạo ảnh, đọc ảnh/video, Agent).
 - Key Sub-Agent chỉ được gọi khi cần: khi Agent chia việc thành nhánh song song (mỗi nhánh 1 key

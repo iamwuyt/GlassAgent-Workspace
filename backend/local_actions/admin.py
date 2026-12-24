@@ -180,7 +180,7 @@ def self_check(_m: Match, ctx: Context) -> str:
     if bridge and bridge.running:
         found = lan_doctor.check(bridge.port, bridge.pairing()["host"])
         blocked = found.get("firewall") == "blocked"
-        lan = (not blocked, f"Cổng LAN {bridge.port}: " + ("Tường lửa đang chặn, vào mục Kết nối bấm Mở cổng" if blocked else f"đang mở, {len(bridge.clients)} máy đang nối"))
+        lan = (not blocked, f"Cổng LAN {bridge.port}: " + ("Tường lửa đang chặn, vào Cài đặt, Thiết bị bấm Mở cổng" if blocked else f"đang mở, {len(bridge.clients)} máy đang nối"))
     else:
         lan = (False, "Nối điện thoại: đang tắt")
     rows = [

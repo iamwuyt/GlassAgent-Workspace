@@ -11,14 +11,14 @@ import tempfile
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
+from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional, Set
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 import mimetypes
 import urllib.request
 from fastapi.responses import FileResponse, JSONResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from agent_engine import AgentEngine
 from run_pool import RunPool
@@ -312,6 +312,7 @@ class SettingsBody(BaseModel):
     smart_stop_network: Optional[bool] = None
     smart_stop_captcha: Optional[bool] = None
     orange_ask: Optional[bool] = None
+    local_confirm: Optional[Literal["auto", "always", "off"]] = None
     smart_stop_target: Optional[bool] = None
     smart_stop_mouse: Optional[bool] = None
     computer_use_priority: Optional[str] = None
@@ -891,6 +892,45 @@ async def list_local_actions() -> Dict[str, Any]:
     return {"actions": local_registry.catalog(), "chips": local_registry.RULES["chips"][local_registry.PLATFORM]}
 
 
+class HabitBody(BaseModel):
+    said: str = Field(min_length=1, max_length=2000)
+    to: str = ""
+    op: str = ""
+    say: str = ""
+    count: int = 1
+    last: float = 0.0
+
+
+def _habits() -> Dict[str, Any]:
+    return {"habits": local_runner.habits.rows()}
+
+
+@app.get("/api/habits")
+async def list_habits() -> Dict[str, Any]:
+    """Thói quen câu lệnh Lumi đã học, chỉ nằm trong máy này."""
+    return _habits()
+
+
+@app.delete("/api/habits")
+async def clear_habits() -> Dict[str, Any]:
+    local_runner.habits.clear()
+    return _habits()
+
+
+@app.post("/api/habits/forget")
+async def forget_habit(body: HabitBody) -> Dict[str, Any]:
+    local_runner.habits.forget(body.said)
+    return _habits()
+
+
+@app.post("/api/habits/restore")
+async def restore_habit(body: HabitBody) -> Dict[str, Any]:
+    """Hoàn tác một lần xóa: nhận lại nguyên dòng vừa xóa."""
+    if not local_runner.habits.restore(body.model_dump()):
+        raise HTTPException(status_code=400, detail="Không trả lại được thói quen này.")
+    return _habits()
+
+
 @app.post("/api/unlock")
 async def unlock_app() -> Dict[str, Any]:
     """Mở màn khóa của app. Máy đã gỡ Windows Hello thì cho qua, vì muốn gỡ cũng phải có mật khẩu Windows."""
@@ -1182,7 +1222,7 @@ async def stop_agent(session_id: Optional[str] = None) -> Dict[str, Any]:
 
 @app.post("/api/agent/approval")
 async def approve_action(body: ApprovalBody) -> Dict[str, Any]:
-    if body.decision not in ("allow_once", "allow_always", "deny"):
+    if body.decision not in ("allow_once", "allow_always", "deny", "ai", "other_1", "other_2"):
         raise HTTPException(status_code=400, detail="Decision không hợp lệ.")
     engine.resolve_approval(body.decision, body.session_id)
     return {"ok": True}
@@ -1194,15 +1234,15 @@ async def resume_agent(session_id: Optional[str] = None) -> Dict[str, Any]:
     return {"ok": True, "state": engine.get_state()}
 
 
-async def _start_agent_from_mobile(prompt: str, on_status: Optional[StatusFn] = None) -> Dict[str, Any]:
-    """Lệnh giọng nói từ điện thoại -> chạy Agent trên PC trong một phiên mới."""
+async def _start_agent_from_mobile(prompt: str, on_status: Optional[StatusFn] = None, sure: bool = False) -> Dict[str, Any]:
+    """Lệnh giọng nói từ điện thoại -> chạy Agent trên PC trong một phiên mới. `sure`: điện thoại đã hỏi lại người dùng rồi."""
     if engine.busy_reason(None) and not engine.local_match(prompt):
         return {"ok": False, "reason": "Agent trên PC đang bận"}
     session = store.create_session("Lệnh giọng nói từ điện thoại")
     emit = _report_run(session["id"], on_status) if on_status else broadcast
     if on_status:
         await on_status("running", "")
-    if not await engine.start_run(session_id=session["id"], user_prompt=prompt, emit=emit):
+    if not await engine.start_run(session_id=session["id"], user_prompt=prompt, emit=emit, sure=sure, near=False):
         return {"ok": False, "reason": "Agent trên PC đang bận"}
     return {"ok": True, "session_id": session["id"]}
 

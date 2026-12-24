@@ -88,7 +88,7 @@ class _ThinkStreamFilter:
         return rest
 
 
-# --- Mức suy nghĩ của AI (Cài đặt → Chế độ AI): Nhanh = low, Xem kĩ = medium, Cẩn trọng = high ---
+# --- Mức suy nghĩ của AI (Cài đặt, Model, Cách trả lời): Nhanh = low, Xem kĩ = medium, Cẩn trọng = high ---
 PROFILE_TO_EFFORT = {"fast": "low", "thorough": "medium", "careful": "high"}
 _effort_var: contextvars.ContextVar[str] = contextvars.ContextVar("glass_ai_effort", default="medium")
 
@@ -1462,7 +1462,7 @@ class MultiProviderLLM:
         has_any_key = bool(attempts)
         if not has_any_key:
             raise NoApiKeyError(
-                f"Chưa có API key đang bật cho {primary_provider.upper()}. Vui lòng mở Cài đặt → API Keys để thêm hoặc bật key."
+                f"Chưa có API key đang bật cho {primary_provider.upper()}. Vui lòng mở Cài đặt, API Key để thêm hoặc bật key."
             )
 
         # --- streaming bookkeeping: hide <think> blocks and let the UI clear text of a failed attempt
@@ -1673,7 +1673,7 @@ class MultiProviderLLM:
             keys = key_roles.ordered_provider_keys(self.store.config, provider) or self.store.get_active_keys(provider)
             if not keys:
                 raise NoApiKeyError(
-                    f"Chưa có API key nào cho provider '{provider}' (vai trò AI Tạo ảnh). Hãy mở Cài đặt, mục Model AI, API Key và Model, để thêm key, hoặc chọn Pollinations AI / AI Horde (Miễn phí · Không cần Key)."
+                    f"Chưa có API key nào cho provider '{provider}' (vai trò AI Tạo ảnh). Hãy mở Cài đặt, API Key để thêm key, hoặc chọn Pollinations AI / AI Horde (Miễn phí · Không cần Key)."
                 )
 
         refs = reference_images or []
@@ -1976,9 +1976,9 @@ class MultiProviderLLM:
                                 if not gem_ok:
                                     err_txt = str(poll_exc)
                                     if "402" in err_txt or "FREE_LIMIT" in err_txt or "429" in err_txt:
-                                        raise RuntimeError("Pollinations miễn phí đang giới hạn 1 ảnh mỗi 45 giây và AI Horde đang bận. Bạn hãy đợi khoảng 30-45 giây rồi thử lại, hoặc chọn Gemini/OpenAI/Cloudflare trong Cài đặt → Chia vai Model → AI Tạo ảnh.")
+                                        raise RuntimeError("Pollinations miễn phí đang giới hạn 1 ảnh mỗi 45 giây và AI Horde đang bận. Bạn hãy đợi khoảng 30-45 giây rồi thử lại, hoặc chọn Gemini/OpenAI/Cloudflare trong Cài đặt, Model, Tạo ảnh.")
                                     if "503" in err_txt or "SERVICE_UNAVAILABLE" in err_txt:
-                                        raise RuntimeError("Máy chủ Pollinations miễn phí đang quá tải tạm thời và AI Horde đang bận. Bạn hãy thử lại sau 10-20 giây hoặc đổi sang Gemini/OpenAI/Cloudflare trong Cài đặt → Chia vai Model.")
+                                        raise RuntimeError("Máy chủ Pollinations miễn phí đang quá tải tạm thời và AI Horde đang bận. Bạn hãy thử lại sau 10-20 giây hoặc đổi sang Gemini/OpenAI/Cloudflare trong Cài đặt, Model.")
                                     raise RuntimeError(f"Tạo ảnh thất bại tạm thời ({err_txt[:120]}). Bạn hãy thử lại sau ít giây.")
 
                     elif provider == "aihorde":
@@ -2052,7 +2052,7 @@ class MultiProviderLLM:
 
                     else:
                         raise RuntimeError(
-                            f"Provider '{provider}' chưa hỗ trợ tạo ảnh trực tiếp. Hãy chọn Pollinations AI, AI Horde (Miễn phí không cần Key) hoặc Gemini, OpenAI, OpenRouter, Cloudflare trong Cài đặt → Chia vai Model → AI Tạo ảnh."
+                            f"Provider '{provider}' chưa hỗ trợ tạo ảnh trực tiếp. Hãy chọn Pollinations AI, AI Horde (Miễn phí không cần Key) hoặc Gemini, OpenAI, OpenRouter, Cloudflare trong Cài đặt, Model, Tạo ảnh."
                         )
 
                     if not img_bytes:

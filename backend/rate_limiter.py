@@ -1,4 +1,4 @@
-"""Giới hạn số lần gọi mỗi phút cho từng API key (Cài đặt → Chế độ Key API).
+"""Giới hạn số lần gọi mỗi phút cho từng API key (Cài đặt, API Key, Chế độ Key API).
 
 Đếm theo cửa sổ trượt: trong 60 giây bất kỳ, 1 key không gửi quá số lần đã đặt. Chạm mức thì nơi gọi
 chờ (hoặc chuyển sang key còn lượt) thay vì để nhà cung cấp trả lỗi 429.

@@ -23,7 +23,7 @@ def _phones(ctx: Context) -> List[Any]:
 def _need_phones(ctx: Context) -> List[Any]:
     found = _phones(ctx)
     if not found:
-        raise LocalError("Chưa có điện thoại nào đang nối với máy tính này. Mở mục Kết nối để quét mã QR nhé.")
+        raise LocalError("Chưa có điện thoại nào đang nối với máy tính này. Mở Cài đặt, Thiết bị để quét mã QR nhé.")
     return found
 
 

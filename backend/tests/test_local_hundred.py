@@ -515,7 +515,8 @@ def test_no_phone_is_said_plainly(desk):
 def test_unknown_local_command_from_a_phone_never_reaches_ai(tmp_path):
     ran, sent = [], []
 
-    async def start(prompt, _status):
+    async def start(prompt, _status, sure=False):
+        assert sure  # điện thoại đã hỏi lại người dùng, PC không hỏi nữa
         ran.append(prompt)
         return {"ok": True}
 

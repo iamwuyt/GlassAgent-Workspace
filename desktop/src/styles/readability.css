@@ -3,20 +3,7 @@
    Goal: text keeps WCAG AA contrast (4.5:1 body, 3:1 large) whatever is
    behind the glass.
    ===================================================================== */
-
-.card-right, .composer-right {
-  min-width: 0;
-  flex-shrink: 1;
-}
 .send-btn { margin-left: 10px; flex-shrink: 0; }
-
-/* Settings modal & other panels */
-.modal .mini-btn.peach,
-.stage .modal .mini-btn.peach { color: #1a0d05 !important; }
-.modal .modal-head button,
-.modal .modal-close {
-  color: rgb(var(--ink, 255 255 255) / 0.82) !important;
-}
 
 /* Canvas console placeholder text */
 .canvas-console-out { color: rgba(226, 232, 240, 0.86); }
@@ -31,10 +18,3 @@
 }
 
 .stage .agent-tag.coord { color: rgb(var(--ink, 255 255 255)) !important; background: rgba(37, 99, 235, 0.48) !important; }
-
-/* Settings: small grey captions */
-.quota-kpi-sub { color: rgb(var(--ink, 255 255 255) / 0.80) !important; }
-.quota-day-num { color: rgb(var(--ink, 255 255 255) / 0.86) !important; }
-.modal .s-card > div:not([class]) { color: rgb(var(--ink, 255 255 255) / 0.86); }
-.quota-key-sub { color: rgb(var(--ink, 255 255 255) / 0.80) !important; }
-.stage .modal .quota-kpi-sub { color: rgb(var(--ink, 255 255 255) / 0.86) !important; }

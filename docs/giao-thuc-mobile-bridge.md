@@ -94,7 +94,7 @@ Thời gian (`ts`, `timestamp`, `serverTime`) luôn là **epoch mili giây** (s�
 
 ## 2. Ghép đôi và tìm PC
 
-### 2.1. Mã QR (PC hiển thị trong Cài đặt › Kết nối điện thoại)
+### 2.1. Mã QR (PC hiển thị trong Cài đặt › Thiết bị)
 
 ```json
 {"host":"192.168.1.42","port":3777,"token":"Q2x...24 byte urlsafe","pcName":"DESKTOP-QUYT","hosts":["192.168.1.42","10.0.0.5"]}
@@ -117,7 +117,7 @@ Thời gian (`ts`, `timestamp`, `serverTime`) luôn là **epoch mili giây** (s�
 
 ### 2.1b. Nhập tay địa chỉ và mã PIN (khi không quét được QR)
 
-PC chỉ có mã PIN khi người dùng bấm **Tạo mã PIN** trong tab Kết nối điện thoại: 6 số, hết hạn sau 10 phút, dùng một lần, sai 5 lần thì bỏ. Điện thoại nhận địa chỉ `IP:cổng`, mở `wss://IP:(cổng+2)/mobile-bridge` rồi gửi gói đầu tiên:
+PC chỉ có mã PIN khi người dùng bấm **Tạo mã PIN** trong trang Thiết bị: 6 số, hết hạn sau 10 phút, dùng một lần, sai 5 lần thì bỏ. Điện thoại nhận địa chỉ `IP:cổng`, mở `wss://IP:(cổng+2)/mobile-bridge` rồi gửi gói đầu tiên:
 
 ```json
 {"type":"pin_hello","payload":{"pin":"482910","deviceName":"SM-S918B"}}

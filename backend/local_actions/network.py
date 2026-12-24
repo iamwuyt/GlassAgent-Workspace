@@ -66,11 +66,11 @@ def lan_port(_m: Match, ctx: Context) -> str:
 
     bridge = ctx.bridge()
     if not bridge or not bridge.running:
-        raise LocalError("Phần nối điện thoại đang tắt nên chưa có cổng nào mở. Bạn bật ở mục Kết nối nhé.")
+        raise LocalError("Phần nối điện thoại đang tắt nên chưa có cổng nào mở. Bạn bật ở Cài đặt, Thiết bị nhé.")
     found = lan_doctor.check(bridge.port, bridge.pairing()["host"])
     head = f"Cổng {bridge.port} đang mở trên máy này"
     if found.get("firewall") == "blocked":
-        return f"{head}, nhưng Tường lửa Windows đang chặn. Bạn vào mục Kết nối rồi bấm Mở cổng nhé."
+        return f"{head}, nhưng Tường lửa Windows đang chặn. Bạn vào Cài đặt, Thiết bị rồi bấm Mở cổng nhé."
     if found.get("network") == "public":
         return f"{head}, nhưng Windows đang coi mạng này là mạng Công cộng nên điện thoại có thể không vào được. Bạn đổi sang mạng Riêng nhé."
     return f"{head}" + (" và Tường lửa Windows không chặn." if found.get("firewall") == "open" else ". Mình không đọc được trạng thái Tường lửa.")
@@ -183,7 +183,7 @@ def cut_all(_m: Match, ctx: Context) -> Plan:
 
     def do() -> str:
         ctx.wait(bridge.regenerate_token())
-        return f"Đã ngắt {count} máy và đổi mã ghép đôi. Muốn nối lại, bạn quét mã QR mới ở mục Kết nối."
+        return f"Đã ngắt {count} máy và đổi mã ghép đôi. Muốn nối lại, bạn quét mã QR mới ở Cài đặt, Thiết bị."
     return Plan(f"Ngắt {count} máy đang nối và đổi mã ghép đôi. Mọi điện thoại đã ghép sẽ phải quét mã QR mới. Việc này không hoàn tác được.", do)
 
 

@@ -1,0 +1,180 @@
+[
+  {
+    "id": "lumi", "mood": "smile", "title": "Làm quen với Lumi",
+    "lead": "Lumi trò chuyện bằng ánh mắt, màu vòng sáng và âm thanh nhẹ, nên bạn liếc qua là biết app đang làm gì.",
+    "blocks": [
+      {"title": "Màu viền của Lumi", "rows": [
+        {"k": "Xanh và nhiều màu", "t": "Bình thường. Lumi đang rảnh, đang nghĩ hoặc đang làm việc cho bạn.", "tone": "prism"},
+        {"k": "Vàng cam", "t": "Lumi đang nghe bạn nói, đang hỏi lại, hoặc vừa làm xong.", "tone": "amber"},
+        {"k": "Đỏ", "t": "Khóa an toàn. Bước này liên quan tới tiền, mật khẩu hoặc OTP nên bạn tự làm.", "tone": "crimson"},
+        {"k": "Xanh băng", "t": "Đang tạm dừng vì pin yếu, mất mạng, gặp Captcha hoặc bạn vừa chạm vào máy.", "tone": "frozen"}
+      ]},
+      {"title": "Vài nét mặt hay gặp", "rows": [
+        {"k": "Dấu hỏi", "t": "Lumi đang chờ bạn chọn hoặc cho phép."},
+        {"k": "Sóng âm", "t": "Lumi đang nghe, bạn cứ nói tiếp."},
+        {"k": "Mắt cười và sóng cam", "t": "Việc đã xong."},
+        {"k": "Mắt lim dim", "t": "Lumi đang nghỉ. Chạm vào là Lumi dậy."}
+      ]},
+      {"title": "Ba màu giao diện", "rows": [
+        {"k": "Sáng", "t": "Thẻ trắng, chữ đậm. Đây là màu có sẵn."},
+        {"k": "Kính lỏng", "t": "Thẻ trong, thấy hình nền phía sau."},
+        {"k": "Tối", "t": "Thẻ đen, chữ trắng, dịu mắt vào ban đêm."}
+      ]},
+      {"title": "Ba âm sắc", "rows": [
+        {"k": "Thủy tinh", "t": "Trong và ngân nhẹ. Đây là âm có sẵn."},
+        {"k": "Giọt nước", "t": "Tròn và mềm."},
+        {"k": "Tối giản", "t": "Ngắn và khẽ, hợp với chỗ đông người."}
+      ]}
+    ],
+    "links": [
+      {"label": "Mở Giao diện", "pc": "appearance", "android": "look", "ios": "look"},
+      {"label": "Mở Âm thanh", "pc": "sound", "android": "sound", "ios": "sound"}
+    ]
+  },
+  {
+    "id": "quick", "mood": "wink", "title": "500 lệnh nhanh không tốn AI",
+    "lead": "Các việc quen thuộc chạy thẳng trên máy: không cần mạng, không tốn token và xong ngay. Mỗi máy nhận những lệnh hợp với nó.",
+    "blocks": [
+      {"title": "Cách ra lệnh", "rows": [
+        {"k": "Bằng chữ", "t": "Gõ vào ô nhập như đang nhắn tin rồi gửi."},
+        {"k": "Bằng giọng nói", "t": "Giữ nút gửi hoặc giữ Ctrl + phím cách, nói xong thì thả tay.", "on": ["pc"]},
+        {"k": "Bằng giọng nói", "t": "Nhấn giữ nút gửi rồi nói, hoặc gọi trợ lý ở bất kỳ ứng dụng nào.", "on": ["android"]},
+        {"k": "Bằng giọng nói", "t": "Nhấn giữ nút gửi rồi nói, hoặc nói “Hey Siri, gọi GlassAgent”.", "on": ["ios"]},
+        {"k": "Câu lạ", "t": "Lệnh nhanh không hiểu thì Lumi chuyển câu đó cho AI."}
+      ]},
+      {"title": "Hệ thống", "on": ["pc", "android", "ios"], "say": ["tăng âm lượng lên 80%", "giảm độ sáng màn hình"]},
+      {"title": "Hệ thống trên máy tính", "on": ["pc"], "say": ["khóa máy tính", "tắt wifi"]},
+      {"title": "Hệ thống trên điện thoại", "on": ["android", "ios"], "say": ["bật đèn pin", "khóa điện thoại"]},
+      {"title": "Hẹn giờ và nhắc việc", "say": ["hẹn giờ 10 phút", "đặt báo thức 6 giờ sáng", "nhắc tôi gọi mẹ lúc 15:00"]},
+      {"title": "Tệp tin và clipboard", "on": ["pc"], "say": ["dọn sạch thùng rác", "mở thư mục tải về"]},
+      {"title": "Clipboard", "say": ["xóa sạch clipboard"]},
+      {"title": "Tính toán", "say": ["tính 15% của 2 triệu", "15*23", "đổi 100 usd sang vnd"]},
+      {"title": "Nhờ máy khác trong mạng LAN", "on": ["pc"], "say": ["tìm điện thoại", "gửi clipboard sang điện thoại"]},
+      {"title": "Nhờ máy khác trong mạng LAN", "on": ["android", "ios"], "say": ["khóa máy tính", "tắt màn hình máy tính"]},
+      {"title": "Khi Lumi hỏi lại", "rows": [
+        {"k": "Chạy ngay", "t": "Đúng ý bạn, Lumi làm luôn."},
+        {"k": "Lệnh gần nghĩa", "t": "Một hoặc hai nút bên dưới, khi câu nói hiểu được nhiều cách."},
+        {"k": "Để AI xử lý", "t": "Chuyển câu đó cho AI thay vì chạy lệnh nhanh."},
+        {"k": "Hủy", "t": "Lumi không làm gì cả."},
+        {"k": "Trả lời bằng lời", "t": "Khi đang nói với trợ lý: “đúng rồi”, “hủy” hoặc “hỏi AI”.", "on": ["android", "ios"]}
+      ]},
+      {"title": "Lumi tự học cách bạn nói", "text": "Bạn chọn một lần trên thẻ hỏi lại, lần sau nói đúng câu đó thì Lumi làm luôn. Các câu đã học chỉ nằm trong máy này, bạn xem và xóa được bất cứ lúc nào. Việc Tầng Cam vẫn luôn hỏi, dù Lumi đã học câu đó. Câu hẹn giờ chưa rõ sáng hay chiều thì Lumi không học, để khỏi đặt nhầm."}
+    ],
+    "links": [
+      {"label": "Chọn khi nào Lumi hỏi lại", "pc": "safety", "android": "assist", "ios": "assistant"},
+      {"label": "Xem câu Lumi đã học", "pc": "memories", "android": "habits", "ios": "habits"}
+    ]
+  },
+  {
+    "id": "safety", "mood": "red_lock", "title": "Ba tầng an toàn",
+    "lead": "Mã của app quyết định việc nào phải hỏi và việc nào bị khóa. AI không tự đổi được.",
+    "blocks": [
+      {"title": "Ba tầng", "rows": [
+        {"k": "Xanh, tự chạy", "t": "Đọc, tìm kiếm, cuộn trang, mở ứng dụng, tính toán, hẹn giờ.", "tone": "green"},
+        {"k": "Cam, luôn hỏi", "t": "Gửi, đăng, xóa, đặt mua, chạy lệnh hệ thống. Lumi hỏi trước cả khi đang ở chế độ Tự động.", "tone": "orange"},
+        {"k": "Đỏ, khóa hẳn", "t": "Mật khẩu, mã OTP, thanh toán, chuyển tiền và ứng dụng ngân hàng. Lumi dừng lại để bạn tự làm, không có nút nào mở khóa.", "tone": "red"}
+      ]},
+      {"title": "Tự dừng thông minh", "on": ["pc"], "rows": [
+        {"k": "Pin dưới 20%", "t": "Cắm sạc là làm tiếp được."},
+        {"k": "Mất mạng", "t": "Có mạng lại thì làm tiếp."},
+        {"k": "Gặp Captcha", "t": "Chờ bạn tự xác minh."},
+        {"k": "Bạn di chuột", "t": "Lumi nhường tay lái, chuột đứng yên 6 giây thì làm tiếp."},
+        {"k": "Đủ số bước", "t": "Hỏi bạn có muốn làm thêm không."}
+      ]},
+      {"title": "Tự dừng thông minh", "on": ["android"], "rows": [
+        {"k": "Pin dưới 20%", "t": "Agent dừng để máy không tắt giữa chừng."},
+        {"k": "Mất Wi-Fi", "t": "Agent dừng, tiến độ vẫn được giữ."},
+        {"k": "Gặp Captcha", "t": "Chờ bạn tự xác minh."},
+        {"k": "Đủ số lượt", "t": "Dừng khi chạm mục tiêu bạn đặt."}
+      ]},
+      {"title": "Tự dừng thông minh", "on": ["ios"], "text": "Việc chạy trên PC hoặc Android tự dừng khi pin yếu, mất mạng hoặc gặp Captcha. Mini-Bar trên iPhone cho biết lý do và có nút làm tiếp."},
+      {"title": "Dừng khẩn cấp", "rows": [
+        {"k": "Ctrl + Alt + K", "t": "Dừng mọi việc ngay lập tức.", "on": ["pc"]},
+        {"k": "Giữ phím giảm âm lượng 2 giây", "t": "Dừng Agent ở bất kỳ màn hình nào, khi đã bật Trợ năng.", "on": ["android"]},
+        {"k": "Nút dừng trên Mini-Bar", "t": "Dừng việc đang chạy trên PC hoặc Android.", "on": ["ios"]}
+      ]}
+    ],
+    "links": [
+      {"label": "Mở phần An toàn", "pc": "safety", "android": "safety", "ios": "safety"}
+    ]
+  },
+  {
+    "id": "lan", "mood": "happy", "title": "Nối các thiết bị",
+    "lead": "PC, Android và iPhone cùng một Wi-Fi thì ra lệnh cho nhau được. Dữ liệu đi thẳng giữa các máy và được mã hóa.",
+    "blocks": [
+      {"title": "Ghép bằng mã QR", "steps": true, "rows": [
+        {"k": "1", "t": "Trên PC, mở Cài đặt, Thiết bị rồi bật cầu nối. Mã QR hiện ra."},
+        {"k": "2", "t": "Trên điện thoại, mở Cài đặt, Thiết bị rồi quét mã."},
+        {"k": "3", "t": "Hai Lumi gặp nhau là xong. Máy thứ ba quét cùng mã đó."}
+      ]},
+      {"title": "Không quét được thì dùng mã PIN", "steps": true, "rows": [
+        {"k": "1", "t": "Trên PC, bấm “Tạo mã PIN”."},
+        {"k": "2", "t": "Trên điện thoại, nhập địa chỉ và mã PIN 6 số mà PC hiện ra."},
+        {"k": "3", "t": "Bấm “Kết nối bằng mã PIN”."}
+      ]},
+      {"title": "Đồng bộ API Key an toàn", "text": "Key chỉ được gửi qua kết nối đã mã hóa. App chỉ thêm key chưa có, key bạn đang dùng giữ nguyên. PC bấm “Lấy key từ điện thoại”, điện thoại bấm “Lấy key từ PC”."},
+      {"title": "Khi không nối được", "rows": [
+        {"k": "Tường lửa Windows", "t": "Trong trang Thiết bị trên PC, bấm “Tự mở cổng” rồi đồng ý khi Windows hỏi quyền. Cổng chỉ mở trong mạng riêng."},
+        {"k": "Mạng công cộng", "t": "Nếu là Wi-Fi nhà bạn, đổi mạng sang Riêng tư trong cài đặt mạng của Windows."},
+        {"k": "Lệch dải Wi-Fi", "t": "Hai máy ở hai mạng khác nhau. Tắt 5G hoặc rời Wi-Fi khách, rồi nối vào cùng Wi-Fi với PC."},
+        {"k": "Vẫn chưa được", "t": "Tắt VPN trên cả hai máy rồi quét lại."}
+      ]}
+    ],
+    "links": [
+      {"label": "Mở Thiết bị", "pc": "mobile", "android": "link", "ios": "link"}
+    ]
+  },
+  {
+    "id": "tips", "mood": "curious", "title": "Mẹo cho từng máy",
+    "lead": "Mỗi máy có vài thứ riêng rất đáng bật.",
+    "blocks": [
+      {"title": "Windows 11", "rows": [
+        {"k": "Mini-Bar nổi", "t": "Thu gọn app thành thanh nhỏ luôn nằm trên cùng, thấy Lumi đang làm tới bước nào."},
+        {"k": "Ctrl + Shift + H", "t": "Che kín cửa sổ GlassAgent ngay khi có người đi tới. Bấm lần nữa để hiện lại."},
+        {"k": "Ctrl + Shift + G", "t": "Chụp màn hình phía sau để hỏi AI."},
+        {"k": "5 hình nền video", "t": "Nằm cuối danh sách hình nền trong Giao diện."}
+      ]},
+      {"title": "Android 16", "rows": [
+        {"k": "Trợ năng", "t": "Bật trong Cài đặt, Quyền để Agent tự bấm và nhập. Máy báo bị hạn chế thì mở Thông tin ứng dụng, bấm nút ba chấm, chọn Cho phép cài đặt bị hạn chế."},
+        {"k": "Cửa sổ nổi", "t": "Bật Hiển thị trên ứng dụng khác để có Mini-Bar nổi."},
+        {"k": "6 widget", "t": "Giữ vào màn hình chính, chọn Tiện ích rồi tìm GlassAgent: Lumi, Lumi và trạng thái, Chạm nói lệnh, Lịch tự động, Lịch nhanh, PC LAN."},
+        {"k": "Gọi trợ lý nhanh", "t": "Giữ phím tăng âm lượng khoảng 1 giây, hoặc đặt GlassAgent làm trợ lý mặc định."}
+      ]},
+      {"title": "iOS 27", "rows": [
+        {"k": "Dynamic Island và màn hình khóa", "t": "Việc giao cho PC hoặc Android hiện tiến độ ở đó, có cả nút Cho phép và Từ chối."},
+        {"k": "3 widget", "t": "Giữ vào màn hình chính, bấm Sửa, Thêm tiện ích rồi tìm GlassAgent: Lumi, Nói với Lumi, Máy tính."},
+        {"k": "Phím tắt", "t": "Apple không cho app tự bật Wi-Fi hay đổi âm lượng. Lần đầu bạn nói “tắt wifi”, app chỉ ba bước tạo phím tắt. Làm một lần, từ lần sau nói là chạy."},
+        {"k": "Siri", "t": "Nói “Hey Siri, gọi GlassAgent” để mở trợ lý và nghe ngay."},
+        {"k": "Dùng một tay", "t": "Bật trong Giao diện để kéo màn hình xuống nửa dưới. Chạm vào khoảng trống phía trên để trả lại."},
+        {"k": "Báo khi xong việc", "t": "iOS cho app ngủ sau vài chục giây, nên việc rất dài có thể chỉ báo khi bạn mở lại app."}
+      ]}
+    ],
+    "links": [
+      {"label": "Mở Giao diện", "pc": "appearance", "ios": "look"},
+      {"label": "Mở Quyền", "android": "access", "ios": "access"},
+      {"label": "Mở Trợ lý", "android": "assist", "ios": "assistant"}
+    ]
+  },
+  {
+    "id": "fix", "mood": "ask", "title": "Xử lý sự cố",
+    "lead": "Chọn đúng chuyện đang gặp, phần lớn sửa xong trong một phút.",
+    "blocks": [
+      {"title": "Hết hạn mức API", "text": "Thẻ của Lumi cho biết khi nào có lượt mới. Bạn chuyển sang nguồn AI khác hoặc thêm một key khác, việc đang làm vẫn được giữ. Gemini tính hạn mức theo dự án, Groq theo tổ chức, nên các key chung một chỗ dùng chung một hạn mức."},
+      {"title": "Muốn đổi nguồn AI", "text": "Mở phần API Key, thêm key của hãng khác rồi chọn model. Lệnh nhanh vẫn chạy bình thường khi chưa có key nào."},
+      {"title": "Mất kết nối LAN", "text": "Kiểm tra hai máy cùng Wi-Fi, rồi bấm kết nối lại trong trang Thiết bị. PC đổi mã ghép nối thì điện thoại phải quét lại."},
+      {"title": "Lumi hiểu nhầm một câu", "text": "Câu đã học sai thì xóa trong trang Lumi đã học, rồi nói lại và chọn đúng."},
+      {"title": "Cần nhật ký để kiểm tra", "rows": [
+        {"k": "Trên máy tính", "t": "Mở Nhật ký, chọn một việc rồi bấm “Xuất .JSON”.", "on": ["pc"]},
+        {"k": "Trên Android", "t": "Mở Nhật ký, chọn một việc rồi bấm “Xuất .JSON”, hoặc bấm “Xuất tất cả”.", "on": ["android"]},
+        {"k": "Trên iPhone", "t": "Nhật ký từng bước nằm trên máy đã làm việc đó. Mở Nhật ký trên PC hoặc Android để xuất tệp JSON.", "on": ["ios"]}
+      ]},
+      {"title": "Vẫn chưa ổn", "text": "Gửi báo lỗi kèm ảnh ngay trong app, phần Báo lỗi."}
+    ],
+    "links": [
+      {"label": "Mở API Key", "pc": "keys", "android": "model", "ios": "keys"},
+      {"label": "Mở Thiết bị", "pc": "mobile", "android": "link", "ios": "link"},
+      {"label": "Mở Nhật ký", "pc": "logs", "android": "log", "ios": "log"},
+      {"label": "Gửi báo lỗi", "pc": "bugs", "android": "bugs", "ios": "bugs"}
+    ]
+  }
+]

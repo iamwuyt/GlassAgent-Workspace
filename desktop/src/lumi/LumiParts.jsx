@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Minimize2, Pause, Play, Plus, Square } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Minimize2, Pause, Play, Plus, SlidersHorizontal, Square } from 'lucide-react';
 import Lumi from './Lumi';
 import { LUMI_SUGGESTIONS, greetingFor } from './looks';
 import { useLumiHome } from './LumiFly';
@@ -77,9 +77,14 @@ export function LumiModeMenu({ modes, current, onPick }) {
   );
 }
 
-/** Nút + cạnh ô nhập, chứa những nút không có chỗ trên màn hình chính. */
-export function LumiPlusMenu({ groups }) {
+/** Nút + cạnh ô nhập: vài việc hay dùng, phần còn lại nằm trong Tùy chọn. */
+export function LumiPlusMenu({ items, options, optionsLabel }) {
   const { open, setOpen, ref } = usePopover();
+  const [deep, setDeep] = useState(false);
+  useEffect(() => { if (!open) setDeep(false); }, [open]);
+  const rows = (list) => list.map(({ stay, onClick, toggle, ...item }) => (
+    <MenuRow key={item.label} {...item} role={toggle ? 'menuitemcheckbox' : 'menuitem'} onClick={() => { onClick(); if (!stay && !toggle) setOpen(false); }} />
+  ));
   return (
     <div className="lumi-pop-anchor" ref={ref}>
       <button type="button" className={`lumi-plus ${open ? 'open' : ''}`} aria-haspopup="menu" aria-expanded={open} aria-label="Thêm" title="Thêm công cụ" onClick={() => setOpen((v) => !v)} data-testid="lumi-plus">
@@ -87,13 +92,17 @@ export function LumiPlusMenu({ groups }) {
       </button>
       {open && (
         <div className="lumi-pop up" role="menu">
-          {groups.filter((g) => g.length).map((g, i) => (
-            <div className="lumi-group" key={i}>
-              {g.map(({ stay, onClick, toggle, ...item }) => (
-                <MenuRow key={item.label} {...item} role={toggle ? 'menuitemcheckbox' : 'menuitem'} onClick={() => { onClick(); if (!stay && !toggle) setOpen(false); }} />
-              ))}
-            </div>
-          ))}
+          {deep ? (
+            <>
+              <button type="button" role="menuitem" className="lumi-row lumi-row-back" onClick={() => setDeep(false)}><ChevronLeft size={16} /><span className="lumi-row-text">{optionsLabel}</span></button>
+              {rows(options)}
+            </>
+          ) : (
+            <>
+              {rows(items)}
+              <button type="button" role="menuitem" className="lumi-row" onClick={() => setDeep(true)} data-testid="lumi-options"><SlidersHorizontal size={16} /><span className="lumi-row-text">{optionsLabel}</span><ChevronRight size={14} className="lumi-row-go" /></button>
+            </>
+          )}
         </div>
       )}
     </div>
@@ -112,7 +121,7 @@ function useHomeSize() {
   return size;
 }
 
-export function LumiHome({ name, slot, seed, mode, light, mood, onSuggest, onPoke, children }) {
+export function LumiHome({ name, slot, seed, light, mood, onPoke }) {
   const greeting = greetingFor(slot, name, seed);
   const pokes = useRef(0);
   const size = useHomeSize();
@@ -126,12 +135,18 @@ export function LumiHome({ name, slot, seed, mode, light, mood, onSuggest, onPok
     <div className="lumi-home no-drag">
       <button ref={lumiRef} type="button" className="lumi-float" onClick={poke} aria-label="Chạm vào Lumi" data-testid="lumi-poke"><Lumi size={size} light={light} mood={mood} follow onSleep={() => document.hasFocus() && sound.sfx('yawn_idle')} /></button>
       <h1 className="lumi-greeting">{greeting}</h1>
-      <div className="lumi-suggest">
-        {(LUMI_SUGGESTIONS[mode] || LUMI_SUGGESTIONS.chat).map(([label, text]) => (
-          <button type="button" key={label} onClick={() => onSuggest(text)}>{label}</button>
-        ))}
-      </div>
+    </div>
+  );
+}
+
+/** Gợi ý trên ô nhập, chỉ hiện khi đang đứng ở ô nhập còn trống. Giữ con trỏ ở ô nhập khi bấm. */
+export function LumiSuggest({ mode, onSuggest, children }) {
+  return (
+    <div className="lumi-suggest no-drag" data-testid="lumi-suggest" onPointerDown={(e) => e.preventDefault()}>
       {children}
+      {(LUMI_SUGGESTIONS[mode] || LUMI_SUGGESTIONS.chat).slice(0, 2).map(([label, text]) => (
+        <button type="button" key={label} onClick={() => onSuggest(text)}>{label}</button>
+      ))}
     </div>
   );
 }
