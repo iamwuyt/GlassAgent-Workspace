@@ -936,6 +936,58 @@ try {
     assert.equal(await ask.count(), 0);
   });
 
+  await step('Lumi nhớ thói quen: nói lại là chạy luôn, xóa, hoàn tác và xóa hết trong Bộ nhớ', async () => {
+    const strip = page.getByTestId('lumi-timers');
+    await api('/api/settings', { method: 'PUT', body: JSON.stringify({ local_confirm: 'auto' }) });
+    await page.locator('.ph-input').fill('Hẹn  giờ!');
+    await page.keyboard.press('Enter');
+    await strip.getByText(/29:/).waitFor();
+    assert.equal(await page.getByTestId('lumi-ask').count(), 0, 'đã học rồi thì không hỏi nữa');
+    await openSettings('Bộ nhớ');
+    const habits = page.getByTestId('lumi-habits');
+    const row = habits.getByRole('listitem').filter({ hasText: '“hẹn giờ”' });
+    await row.getByText('Hẹn giờ 30 phút').waitFor();
+    await row.getByText('2 lần').waitFor();
+    await habits.scrollIntoViewIfNeeded();
+    await shot('thoi-quen');
+    await habits.getByRole('button', { name: 'Xóa thói quen hẹn giờ' }).click();
+    await row.waitFor({ state: 'detached' });
+    await habits.getByRole('button', { name: 'Hoàn tác' }).click();
+    await row.getByText('2 lần').waitFor();
+    await habits.getByRole('button', { name: 'Xóa tất cả thói quen' }).click();
+    await habits.getByRole('button', { name: 'Xóa tất cả', exact: true }).click();
+    await habits.getByText('Chưa có câu nào.').waitFor();
+    assert.deepEqual((await api('/api/habits')).habits, []);
+    await closeSettings();
+  });
+
+  await step('Trung tâm Hướng dẫn: đủ 6 mục, nút đi tắt mở đúng trang, chạy lại hướng dẫn từng bước', async () => {
+    const guide = page.getByTestId('lumi-guide');
+    const openGuide = async () => {
+      await openSettings('Quyền hệ thống');
+      await page.getByRole('button', { name: 'Hướng dẫn sử dụng chi tiết' }).click();
+      await guide.waitFor();
+    };
+    // Mục, nút đi tắt, và trang phải được mở.
+    for (const [i, link, title] of [[0, 'Mở Giao diện', 'Giao diện'], [1, 'Xem câu Lumi đã học', 'Bộ nhớ'], [2, 'Mở phần An toàn', 'Chế độ và An toàn'], [3, 'Mở Kết nối LAN', 'Kết nối điện thoại'], [5, 'Gửi báo lỗi', 'Báo lỗi']]) {
+      await openGuide();
+      await guide.locator('nav button').nth(i).click();
+      await guide.getByRole('button', { name: link }).click();
+      await guide.waitFor({ state: 'detached' });
+      await page.locator(`${NAV} [aria-current=page]`).filter({ hasText: title }).last().waitFor();
+      await closeSettings();
+    }
+    await openGuide();
+    await page.keyboard.press('Escape');
+    await guide.waitFor({ state: 'detached' });
+    await openGuide();
+    await guide.getByRole('button', { name: 'Chạy lại hướng dẫn tương tác từng bước' }).click();
+    await page.getByTestId('lumi-tour').getByText('1/8', { exact: true }).waitFor();
+    assert.equal(await page.locator(NAV).count(), 0);
+    await page.keyboard.press('Escape');
+    await page.getByTestId('lumi-tour').waitFor({ state: 'detached' });
+  });
+
   await step('Báo lỗi: nối kho riêng tư, gửi kèm ảnh, hiện trong danh sách đã gửi', async () => {
     const token = 'github_pat_' + 'a'.repeat(40);
     await openSettings('Báo lỗi');
