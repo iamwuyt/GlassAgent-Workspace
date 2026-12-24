@@ -295,7 +295,8 @@ class ModelQuota:
     def hit_limit(self, key: str, model: str, body: str) -> float:
         """Hãng báo 429. Trả về số giây model này phải nghỉ."""
         provider, low = self._provider(key), (body or "").lower()
-        rest = min(max(retry_sec(body) or 60.0, 1.0) + 0.5, 86_400.0)
+        # Hết lượt trong ngày mà hãng không nói bao giờ có lại thì một giờ sau mới hỏi lại.
+        rest = min(max(retry_sec(body) or (3600.0 if is_daily(body) else 60.0), 1.0) + 0.5, 86_400.0)
         if provider == "gemini" and is_daily(body):
             self.block_until_tomorrow(key, model)
         elif provider == "openrouter" and "free-models-per-" in low:
