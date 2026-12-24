@@ -5,11 +5,11 @@ Giao diện không bao giờ nhận nội dung lỗi thô (JSON); nội dung đ�
 from __future__ import annotations
 
 import time
-from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Optional
 
 import httpx
 
+from gemini_quota import next_pacific_midnight
 from llm_providers import (
     FALLBACK_PROVIDER_ORDER,
     NoApiKeyError,
@@ -34,31 +34,11 @@ def label_of(provider: str) -> str:
     return LABELS.get(provider, provider.upper() if provider else "Nguồn AI")
 
 
-def _pacific_offset(utc: datetime) -> timedelta:
-    """Giờ mùa hè của Mỹ: từ Chủ nhật thứ hai của tháng 3 tới Chủ nhật đầu tháng 11, đổi lúc 2 giờ sáng.
-
-    Tự tính vì Windows không có sẵn dữ liệu múi giờ cho zoneinfo.
-    """
-    march = datetime(utc.year, 3, 8, 10, tzinfo=timezone.utc)
-    november = datetime(utc.year, 11, 1, 9, tzinfo=timezone.utc)
-    start = march + timedelta(days=(6 - march.weekday()) % 7)
-    end = november + timedelta(days=(6 - november.weekday()) % 7)
-    return timedelta(hours=-7 if start <= utc < end else -8)
-
-
-def _next_pacific_midnight(now: float) -> float:
-    utc = datetime.fromtimestamp(now, timezone.utc)
-    local = utc + _pacific_offset(utc)
-    midnight = (local + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-    # Đổi giờ diễn ra lúc 2 giờ sáng, nên lúc nửa đêm phải tính lại độ lệch.
-    return (midnight - _pacific_offset(midnight - _pacific_offset(utc))).timestamp()
-
-
 def _retry_at(provider: str, text: str, now: float) -> Optional[float]:
     low = text.lower().replace("_", "").replace(" ", "")
     # Gemini làm mới hạn mức ngày lúc 0 giờ theo giờ Thái Bình Dương. Hãng khác không công bố giờ cố định.
     if "perday" in low and provider == "gemini":
-        return _next_pacific_midnight(now)
+        return next_pacific_midnight(now)
     wait = _extract_retry_after_sec(text, 0.0)
     return now + wait if wait > 0 else None
 

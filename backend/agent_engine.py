@@ -13,7 +13,7 @@ import urllib.parse
 import httpx
 import time
 import uuid
-from typing import Any, Awaitable, Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from chrome_cdp import ChromeCDPClient
 from computer_use import capture_screen_base64, describe_action, execute_action, forget_pointer, mark_pointer, pointer_moved
@@ -23,6 +23,7 @@ from file_analyzer import analyze_attachment
 from folder_agent import build_folder_context, export_result_file
 import context_packer
 import daily_playbooks
+import gemini_quota
 import key_roles
 import rate_limiter
 import ai_problems
@@ -260,12 +261,18 @@ def _decode_search_url(raw_url: str) -> str:
     return url
 
 
+def _role_tag(role: Dict[str, Any]) -> str:
+    model = "tự xoay model" if role["model"] == gemini_quota.AUTO else role["model"]
+    return f"{role['provider']}/{model}"
+
+
 async def _gemini_google_search_grounding(
     query: str,
     api_key: str,
     today_str: str,
-    cached_models: Optional[List[str]] = None,
-    take_request: Optional[Callable[[], bool]] = None,
+    models: Sequence[str],
+    take_request: Callable[[str], bool],
+    note_result: Callable[[str, int, str], None],
 ) -> str:
     """Use Gemini native Google Search Grounding tool to fetch real, live Google Search facts & URLs."""
     if not api_key:
@@ -282,21 +289,13 @@ async def _gemini_google_search_grounding(
     }
     timeout = httpx.Timeout(22.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
-        cand_models: List[str] = []
-        for m in (cached_models or []):
-            ml = m.lower()
-            if ml.startswith("gemini-") and "flash" in ml and not any(x in ml for x in ("omni", "tts", "image", "audio", "lite-preview")):
-                if m not in cand_models:
-                    cand_models.append(m)
-        for fb in ("gemini-flash-latest", "gemini-2.5-flash"):
-            if fb not in cand_models:
-                cand_models.append(fb)
-        for model_name in cand_models[:5]:
-            if take_request is not None and not take_request():
+        for model_name in models[:3]:
+            if not take_request(model_name):
                 break
             try:
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
                 resp = await client.post(url, json=payload)
+                note_result(model_name, resp.status_code, resp.text)
                 if resp.status_code != 200:
                     continue
                 data = resp.json()
@@ -997,6 +996,7 @@ class AgentEngine:
         on_reset: Optional[Callable[[], Awaitable[None]]] = None,
         wide_prompt: Optional[str] = None,
         json_example: Optional[str] = None,
+        kind: str = "",
     ) -> Optional[Dict[str, Any]]:
         network_tries = 0
         had_problem = False
@@ -1015,6 +1015,7 @@ class AgentEngine:
                     on_reset=on_reset,
                     wide_prompt=wide_prompt,
                     json_example=json_example,
+                    kind=kind,
                 )
                 if had_problem:
                     await emit({"type": "ai_recovered"})
@@ -1066,8 +1067,11 @@ class AgentEngine:
         emit: EmitFn,
         image_base64: Optional[str] = None,
         example: str = "",
+        kind: str = gemini_quota.DEEP,
     ) -> Optional[Dict[str, Any]]:
         """Hỏi AI một câu phải trả về JSON. Trả lời bị cắt hoặc sai định dạng thì hỏi lại, cho phép dài hơn.
+
+        kind: loại việc để chọn model Gemini; bị trả lời sai định dạng thì hỏi lại bằng model mạnh.
 
         Kết quả có "data" = JSON đã đọc, hoặc None nếu hỏi 3 lần vẫn sai. Trả về None nếu phiên đã dừng.
         """
@@ -1089,6 +1093,7 @@ class AgentEngine:
                 image_base64=image_base64,
                 max_tokens=max_tokens,
                 json_example=example,
+                kind=gemini_quota.DEEP if reminder else kind,
             )
             if not res or self._stop_event.is_set():
                 return None
@@ -1385,6 +1390,7 @@ class AgentEngine:
                 ],
                 emit=emit,
                 example=MCP_EXAMPLE if tools_only else CDP_EXAMPLE,
+                kind=gemini_quota.DEEP if same_action_streak >= 2 else gemini_quota.STEP,
             )
             if not res or self._stop_event.is_set():
                 return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx}."}
@@ -1609,6 +1615,7 @@ class AgentEngine:
                 emit=emit,
                 image_base64=screenshot_b64,
                 example=VISION_EXAMPLE,
+                kind=gemini_quota.DEEP if same_action_streak >= 2 else gemini_quota.STEP,  # đang lặp lại thì nhờ model mạnh gỡ
             )
             if not vision_res or self._stop_event.is_set():
                 return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx}."}
@@ -1835,6 +1842,7 @@ class AgentEngine:
                     self._history_section(history_lines, "Nhật ký thực thi:"),
                 ],
                 emit=emit,
+                kind=gemini_quota.STEP,
             )
             if not res:
                 return None
@@ -1886,6 +1894,7 @@ class AgentEngine:
                 ),
                 user_prompt=f"Hãy nén đoạn hội thoại sau:\n\n{transcript}",
                 max_tokens=450,
+                kind=gemini_quota.QUICK,
             )
             summary_text = (text or "").strip()
         except Exception:
@@ -1919,7 +1928,7 @@ class AgentEngine:
         aspect_ratio: str = "1:1",
     ) -> None:
         coord_cfg = self.store.config["model_roles"]["coordinator"]
-        coord_tag = f"{coord_cfg['provider']}/{coord_cfg['model']}"
+        coord_tag = _role_tag(coord_cfg)
         rate_limiter.set_wait_hook(self._make_rate_wait_hook(emit))
         try:
             await emit(
@@ -2037,17 +2046,19 @@ class AgentEngine:
                     gem_keys = [k for k in gem_keys if self.llm.has_capacity("gemini", k.get("id"))]
                     if gem_keys:
                         for gk in gem_keys[:2]:
-                            def _take(key_id: Any = gk.get("id")) -> bool:
+                            def _take(model: str, key_id: Any = gk.get("id")) -> bool:
                                 if not self.llm.has_capacity("gemini", key_id):
                                     return False
                                 self.llm.note_request("gemini", key_id)
+                                self.llm.gemini.note(key_id, model, 400)
                                 return True
 
-                            gem_cached = list(self.store.config.get("providers", {}).get("gemini", {}).get("cached_models") or [])
-                            s_role = self.store.config.get("model_roles", {}).get("search") or {}
-                            if s_role.get("provider") == "gemini" and s_role.get("model"):
-                                gem_cached.insert(0, s_role["model"])
-                            search_res = await _gemini_google_search_grounding(search_q, gk["key"], today_str, cached_models=gem_cached, take_request=_take)
+                            def _note(model: str, code: int, text: str, key_id: Any = gk.get("id")) -> None:
+                                self.llm.note_gemini_search(key_id, model, code, text)
+
+                            search_res = await _gemini_google_search_grounding(
+                                search_q, gk["key"], today_str, self.llm.gemini_search_models(gk), _take, _note,
+                            )
                             if search_res:
                                 break
                     if not search_res:
@@ -2290,7 +2301,7 @@ class AgentEngine:
                     )
 
                 coder_cfg = self.store.config["model_roles"].get("coder") or self.store.config["model_roles"]["coordinator"]
-                init_coder_tag = f"{coder_cfg['provider']}/{coder_cfg['model']}"
+                init_coder_tag = _role_tag(coder_cfg)
                 stream_id = str(uuid.uuid4())[:8]
                 coder_start_msg: Dict[str, Any] = {
                     "id": stream_id,
@@ -2463,6 +2474,7 @@ class AgentEngine:
                 if not coord_res or self._stop_event.is_set():
                     return
 
+                coord_tag = f"{coord_res['meta']['provider']}/{coord_res['meta']['model']}"
                 plan_data = coord_res["data"] or {}
             mode = str(plan_data.get("mode", "")).strip().lower()
             if mode == "mcp_tools" and not self.mcp.tools():

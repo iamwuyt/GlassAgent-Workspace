@@ -9,7 +9,11 @@ from typing import Any, Dict, Optional
 
 import httpx
 
-from llm_providers import MultiProviderLLM, NoApiKeyError, ProviderAuthError, _raise_for_provider_error, gemini_generation_config
+import gemini_quota
+from llm_providers import (
+    MultiProviderLLM, NoApiKeyError, ProviderAuthError, QuotaLimitError, TransientServerError, _raise_for_provider_error,
+    gemini_generation_config,
+)
 
 SOURCES = ("groq", "openai", "gemini")
 # OpenAI ngừng whisper-1 và gpt-4o-transcribe vào 26/02/2027; model mới nhận `languages[]` thay cho `language`.
@@ -52,6 +56,28 @@ async def _gemini(client: httpx.AsyncClient, key: str, wav: bytes, model: str) -
     return "".join(str(p.get("text") or "") for p in parts if not p.get("thought")).strip()
 
 
+async def _gemini_any(llm: MultiProviderLLM, client: httpx.AsyncClient, entry: Dict[str, Any], wav: bytes) -> str:
+    """Model này hết lượt thì nghe bằng model khác của cùng key."""
+    key_id = entry["id"]
+    models = [m for m, _stage in llm.gemini_models(entry, gemini_quota.STEP, media=True)]
+    models = [m for m in models if not llm.gemini.blocked_for(key_id, m)] or models[:1]
+    last: Exception = NoApiKeyError("Key Gemini chưa có model nào nghe được giọng nói.")
+    for model in models:
+        llm.gemini.note(key_id, model, 0)
+        try:
+            text = await _gemini(client, entry["key"], wav, model)
+        except QuotaLimitError as exc:
+            llm.gemini.hit_limit(key_id, model, str(exc))
+            last = exc
+        except TransientServerError as exc:
+            llm.gemini.block(key_id, model, gemini_quota.BUSY_SEC)
+            last = exc
+        else:
+            llm.gemini.succeeded(key_id, model)
+            return text
+    raise last
+
+
 async def transcribe(llm: MultiProviderLLM, wav: bytes, client: Optional[httpx.AsyncClient] = None) -> Dict[str, Any]:
     """{"text", "provider"}. Key này lỗi thì thử key kế tiếp; hết key thì báo lỗi cuối cùng."""
     last: Exception = NoApiKeyError("Chưa có key Groq, OpenAI hoặc Gemini nào đang bật.")
@@ -61,7 +87,7 @@ async def transcribe(llm: MultiProviderLLM, wav: bytes, client: Optional[httpx.A
                 llm.note_request(provider, entry["id"])
                 try:
                     if provider == "gemini":
-                        text = await _gemini(http, entry["key"], wav, llm._pick_fallback_model("gemini", "chat") or "gemini-flash-latest")
+                        text = await _gemini_any(llm, http, entry, wav)
                     else:
                         text = await _speech_api(http, provider, entry["key"], wav)
                     return {"text": text, "provider": provider}

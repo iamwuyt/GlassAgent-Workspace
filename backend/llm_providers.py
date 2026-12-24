@@ -7,15 +7,15 @@ import random
 import re
 import uuid
 from urllib.parse import quote
-from pathlib import Path
 import json
 import time
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Collection, Dict, List, Optional, Tuple
 
 import httpx
 
 from config_store import ConfigStore
 import context_packer
+import gemini_quota
 import key_roles
 import rate_limiter
 
@@ -185,8 +185,8 @@ def gemini_generation_config(model: str, max_tokens: int, temperature: float = 0
         cfg["maxOutputTokens"] = max_tokens + budget
         return cfg
     if m.startswith("gemini-"):
-        # gemini-3.x+ / *-latest: dùng thinkingLevel; medium = mặc định của model nên không gửi
-        if effort in ("low", "high"):
+        # gemini-3.x+ / *-latest: dùng thinkingLevel; medium = mặc định của model nên không gửi (Helium mặc định là high)
+        if effort in ("low", "high") or "helium" in m:
             cfg["thinkingConfig"] = {"thinkingLevel": effort}
         cfg["maxOutputTokens"] = max_tokens + {"low": 2048, "medium": 4096, "high": 8192}.get(effort, 4096)
     return cfg
@@ -255,9 +255,12 @@ def _gemini_auth_error(status_code: int, body_text: str) -> bool:
 def _raise_for_provider_error(provider: str, model: str, status_code: int, body: str) -> None:
     """Map an HTTP error from any provider to the exception classes the rotator understands."""
     label = "Gemini" if provider == "gemini" else ("Anthropic" if provider == "anthropic" else provider)
+    if provider == "gemini" and _gemini_auth_error(status_code, body):
+        raise ProviderAuthError(f"{label} key không hợp lệ ({status_code}): {body[:220]}", status_code)
     if _is_quota_error(status_code, body):
-        raise QuotaLimitError(provider, f"{label} hết hạn mức/rate limit: {body[:900]}")
-    if (provider == "gemini" and _gemini_auth_error(status_code, body)) or status_code in (401, 403):
+        detail = f"{gemini_quota.digest(body)} {body}".strip() if provider == "gemini" else body
+        raise QuotaLimitError(provider, f"{label} hết hạn mức/rate limit: {detail[:900]}")
+    if status_code in (401, 403):
         raise ProviderAuthError(f"{label} key không hợp lệ ({status_code}): {body[:220]}", status_code)
     if status_code == 400 and "tool_use_failed" in body:
         raise ProviderQuirkError(f"{provider}/{model} gọi nhầm native tool: {body[:180]}")
@@ -381,7 +384,7 @@ def is_free_model(provider: str, model_id: str, pricing: Optional[Dict[str, Any]
     if provider == "cloudflare":
         return True
     if provider == "gemini":
-        if any(k in m for k in ("gemma", "flash", "gemini-2.5-pro-exp", "gemini-2.0-pro-exp")):
+        if any(k in m for k in ("gemma", "flash", "helium", "hydrogen", "gemini-2.5-pro-exp", "gemini-2.0-pro-exp")):
             return True
         return False
     if provider == "mistral":
@@ -994,6 +997,8 @@ def _test_candidates(provider: str, models: List[str]) -> List[str]:
     """Model để thử kết nối, theo thứ tự: model app hay dùng, rồi các model chữ khác mà key đang có."""
     skip = ("image", "tts", "audio", "embed", "whisper", "guard", "flux", "vision", "realtime", "transcribe", "veo", "imagen")
     known = [m for m in DEFAULT_FALLBACK_MODELS.get(provider, {}).values() if m in models]
+    if provider == "gemini":  # thử bằng model nhiều lượt nhất, đừng tốn 20 lượt mỗi ngày của model mạnh
+        known = [m.id for tier in ("lite", "gemma", "strong") for m in gemini_quota.MODELS if m.tier == tier and m.id in models]
     text = [m for m in models if not any(s in m.lower() for s in skip)]
     return list(dict.fromkeys(known + text)) or models[:1]
 
@@ -1110,12 +1115,12 @@ FALLBACK_PROVIDER_ORDER = ("gemini", "groq", "openrouter", "mistral", "deepseek"
 GROQ_PLAIN_MODEL = "qwen/qwen3.8-27b"  # dùng thay khi gpt-oss cứ gọi công cụ thay vì trả lời bằng chữ
 DEFAULT_FALLBACK_MODELS = {
     "gemini": {
-        "chat": "gemini-2.5-flash",
-        "search": "gemini-2.5-flash",
-        "thinking": "gemini-2.5-pro",
-        "coder": "gemini-2.5-flash",
-        "coordinator": "gemini-2.5-flash",
-        "vision": "gemini-2.5-flash",
+        "chat": gemini_quota.AUTO,
+        "search": gemini_quota.AUTO,
+        "thinking": gemini_quota.AUTO,
+        "coder": gemini_quota.AUTO,
+        "coordinator": gemini_quota.AUTO,
+        "vision": gemini_quota.AUTO,
     },
     "groq": {
         "chat": "openai/gpt-oss-120b",
@@ -1226,15 +1231,78 @@ class MultiProviderLLM:
         self.limiter = rate_limiter.RateLimiter()
         # "provider:key_id:model" -> thời điểm dùng lại được sau khi nhà cung cấp báo 429
         self._cooldown_until: Dict[str, float] = {}
+        data_dir = getattr(store, "data_dir", None)
+        self.gemini = gemini_quota.GeminiQuota(data_dir / "gemini_quota.json" if data_dir else None)
 
     def _start_cooldown(self, provider: str, key_id: Any, model: str, wait_sec: float) -> None:
         self._cooldown_until[f"{provider}:{key_id}:{model}"] = self.limiter.clock() + wait_sec
 
     def _cooldown_wait(self, provider: str, key_id: Any, model: str) -> float:
+        if provider == "gemini":
+            return self.gemini.blocked_for(key_id, model)
         return max(0.0, self._cooldown_until.get(f"{provider}:{key_id}:{model}", 0.0) - self.limiter.clock())
 
     def clear_cooldowns(self) -> None:
         self._cooldown_until.clear()
+        self.gemini.forget_blocks()
+
+    def gemini_models(
+        self, key_entry: Dict[str, Any], kind: str, tokens: int = 0, web: bool = False, media: bool = False
+    ) -> List[Tuple[str, int]]:
+        """Thang model Gemini của một key cho loại việc này (xem gemini_quota.ladder)."""
+        key_id = key_entry.get("id")
+        paid = key_entry.get("billing_tier") == "paid"
+        return gemini_quota.ladder(kind, tokens, (lambda _m: 0) if paid else (lambda m: self.gemini.spent(key_id, m)), web, media)
+
+    def gemini_search_models(self, key_entry: Dict[str, Any]) -> List[str]:
+        """Model Gemini còn tìm Google được trên key này. Dùng Flash-Lite trước vì chỉ cần tóm tắt kết quả."""
+        key_id = key_entry.get("id")
+        return [
+            m for m, _stage in self.gemini_models(key_entry, gemini_quota.STEP, web=True)
+            if not self.gemini.blocked_for(key_id, m) and not self.gemini.blocked_for(key_id, m + gemini_quota.SEARCH)
+            and not self.gemini.minute_wait(key_id, m, 400)
+        ]
+
+    def note_gemini_search(self, key_id: Any, model: str, status_code: int, text: str) -> None:
+        """Hạn mức tìm Google tính riêng: hết lượt tìm thì model vẫn trò chuyện được."""
+        if status_code == 200:
+            self.gemini.succeeded(key_id, model)
+        elif status_code == 404:
+            self.gemini.block_until_tomorrow(key_id, model)
+        elif _is_quota_error(status_code, text):
+            self.gemini.hit_limit(key_id, model + gemini_quota.SEARCH, text)
+        elif status_code == 400:
+            self.gemini.block_until_tomorrow(key_id, model + gemini_quota.SEARCH)
+
+    def _spread_gemini(
+        self, attempts: List[Tuple[str, str, Dict[str, Any]]], kind: str, tokens: int, media: bool, rotate: bool
+    ) -> List[Tuple[str, str, Dict[str, Any]]]:
+        """Mỗi key Gemini được thử lần lượt nhiều model. Model người dùng tự chọn luôn đứng trước thang."""
+        out: List[Tuple[int, Tuple[str, str, Dict[str, Any]]]] = []
+        for provider, model, entry in attempts:
+            if provider != "gemini":
+                out.append((0, (provider, model, entry)))
+                continue
+            picked = model != gemini_quota.AUTO
+            if picked:
+                out.append((0, (provider, model, entry)))
+            if not picked or rotate:
+                out.extend(
+                    (stage, (provider, m, entry))
+                    for m, stage in self.gemini_models(entry, kind, tokens, media=media) if m != model
+                )
+        return [item for _stage, item in sorted(out, key=lambda x: x[0])]
+
+    def _worth_calling(self, attempts: List[Tuple[str, str, Dict[str, Any]]]) -> List[Tuple[str, str, Dict[str, Any]]]:
+        """Bỏ model Gemini mà Google đã báo còn phải nghỉ lâu, để không gọi hụt."""
+        return [a for a in attempts if a[0] != "gemini" or self.gemini.blocked_for(a[2].get("id"), a[1]) <= MAX_COOLDOWN_WAIT_SEC]
+
+    def _revive_gemini_keys(self) -> None:
+        """Key từng hết sạch lượt mà nay đã có model dùng lại được thì về trạng thái bình thường."""
+        for entry in self.store.get_active_keys("gemini"):
+            until = entry.get("quota_until")
+            if entry.get("status") == "quota_exceeded" and until and until <= self.gemini.now():
+                self.store.update_api_key("gemini", entry["id"], status="untested", last_error="", quota_until=0)
 
     def _rpm_wait(self, provider: str, key_id: Any) -> float:
         rpm = key_roles.rpm_for(self.store.config, provider, key_id)
@@ -1248,13 +1316,17 @@ class MultiProviderLLM:
         """Ghi 1 lượt gọi được gửi ngay, không qua hàng chờ."""
         self.limiter.record(f"{provider}:{key_id}")
 
-    async def _reserve(self, provider: str, key_id: Any, min_interval: float) -> None:
+    async def _reserve(self, provider: str, key_id: Any, min_interval: float, model: str = "", tokens: int = 0) -> None:
         """Space out calls on the same key (free tiers have low RPM) without blocking calls on other keys."""
         bucket = f"{provider}:{key_id}"
+        # Gemini tính hạn mức theo từng model nên đổi model thì không phải giãn cách.
+        pace = f"{bucket}:{model}" if provider == "gemini" else bucket
         now = self.limiter.clock()
-        slot = max(now, self._last_key_call.get(bucket, now - min_interval) + min_interval)
-        self._last_key_call[bucket] = slot
+        slot = max(now, self._last_key_call.get(pace, now - min_interval) + min_interval)
+        self._last_key_call[pace] = slot
         self.limiter.record(bucket, slot - now)
+        if provider == "gemini" and model:
+            self.gemini.note(key_id, model, tokens, slot - now)
         if slot > now:
             await asyncio.sleep(slot - now)
 
@@ -1263,12 +1335,16 @@ class MultiProviderLLM:
         keys: List[Tuple[str, Dict[str, Any]]],
         min_interval: float = 1.6,
         models: Optional[List[str]] = None,
+        tokens: int = 0,
+        picked: Collection[Tuple[Any, str]] = (),
     ) -> int:
         """Chọn key đầu tiên còn lượt gọi trong phút này và giữ 1 lượt; trả về vị trí của key.
 
         Mọi key đều chạm giới hạn thì chờ tới khi có key hồi lượt. Key đã báo hết hạn mức chỉ được chọn khi
         nó đứng đầu danh sách hoặc không còn key nào khác, để không gọi hụt trong lúc các key tốt đang chờ.
-        Có `models` (model của từng key) thì key vừa bị nhà cung cấp báo 429 cũng được bỏ qua tới khi hết hạn chờ.
+        Có `models` (model của từng key) thì key vừa bị nhà cung cấp báo 429 cũng được bỏ qua tới khi hết hạn chờ,
+        và model Gemini đã đủ lượt hoặc token trong phút thì nhường model kế tiếp. Riêng model người dùng tự chọn
+        (`picked`: các cặp mã key, model) và key trả tiền thì không áp bảng miễn phí, chỉ nghỉ khi Google báo.
         """
         waiting = False
         try:
@@ -1277,7 +1353,12 @@ class MultiProviderLLM:
                 cooldowns = [0.0] * len(keys)
                 if models:
                     cooldowns = [self._cooldown_wait(p, k.get("id"), m) for (p, k), m in zip(keys, models)]
-                    waits = [max(w, c) for w, c in zip(waits, cooldowns)]
+                    minutes = [
+                        self.gemini.minute_wait(k.get("id"), m, tokens)
+                        if p == "gemini" and (k.get("id"), m) not in picked and k.get("billing_tier") != "paid" else 0.0
+                        for (p, k), m in zip(keys, models)
+                    ]
+                    waits = [max(x) for x in zip(waits, cooldowns, minutes)]
                 good = [i for i, (_p, k) in enumerate(keys) if k.get("status") != "quota_exceeded"]
                 candidates = sorted({0, *good}) if good else list(range(len(keys)))
                 ready = next((i for i in candidates if waits[i] <= 0), None)
@@ -1303,10 +1384,12 @@ class MultiProviderLLM:
         finally:
             if waiting:
                 await rate_limiter.notify_wait({"state": "end"})
-        await self._reserve(keys[ready][0], keys[ready][1].get("id"), min_interval)
+        await self._reserve(keys[ready][0], keys[ready][1].get("id"), min_interval, models[ready] if models else "", tokens)
         return ready
 
     def _pick_fallback_model(self, provider: str, role: str) -> str:
+        if provider == "gemini" and role != "image_gen":
+            return gemini_quota.AUTO
         prov_cfg = self.store.config.get("providers", {}).get(provider, {})
         cached = prov_cfg.get("cached_models") or []
         tested_model = (prov_cfg.get("tested_model") or "").strip()
@@ -1335,6 +1418,8 @@ class MultiProviderLLM:
         return cached[0] if cached else preferred
 
     def _same_provider_backup_models(self, provider: str, failed_model: str, role: str) -> List[str]:
+        if provider == "gemini":
+            return [m for m in ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite") if m != failed_model]
         prov_cfg = self.store.config.get("providers", {}).get(provider, {})
         cached = prov_cfg.get("cached_models") or []
         cands: List[str] = []
@@ -1344,11 +1429,7 @@ class MultiProviderLLM:
         preferred = DEFAULT_FALLBACK_MODELS.get(provider, {}).get(role, "")
         if preferred and preferred != failed_model and preferred not in cands:
             cands.append(preferred)
-        if provider == "gemini":
-            for m in ("gemini-flash-latest", "gemini-2.5-flash", "gemini-flash-lite-latest"):
-                if m != failed_model and (not cached or m in cached) and m not in cands:
-                    cands.append(m)
-        elif provider == "groq" and role != "vision":  # hai model này không đọc được ảnh
+        if provider == "groq" and role != "vision":  # hai model này không đọc được ảnh
             for m in ("openai/gpt-oss-120b", "openai/gpt-oss-20b"):
                 if m != failed_model and m not in cands:
                     cands.append(m)
@@ -1367,11 +1448,13 @@ class MultiProviderLLM:
         on_reset: Optional[Callable[[], Awaitable[None]]] = None,
         wide_prompt: Optional[str] = None,
         json_example: Optional[str] = None,
+        kind: str = "",
     ) -> Tuple[str, Dict[str, Any]]:
         """Gọi model theo vai trò; áp dụng Chế độ AI (Nhanh/Xem kĩ/Cẩn trọng = low/medium/high) cho MỌI chế độ.
 
         wide_prompt: bản câu hỏi đủ chữ hơn user_prompt, chỉ gửi cho nguồn AI có cửa sổ lớn.
         json_example khác None: câu trả lời phải là JSON (xem context_packer.format_guard).
+        kind: loại việc để chọn model Gemini (gemini_quota: deep, chat, step, quick); để trống thì tự suy ra từ vai trò.
         """
         effort = effort_from_profile(self.store.config.get("settings", {}).get("ai_profile"))
         token = _effort_var.set(effort)
@@ -1381,7 +1464,7 @@ class MultiProviderLLM:
                 sys_p = sys_p + ai_profile_instruction(effort)
             text, meta = await self._complete_impl(
                 role, sys_p, user_prompt, image_base64, max_tokens, media_base64, media_mime, on_delta, on_reset,
-                wide_prompt, json_example,
+                wide_prompt, json_example, kind,
             )
             meta["effort"] = effort
             return text, meta
@@ -1401,6 +1484,7 @@ class MultiProviderLLM:
         on_reset: Optional[Callable[[], Awaitable[None]]] = None,
         wide_prompt: Optional[str] = None,
         json_example: Optional[str] = None,
+        kind: str = "",
     ) -> Tuple[str, Dict[str, Any]]:
         effective_role = "vision" if (image_base64 or media_base64) else role
         role_cfg = self.store.config["model_roles"].get(effective_role) or self.store.config["model_roles"].get(role)
@@ -1408,7 +1492,9 @@ class MultiProviderLLM:
             raise ValueError(f"Unknown model role: {role}")
         primary_provider = role_cfg["provider"]
         primary_model = role_cfg["model"]
-        if not role_cfg.get("user_overridden"):
+        if primary_provider == "gemini" and not role_cfg.get("user_overridden"):
+            primary_model = gemini_quota.AUTO
+        elif not role_cfg.get("user_overridden"):
             prov_tested = (
                 self.store.config.get("providers", {}).get(primary_provider, {}).get("tested_model") or ""
             ).strip()
@@ -1421,7 +1507,7 @@ class MultiProviderLLM:
 
         targets: List[Tuple[str, str]] = [(primary_provider, primary_model)]
         if media_base64 and primary_provider != "gemini" and self.store.get_active_keys("gemini"):
-            targets.insert(0, ("gemini", self._pick_fallback_model("gemini", "vision") or "gemini-2.5-flash"))
+            targets.insert(0, ("gemini", gemini_quota.AUTO))
         if auto_rotate:
             for fb_prov in FALLBACK_PROVIDER_ORDER:
                 if any(p == fb_prov for p, _ in targets):
@@ -1446,8 +1532,6 @@ class MultiProviderLLM:
                     attempts.append((r_provider, own_model, r_entry))
                     continue
                 r_model = primary_model if (r_provider == primary_provider and not (media_base64 and primary_provider != "gemini")) else self._pick_fallback_model(r_provider, effective_role)
-                if media_base64 and r_provider == "gemini" and not r_model:
-                    r_model = "gemini-2.5-flash"
                 if r_model:
                     attempts.append((r_provider, r_model, r_entry))
         if not attempts:
@@ -1456,6 +1540,14 @@ class MultiProviderLLM:
                 usable_keys = [k for k in keys if k.get("status") != "invalid"] or keys
                 for key_entry in usable_keys:
                     attempts.append((provider, model, key_entry))
+        if not kind:
+            deep = role in ("thinking", "coder") or effort_from_profile(self.store.config["settings"].get("ai_profile")) == "high"
+            kind = gemini_quota.STEP if json_example else gemini_quota.DEEP if deep else gemini_quota.CHAT
+        tokens = context_packer.estimate_tokens(system_prompt) + context_packer.estimate_tokens(wide_prompt or user_prompt)
+        tokens += context_packer.IMAGE_TOKENS if image_base64 else 0
+        self._revive_gemini_keys()
+        picked_models = {(k.get("id"), m) for p, m, k in attempts if p == "gemini" and m != gemini_quota.AUTO}
+        attempts = self._spread_gemini(attempts, kind, tokens, bool(media_base64), auto_rotate)
         coord_ref = key_roles.coordinator_key(self.store.config) if routed else None
         sub_slot = key_roles.current_subagent_slot()
 
@@ -1528,6 +1620,8 @@ class MultiProviderLLM:
             latency_ms = int((time.perf_counter() - started) * 1000)
             self.store.update_api_key(provider, key_entry["id"], status="ok", last_latency_ms=latency_ms, last_error="")
             self.store.record_api_usage(provider, key_entry["id"], model, kind=effective_role)
+            if provider == "gemini":
+                self.gemini.succeeded(key_entry["id"], model)
             meta: Dict[str, Any] = {
                 "provider": provider,
                 "model": model,
@@ -1546,7 +1640,7 @@ class MultiProviderLLM:
                 assigned = attempts[0]
                 if assigned[0] != provider or assigned[2].get("id") != key_entry["id"]:
                     meta["rotated_from"] = f"{assigned[0]} key {assigned[2].get('label') or assigned[2].get('id')}"
-            elif provider != primary_provider or model != primary_model:
+            elif provider != primary_provider or primary_model not in (model, gemini_quota.AUTO):
                 meta["rotated_from"] = f"{primary_provider}/{primary_model}"
             return meta
 
@@ -1557,21 +1651,27 @@ class MultiProviderLLM:
 
         for round_idx in range(max_rounds):
             if round_idx > 0:
+                if not self._worth_calling(attempts):
+                    break
                 await asyncio.sleep(10.0)
 
             skipped_providers: set = set()
-            pending = list(attempts)
+            pending = self._worth_calling(attempts) or attempts[:1]  # không còn gì thì gọi một lượt để nhận đúng lỗi
             while True:
                 pending = [a for a in pending if a[0] not in skipped_providers]
                 if not pending:
                     break
-                picked = await self._acquire([(p, k) for p, _m, k in pending], models=[m for _p, m, _k in pending])
+                picked = await self._acquire(
+                    [(p, k) for p, _m, k in pending], models=[m for _p, m, _k in pending], tokens=tokens, picked=picked_models,
+                )
                 provider, model, key_entry = pending.pop(picked)
                 this_key = [(provider, key_entry)]
                 others_left = any(a[0] != provider or a[2]["id"] != key_entry["id"] for a in pending)
 
-                async def _extra(key: List[Tuple[str, Dict[str, Any]]] = this_key) -> None:
+                async def _extra(key: List[Tuple[str, Dict[str, Any]]] = this_key, same: str = model) -> None:
                     await self._acquire(key, min_interval=0.0)
+                    if key[0][0] == "gemini":
+                        self.gemini.note(key[0][1].get("id"), same, tokens)
 
                 _extra_request_gate.set(_extra)
                 key_id = key_entry["id"]
@@ -1581,7 +1681,22 @@ class MultiProviderLLM:
                     text = await _attempt(provider, api_key, model)
                     return text, _success(provider, key_entry, model, started)
                 except QuotaLimitError as qerr:
-                    if _is_hard_quota_error(str(qerr)):
+                    if provider == "gemini":
+                        # Chỉ model này nghỉ, key vẫn chạy tiếp bằng model khác.
+                        rest = self.gemini.hit_limit(key_id, model, str(qerr))
+                        hits = soft_limit_hits.get((provider, key_id, model), 0) + 1
+                        soft_limit_hits[(provider, key_id, model)] = hits
+                        if hits < 3 and rest <= MAX_COOLDOWN_WAIT_SEC:
+                            pending.append((provider, model, key_entry))
+                        out_for = self.gemini.key_out_for(key_id)
+                        if out_for > MAX_COOLDOWN_WAIT_SEC or (not auto_rotate and (key_id, model) in picked_models and rest > MAX_COOLDOWN_WAIT_SEC):
+                            self.store.update_api_key(
+                                provider, key_id, status="quota_exceeded", last_error=str(qerr)[:200],
+                                quota_until=self.gemini.now() + max(out_for, rest if not auto_rotate else 0.0),
+                            )
+                        else:
+                            self.store.update_api_key(provider, key_id, last_error=f"{model} đang hết lượt, đã chuyển model khác.")
+                    elif _is_hard_quota_error(str(qerr)):
                         self.store.update_api_key(
                             provider,
                             key_id,
@@ -1607,6 +1722,13 @@ class MultiProviderLLM:
                     continue
                 except TransientServerError as terr:
                     last_err = terr
+                    if provider == "gemini":
+                        if "(404)" in str(terr):
+                            self.gemini.block_until_tomorrow(key_id, model)  # key này không có model đó
+                        else:
+                            self.gemini.block(key_id, model, gemini_quota.BUSY_SEC)
+                        if auto_rotate or (key_id, model) not in picked_models:
+                            continue
                     # Model 503/high-demand: keep key healthy and slide to an alternate model on same provider immediately
                     for alt_model in self._same_provider_backup_models(provider, model, effective_role):
                         if others_left and not self.has_capacity(provider, key_id):
@@ -1628,6 +1750,7 @@ class MultiProviderLLM:
                         last_error=str(aerr)[:200],
                     )
                     last_err = aerr
+                    pending = [a for a in pending if a[2]["id"] != key_id]
                     continue
                 except ProviderQuirkError as qkerr:
                     last_err = qkerr
@@ -1642,6 +1765,15 @@ class MultiProviderLLM:
                     continue
                 except Exception as exc:
                     last_err = exc
+                    if provider == "gemini":
+                        # Mất mạng thì model nào của key cũng vậy; yêu cầu bị từ chối thì chỉ đáng thử loại model khác.
+                        lost, tier = isinstance(exc, httpx.ConnectError), gemini_quota.tier_of(model)
+                        pending = [
+                            a for a in pending
+                            if a[2]["id"] != key_id or not (lost or gemini_quota.tier_of(a[1]) == tier)
+                        ]
+                        if any(a[2]["id"] == key_id for a in pending):
+                            continue
                     if auto_rotate:
                         continue
                     skipped_providers.add(provider)

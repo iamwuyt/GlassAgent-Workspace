@@ -58,7 +58,7 @@ def test_pacific_midnight_matches_the_real_timezone():
         now = 1767225600 + hour * 3600
         here = datetime.fromtimestamp(now, zone)
         want = (here + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-        assert ai_problems._next_pacific_midnight(now) == want.timestamp(), here
+        assert ai_problems.next_pacific_midnight(now) == want.timestamp(), here
 
 
 def test_reset_time_comes_from_the_provider_or_stays_unknown():

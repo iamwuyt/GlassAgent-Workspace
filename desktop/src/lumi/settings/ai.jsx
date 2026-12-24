@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../../services/api';
+import { GEMINI_AUTO, modelName } from '../../services/models';
 import { Choice, Empty, Field, Fold, Group, Main, More, Page, Row, Small, Toggle } from './parts';
 
 const PROVIDERS = [
@@ -16,7 +17,7 @@ const ROLES = [
   ['chat', 'Trò chuyện'], ['search', 'Tìm kiếm'], ['thinking', 'Suy nghĩ'], ['image_gen', 'Tạo ảnh'],
   ['coder', 'Code'], ['coordinator', 'Agent'], ['vision', 'Nhìn màn hình'],
 ];
-const FALLBACK = { coordinator: { provider: 'groq', model: 'openai/gpt-oss-120b' }, vision: { provider: 'gemini', model: 'gemini-2.5-pro' } };
+const FALLBACK = { coordinator: { provider: 'groq', model: 'openai/gpt-oss-120b' }, vision: { provider: 'gemini', model: GEMINI_AUTO } };
 const roleOf = (roles, key) => roles?.[key] || FALLBACK[key] || roles?.chat || roles?.coordinator || FALLBACK.coordinator;
 
 const draws = (m) => /image|imagen|flux|dall-e|stable|sdxl|deliberate|dreamshaper|majicmix|turbo/i.test(m);
@@ -30,10 +31,11 @@ function ModelOptions({ config, role, now, freeOnly }) {
     const usable = p && (p.no_key_required || p.keys?.some((k) => k.enabled));
     const all = usable ? p.cached_models.filter((m) => !freeOnly || isFree(config, id, m)) : [];
     const list = [...all.filter(fits), ...all.filter((m) => !fits(m))];
+    if (usable && id === 'gemini' && role !== 'image_gen') list.unshift(GEMINI_AUTO);
     if (now.provider === id && now.model && !list.includes(now.model)) list.unshift(now.model);
     return list.length > 0 && (
       <optgroup key={id} label={name}>
-        {list.map((m) => <option key={m} value={`${id}|${m}`}>{m}{isFree(config, id, m) ? ' (miễn phí)' : ''}</option>)}
+        {list.map((m) => <option key={m} value={`${id}|${m}`}>{modelName(m)}{isFree(config, id, m) ? ' (miễn phí)' : ''}</option>)}
       </optgroup>
     );
   });

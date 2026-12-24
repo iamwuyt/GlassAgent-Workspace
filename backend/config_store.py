@@ -8,6 +8,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+import gemini_quota
 import secret_box
 
 
@@ -66,20 +67,15 @@ DEPRECATED_MODEL_MAP: Dict[tuple, str] = {
     ("gemini", "imagen-3.0-generate-002"): "imagen-4.0-generate-001",
 }
 
+GEMINI_FREE_MODELS = [m.id for m in gemini_quota.MODELS]
+
 DEFAULT_CONFIG: Dict[str, Any] = {
     "providers": {
         "gemini": {
             "label": "Google Gemini",
             "keys": [],
-            "cached_models": [
-                "gemini-2.5-pro",
-                "gemini-2.5-flash",
-                "gemini-2.5-flash-image",
-                "imagen-4.0-generate-001",
-            ],
-            "free_models": [
-                "gemini-2.5-flash",
-            ],
+            "cached_models": [*GEMINI_FREE_MODELS, "gemini-2.5-flash-image", "imagen-4.0-generate-001"],
+            "free_models": list(GEMINI_FREE_MODELS),
         },
         "groq": {
             "label": "Groq",
@@ -209,15 +205,15 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         },
         "search": {
             "provider": "gemini",
-            "model": "gemini-2.5-flash",
+            "model": "gemini-auto",
         },
         "thinking": {
             "provider": "gemini",
-            "model": "gemini-2.5-pro",
+            "model": "gemini-auto",
         },
         "coder": {
             "provider": "gemini",
-            "model": "gemini-2.5-flash",
+            "model": "gemini-auto",
         },
         "coordinator": {
             "provider": "groq",
@@ -225,7 +221,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         },
         "vision": {
             "provider": "gemini",
-            "model": "gemini-2.5-pro",
+            "model": "gemini-auto",
         },
         "image_gen": {
             "provider": "gemini",
@@ -346,12 +342,24 @@ class ConfigStore:
     def _migrate_config(cfg: Dict[str, Any]) -> bool:
         """Replace model ids that providers have shut down so old configs keep working."""
         changed = False
-        for role in (cfg.get("model_roles") or {}).values():
+        for role_name, role in (cfg.get("model_roles") or {}).items():
             if not isinstance(role, dict):
                 continue
             key = (role.get("provider"), role.get("model"))
             if key in DEPRECATED_MODEL_MAP:
                 role["model"] = DEPRECATED_MODEL_MAP[key]
+                changed = True
+            # Bản cũ ghim sẵn Gemini 2.5 và model vừa thử key; người dùng chưa tự chọn thì để Lumi xoay model.
+            if (
+                role.get("provider") == "gemini" and not role.get("user_overridden") and role_name != "image_gen"
+                and role.get("model") != gemini_quota.AUTO
+            ):
+                role["model"] = gemini_quota.AUTO
+                changed = True
+        for item in ((cfg.get("providers") or {}).get("gemini") or {}).get("keys") or []:
+            # Bản cũ khóa cả key khi chỉ một model hết lượt.
+            if item.get("status") == "quota_exceeded" and not item.get("quota_until"):
+                item["status"] = "untested"
                 changed = True
         for prov, pdata in (cfg.get("providers") or {}).items():
             if not isinstance(pdata, dict):
@@ -442,6 +450,7 @@ class ConfigStore:
         billing_tier: Optional[str] = None,
         last_latency_ms: Optional[int] = None,
         last_error: Optional[str] = None,
+        quota_until: Optional[float] = None,
     ) -> Optional[Dict[str, Any]]:
         keys = self._config["providers"].get(provider, {}).get("keys", [])
         for item in keys:
@@ -462,6 +471,8 @@ class ConfigStore:
                     item["last_latency_ms"] = last_latency_ms
                 if last_error is not None:
                     item["last_error"] = last_error
+                if quota_until is not None:
+                    item["quota_until"] = quota_until
                 self.save()
                 return item
         return None
@@ -535,6 +546,8 @@ class ConfigStore:
             # text-only providers (Groq, DeepSeek, Mistral…) cannot be handed screenshots
             if role_name == "vision" and provider not in ("gemini", "openai", "anthropic"):
                 continue
+            if provider == "gemini" and role_name != "image_gen":
+                continue  # Gemini tự xoay model, không ghim vào model vừa thử
             if role_cfg.get("provider") == provider and not role_cfg.get("user_overridden"):
                 role_cfg["model"] = clean_model
                 synced.append(role_name)
