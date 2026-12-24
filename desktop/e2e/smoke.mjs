@@ -64,7 +64,14 @@ async function shot(name) {
 // Cài đặt có 6 mục, mỗi mục gồm vài trang.
 const NAV = '.lumi-tabs';
 
+/** Thanh bên chứa danh sách phiên, ô tìm và nút Cài đặt. */
+async function openHistory() {
+  const opener = page.getByTitle('Mở lịch sử cuộc trò chuyện'); // chỉ có khi thanh bên đang thu lại
+  if (await opener.count()) await opener.click();
+}
+
 async function openSettings(tabLabel) {
+  await openHistory();
   await page.getByRole('button', { name: 'Cài đặt', exact: true }).click();
   await page.locator(NAV).waitFor();
   if (!tabLabel) return;
@@ -100,9 +107,7 @@ async function sendAndWait(text) {
 }
 
 async function newChat() {
-  const opener = page.getByTitle('Mở lịch sử cuộc trò chuyện');
-  if (await opener.count()) await opener.click();
-  await page.locator('.left-sidebar:not(.collapsed) .sb-new').click();
+  await page.getByTitle('Cuộc trò chuyện mới').click();
   await page.waitForTimeout(300);
 }
 
@@ -115,6 +120,12 @@ async function setMode(label) {
 /** Các nút phụ nằm trong nút "+". */
 async function openPlus() {
   await page.getByTestId('lumi-plus').click();
+}
+
+/** Giới hạn thời gian, cách duyệt, model, Key API... nằm trong Tùy chọn của nút "+". */
+async function openOptions() {
+  await openPlus();
+  await page.getByTestId('lumi-options').click();
 }
 
 async function closePlus() {
@@ -225,7 +236,7 @@ try {
   });
 
   await step('Nút Key API có trong menu của thanh chat, đang tắt', async () => {
-    await openPlus();
+    await openOptions();
     const chip = page.getByTestId('key-mode-chip');
     await chip.waitFor();
     assert.ok(!(await chip.getAttribute('class')).includes('active'));
@@ -272,7 +283,7 @@ try {
   });
 
   await step('Bật Chế độ Key API từ nút trên thanh chat', async () => {
-    await openPlus();
+    await openOptions();
     await page.getByTestId('key-mode-chip').click();
     await page.getByText('Chế độ Key API', { exact: false }).first().waitFor();
     const card = page.locator('.s-card', { hasText: 'Chế độ Key API' });
@@ -286,7 +297,7 @@ try {
     assert.equal(cfg.settings.key_roles_enabled, true);
     assert.equal(cfg.settings.coordinator_key, keys[0]);
     await closeSettings();
-    await openPlus();
+    await openOptions();
     assert.ok((await page.getByTestId('key-mode-chip').getAttribute('class')).includes('active'));
     await closePlus();
   });
@@ -363,11 +374,11 @@ try {
   });
 
   await step('Lịch sử: mở, tìm, đổi chủ đề', async () => {
-    const toggle = page.getByTitle('Mở lịch sử cuộc trò chuyện');
-    if (await toggle.count()) await toggle.click();
-    await page.getByPlaceholder('Tìm tên phiên hoặc nội dung...').fill('Agent');
+    await openHistory();
+    const find = page.getByLabel('Tìm tên phiên hoặc nội dung');
+    await find.fill('Agent');
     await page.waitForTimeout(300);
-    await page.getByPlaceholder('Tìm tên phiên hoặc nội dung...').fill('');
+    await find.fill('');
     await shot('05-history');
   });
 
@@ -586,7 +597,10 @@ try {
     assert.equal(await row('Việc máy tính').locator('.sb-run.live').count(), 1, 'việc máy tính vẫn đang chạy');
     await shot('12-hai-phien');
     await page.getByText(/^Đã xong: “Việc máy tính/).waitFor({ timeout: 15000 });
-    await page.getByRole('group', { name: 'Lọc theo chế độ' }).getByRole('button', { name: 'Agent', exact: true }).click();
+    const filters = page.getByRole('group', { name: 'Lọc theo chế độ' });
+    assert.equal(await filters.count(), 0, 'chưa tìm thì không có hàng nút lọc');
+    await page.getByLabel('Tìm tên phiên hoặc nội dung').click();
+    await filters.getByRole('button', { name: 'Agent', exact: true }).click();
     assert.equal(await row('Trò chuyện song song').count(), 0);
     await row('Việc máy tính').click();
     await page.getByText('Điều phối trả lời: Việc máy tính').first().waitFor();
@@ -605,7 +619,7 @@ try {
     await remove();
     await page.getByRole('button', { name: 'Hoàn tác' }).waitFor({ state: 'detached', timeout: 8000 });
     assert.equal(await saved(), false);
-    await page.getByRole('group', { name: 'Lọc theo chế độ' }).getByRole('button', { name: 'Tất cả' }).click();
+    await filters.getByRole('button', { name: 'Tất cả' }).click();
   });
 
   await step('Nhật ký Agent: xem từng bước, duyệt ngay trong nhật ký, lọc và xuất tệp', async () => {
@@ -755,7 +769,7 @@ try {
   await step('Agent chạy không giới hạn thời gian: đồng hồ hiện vô cực', async () => {
     await newChat();
     await setMode('Agent');
-    await page.getByTestId('lumi-plus').click();
+    await openOptions();
     const limit = page.getByTitle('Đổi giới hạn thời gian');
     for (let i = 0; i < 6 && !(await limit.getByText('Không giới hạn', { exact: true }).count()); i += 1) {
       await limit.click();
@@ -767,7 +781,7 @@ try {
     assert.equal((await api('/api/config')).settings.default_time_limit_sec, 0);
     await chip.click();
     await chip.waitFor({ state: 'detached' }); // về mức mặc định 5 phút thì ô nhập không còn nhãn
-    await page.getByTestId('lumi-plus').click();
+    await openOptions();
     await limit.getByText('5 phút', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
   });
@@ -775,6 +789,8 @@ try {
   await step('Việc làm tại máy: gợi ý bấm là chạy, 0 token, hẹn giờ đếm ngược rồi bỏ được', async () => {
     await page.getByTitle('Cuộc trò chuyện mới').first().click();
     const chips = page.getByTestId('lumi-chips').getByRole('button');
+    assert.equal(await chips.count(), 0, 'chưa chạm ô nhập thì không có gợi ý');
+    await page.locator('.ph-input').click();
     assert.equal(await chips.count(), 4);
     await shot('goi-y-tai-may');
     await page.locator('.ph-input').fill('hẹn giờ 10 phút');
@@ -790,6 +806,7 @@ try {
     await page.getByText('Hẹn giờ và Pomodoro · Cục bộ · 0 token').waitFor();
     await page.keyboard.press('Escape');
     await page.getByTitle('Cuộc trò chuyện mới').first().click();
+    await page.locator('.ph-input').click();
     await page.getByTestId('lumi-chips').getByRole('button').last().click();
     await page.locator('.msg.assistant').getByText(/Ổ đĩa hệ thống còn trống/).waitFor();
   });
@@ -921,9 +938,7 @@ try {
 
   await step('Báo lỗi: nối kho riêng tư, gửi kèm ảnh, hiện trong danh sách đã gửi', async () => {
     const token = 'github_pat_' + 'a'.repeat(40);
-    const openHistory = page.getByTitle('Mở lịch sử cuộc trò chuyện'); // chỉ có khi thanh bên đang thu lại
-    if (await openHistory.isVisible()) await openHistory.click();
-    await page.locator('.sb-bug').click();
+    await openSettings('Báo lỗi');
     const card = page.getByTestId('bug-card');
     await card.getByLabel('Mô tả vấn đề').fill('Nút gửi bị lệch khi thu nhỏ cửa sổ');
     await page.getByTestId('bug-files').setInputFiles({ name: 'lỗi.png', mimeType: 'image/png', buffer: await page.screenshot() });

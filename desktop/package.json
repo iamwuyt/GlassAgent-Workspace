@@ -13,7 +13,7 @@
     "build:vite": "vite build",
     "build:win": "npm run build:vite && electron-builder --win --x64",
     "test:e2e": "node e2e/smoke.mjs",
-    "test:unit": "node --test electron/updater.test.js electron/pill.test.js tests/sound.test.mjs tests/intro.test.mjs tests/runs.test.mjs tests/runLog.test.mjs tests/voice.test.mjs tests/faces.test.mjs tests/lanScene.test.mjs tests/timers.test.mjs"
+    "test:unit": "node --test electron/updater.test.js electron/pill.test.js tests/sound.test.mjs tests/intro.test.mjs tests/runs.test.mjs tests/runLog.test.mjs tests/voice.test.mjs tests/faces.test.mjs tests/lanScene.test.mjs tests/timers.test.mjs tests/holdHint.test.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.460.0",

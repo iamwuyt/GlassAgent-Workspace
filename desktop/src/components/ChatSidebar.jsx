@@ -1,9 +1,7 @@
-import React, { useMemo, useState } from 'react';
-import { Bug, PanelLeft, Plus, Trash2, Pin, Pencil, Search, Check, X } from 'lucide-react';
-import appLogo from '../assets/logo-glass-agent.png';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { PanelLeft, Settings, Trash2, Pin, Pencil, Search, Check, X } from 'lucide-react';
 import { isLive, runBadge, sessionMode } from '../runs.mjs';
 
-const MODE_LABEL = { chat: 'Chat', agent: 'Agent', image_gen: 'Tạo ảnh', web_builder: 'Code Web', code_studio: 'Viết Code' };
 const FILTERS = [
   ['all', 'Tất cả'],
   ['chat', 'Chat', ['chat']],
@@ -12,29 +10,40 @@ const FILTERS = [
   ['code', 'Code Web', ['web_builder', 'code_studio']],
 ];
 
+/** Trạng thái cần người dùng làm gì đó thì ghi bằng chữ, còn lại chỉ là chấm màu. */
+const NEEDS_WORDS = new Set(['ask', 'bad', 'pause']);
+
 export function ago(sec) {
   const d = Math.max(0, Date.now() / 1000 - (sec || 0));
   if (d < 60) return 'Mới đây';
-  if (d < 3600) return `${Math.floor(d / 60)} phút trước`;
-  if (d < 86400) return `${Math.floor(d / 3600)} giờ trước`;
-  return d < 172800 ? 'Hôm qua' : `${Math.floor(d / 86400)} ngày trước`;
+  if (d < 3600) return `${Math.floor(d / 60)} phút`;
+  if (d < 86400) return `${Math.floor(d / 3600)} giờ`;
+  return d < 172800 ? 'Hôm qua' : `${Math.floor(d / 86400)} ngày`;
 }
 
 export default function ChatSidebar({
   sidebarOpen,
   onClose,
-  onNewChat,
   sessions = [],
   activeSessionId,
   onSelectSession,
   onDeleteSession,
   onTogglePinSession,
   onRenameSession,
-  onReportBug,
+  onOpenSettings,
   runs = {},
 }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState('all');
+  const [finding, setFinding] = useState(false);
+  const footRef = useRef(null);
+  // Hàng nút lọc chỉ hiện khi đang tìm, và ở lại chừng nào còn đang lọc.
+  useEffect(() => {
+    if (!finding || searchQuery || filter !== 'all') return undefined;
+    const leave = (e) => { if (!footRef.current?.contains(e.target)) setFinding(false); };
+    document.addEventListener('pointerdown', leave);
+    return () => document.removeEventListener('pointerdown', leave);
+  }, [finding, searchQuery, filter]);
   const modeOf = (s) => (isLive(runs[s.id]) ? runs[s.id].mode : sessionMode(s));
   const [editingId, setEditingId] = useState(null);
   const [editingTitle, setEditingTitle] = useState('');
@@ -87,7 +96,6 @@ export default function ChatSidebar({
   return (
     <aside className={`left-sidebar ${sidebarOpen ? '' : 'collapsed'}`}>
       <div className="sb-head">
-        <span className="sb-brand" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><img src={appLogo} alt="GlassAgent" style={{ width: 22, height: 22, borderRadius: 6, objectFit: "cover", flexShrink: 0 }} />GlassAgent</span>
         <button
           className="sb-icon-btn no-drag"
           onClick={onClose}
@@ -96,39 +104,6 @@ export default function ChatSidebar({
           <PanelLeft size={16} />
         </button>
       </div>
-
-      <button className="sb-new no-drag" onClick={onNewChat}>
-        <Plus size={15} /> Cuộc trò chuyện mới
-      </button>
-
-      <div className="sb-search-wrap no-drag">
-        <Search size={13} className="sb-search-icon" />
-        <input
-          type="text"
-          className="sb-search-input"
-          placeholder="Tìm tên phiên hoặc nội dung..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-        />
-        {searchQuery && (
-          <button
-            type="button"
-            className="sb-search-clear"
-            onClick={() => setSearchQuery('')}
-            title="Xóa từ khóa"
-          >
-            <X size={12} />
-          </button>
-        )}
-      </div>
-
-      <div className="sb-filters no-drag" role="group" aria-label="Lọc theo chế độ">
-        {FILTERS.map(([id, name]) => (
-          <button type="button" key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{name}</button>
-        ))}
-      </div>
-
-      <div className="sb-label">Phiên làm việc ({filteredSessions.length})</div>
 
       <div className="sb-list no-drag">
         {filteredSessions.length === 0 && (
@@ -178,12 +153,15 @@ export default function ChatSidebar({
               ) : (
                 <>
                   <span className="sb-text">
-                    <span className="sb-kind"><b>{MODE_LABEL[modeOf(s)] || 'Chat'}</b> · {ago(s.updated_at)}</span>
                     <span className="sb-title">
                       {s.pinned && <Pin size={11} className="sb-pin-mark" />}
                       <span className="sb-title-text">{s.title || 'Cuộc trò chuyện mới'}</span>
                     </span>
-                    {badge && <span className={`sb-run ${badge[1]}`} title={badge[0]}>{badge[0]}</span>}
+                    {badge && NEEDS_WORDS.has(badge[1]) && <span className={`sb-run ${badge[1]}`} title={badge[0]}>{badge[0]}</span>}
+                  </span>
+                  <span className="sb-when">
+                    {ago(s.updated_at)}
+                    {badge && !NEEDS_WORDS.has(badge[1]) && <i className={`sb-run ${badge[1]}`} role="img" aria-label={badge[0]} title={badge[0]} />}
                   </span>
                   <div className="sb-item-actions">
                     <button
@@ -220,7 +198,34 @@ export default function ChatSidebar({
           );
         })}
       </div>
-      <button type="button" className="sb-bug" onClick={onReportBug}><Bug size={13} /> Báo lỗi, góp ý</button>
+
+      <div className="sb-bottom no-drag" ref={footRef}>
+        {finding && (
+          <div className="sb-filters" role="group" aria-label="Lọc theo chế độ">
+            {FILTERS.map(([id, name]) => (
+              <button type="button" key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{name}</button>
+            ))}
+          </div>
+        )}
+        <div className="sb-foot">
+          <div className="sb-search-wrap">
+            <Search size={14} className="sb-search-icon" />
+            <input
+              type="text"
+              className="sb-search-input"
+              placeholder="Tìm"
+              aria-label="Tìm tên phiên hoặc nội dung"
+              onFocus={() => setFinding(true)}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            {searchQuery && (
+              <button type="button" className="sb-search-clear" onClick={() => setSearchQuery('')} title="Xóa từ khóa"><X size={12} /></button>
+            )}
+          </div>
+          <button type="button" className="sb-icon-btn" onClick={onOpenSettings} aria-label="Cài đặt" title="Cài đặt (Ctrl + ,)"><Settings size={17} /></button>
+        </div>
+      </div>
     </aside>
   );
 }

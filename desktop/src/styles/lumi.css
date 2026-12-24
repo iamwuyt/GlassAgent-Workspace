@@ -76,9 +76,10 @@
 
 /* ---------- Thanh đầu ---------- */
 .theme-pack-lumi .main-pane { padding: 10px 14px 18px; position: relative; }
-.theme-pack-lumi header.lumi-nav { display: flex; align-items: center; justify-content: space-between; height: 52px; margin: -10px -14px 0; padding: 0 14px; border-bottom: 1px solid color-mix(in srgb, var(--on-wp) 10%, transparent); }
+.theme-pack-lumi header.lumi-nav { display: flex; align-items: center; justify-content: space-between; height: 52px; margin: -10px -14px 0; padding: 0 14px; }
 .lumi-nav-side { display: flex; align-items: center; gap: 4px; }
-.lumi-nav-sep { width: 1px; height: 18px; margin: 0 4px; background: var(--on-wp); opacity: 0.16; }
+.lumi-nav-gap { width: 12px; }
+.lumi-linked { width: 7px; height: 7px; margin-left: 2px; border-radius: 50%; background: #10b981; }
 .theme-pack-lumi .lumi-nav .sb-icon-btn,
 .theme-pack-lumi .lumi-nav .win-btn { color: var(--on-wp-2); width: 30px; height: 30px; }
 .theme-pack-lumi .lumi-nav .sb-icon-btn svg, .theme-pack-lumi .lumi-nav .win-btn svg { stroke-width: 1.7; }
@@ -99,7 +100,7 @@
 .lumi-pop-anchor { position: relative; flex-shrink: 0; }
 .lumi-pop {
   position: absolute; left: 0; z-index: 70;
-  width: 288px; max-height: min(520px, 68vh); overflow-y: auto; padding: 6px;
+  width: 248px; max-height: min(520px, 68vh); overflow-y: auto; padding: 6px;
   border-radius: 18px; border: 1px solid var(--line);
   background: var(--panel); color: var(--t1); box-shadow: var(--panel-shadow);
   animation: lumiPop 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -107,7 +108,6 @@
 .lumi-pop.down { top: calc(100% + 6px); transform-origin: 20px 0; }
 .lumi-pop.up { bottom: calc(100% + 12px); left: -4px; transform-origin: 20px 100%; }
 @keyframes lumiPop { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: none; } }
-.lumi-group + .lumi-group { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
 .lumi-row {
   display: flex; align-items: center; gap: 10px;
   width: 100%; min-height: 38px; padding: 6px 10px; border-radius: 12px;
@@ -116,6 +116,8 @@
 .lumi-row > svg:first-child { color: var(--t3); flex-shrink: 0; }
 .lumi-row:hover { background: rgb(var(--ink, 255 255 255) / 0.06); }
 .lumi-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.lumi-row-go { color: var(--t3); }
+.lumi-row-back { font-weight: 600; }
 .lumi-row-text small { font-size: 11.5px; color: var(--t3); }
 .lumi-row-value { max-width: 118px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--t2); }
 .lumi-row.active { background: rgba(249, 115, 22, 0.10); }
@@ -130,26 +132,19 @@
 }
 .lumi-float { padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; animation: lumiFloat 4.8s ease-in-out infinite; }
 @keyframes lumiFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
-.lumi-greeting { max-width: 26em; font-size: clamp(16px, 2.2vh, 19px); font-weight: 500; line-height: 1.5; letter-spacing: 0; color: var(--on-wp); text-wrap: balance; }
-.lumi-suggest { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
+.lumi-greeting { max-width: 26em; margin-top: 8px; font-size: clamp(19px, 2.7vh, 23px); font-weight: 500; line-height: 1.35; letter-spacing: -0.01em; color: var(--on-wp); text-wrap: balance; }
+.lumi-suggest { display: flex; gap: 8px; width: 100%; padding: 0 4px 12px; overflow-x: auto; scrollbar-width: none; animation: lumiPopIn 0.18s ease both; }
 .lumi-suggest button {
-  padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 500; line-height: 16px; cursor: pointer;
-  color: var(--t1); background: var(--chip); border: 1px solid var(--chip-line);
+  flex: none; padding: 7px 13px; border-radius: 999px; font-size: 12px; font-weight: 500; line-height: 16px; cursor: pointer;
+  color: var(--t1); background: var(--chip); border: 1px solid transparent;
   transition: border-color 0.16s ease, transform 0.12s ease;
 }
 .lumi-suggest button:hover { border-color: var(--accent); }
 .lumi-suggest button:active { transform: scale(0.98); }
-/* Việc làm ngay tại máy: viền đứt để phân biệt với gợi ý chỉ điền ô nhập. */
-.lumi-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-.lumi-chips button {
-  display: inline-flex; align-items: center; gap: 5px;
-  padding: 5px 11px; border-radius: 999px; font-size: 12px; line-height: 16px; cursor: pointer;
-  color: var(--t1); background: transparent; border: 1px dashed var(--chip-line);
-  transition: border-color 0.16s ease, transform 0.12s ease;
-}
+/* Việc làm ngay tại máy có tia chớp, gợi ý chỉ điền ô nhập thì không. */
+.lumi-chips { display: flex; gap: 8px; flex: none; }
+.lumi-chips button { display: inline-flex; align-items: center; gap: 5px; }
 .lumi-chips button svg { color: var(--accent); }
-.lumi-chips button:hover { border-color: var(--accent); }
-.lumi-chips button:active { transform: scale(0.98); }
 
 .lumi-timers { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-bottom: 8px; }
 .lumi-timers > div {
@@ -242,10 +237,9 @@
 .lumi-plus.open svg { transform: rotate(45deg); }
 .lumi-plus svg { transition: transform 0.2s ease; }
 .lumi-hold {
-  display: flex; justify-content: space-between; gap: 12px; width: 100%; padding: 0 14px 7px;
-  font-size: 11.5px; line-height: 16px; color: var(--on-wp); opacity: 0.72; white-space: nowrap;
+  width: 100%; padding: 0 14px 10px; text-align: center;
+  font-size: 12.5px; line-height: 16px; color: var(--on-wp); opacity: 0.72;
 }
-.lumi-hold span:first-child { overflow: hidden; text-overflow: ellipsis; }
 .lumi-ring { position: absolute; inset: 0; }
 .lumi-fly { position: fixed; z-index: 60; pointer-events: none; }
 body:has(.lumi-calm, .lumi-veil) .lumi-fly { visibility: hidden; }
@@ -279,9 +273,12 @@ body:has(.lumi-calm, .lumi-veil) .lumi-fly { visibility: hidden; }
 }
 .stage.theme-pack-lumi.lumi-liquid .bubble { backdrop-filter: blur(20px) saturate(150%) !important; -webkit-backdrop-filter: blur(20px) saturate(150%) !important; }
 .stage.theme-pack-lumi .msg.user .bubble {
-  max-width: 82%; background: rgba(249, 115, 22, 0.85); border-color: transparent;
+  max-width: 82%; padding: 10px 16px; border-radius: 20px; border-color: transparent;
+  background: rgb(var(--ink, 255 255 255) / 0.07);
 }
-.stage.theme-pack-lumi.lumi-ink-light .msg.user .bubble { color: #fff; }
+/* Câu trả lời nằm thẳng trên nền trắng hoặc đen. Hình nền khác thì giữ khung để đọc được chữ. */
+.stage.theme-pack-lumi.lumi-plain .msg.assistant .bubble { max-width: 100%; padding: 4px 6px; background: none; border-color: transparent; }
+.stage.theme-pack-lumi:not(.lumi-plain) .msg.user .bubble { background: var(--panel); }
 /* Câu trả lời thường không cần dòng tên và model; rê chuột vào bong bóng thì vẫn xem được. */
 .theme-pack-lumi .agent-meta.plain { display: none; }
 .theme-pack-lumi .msg.agent-reply { padding-left: 14px; }
@@ -325,7 +322,6 @@ body:has(.lumi-calm, .lumi-veil) .lumi-fly { visibility: hidden; }
 
 /* ---------- Lịch sử, Cài đặt và các bảng còn lại ---------- */
 .theme-pack-lumi .left-sidebar { background: var(--panel) !important; border-right-color: var(--line); box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
-.theme-pack-lumi .sb-new { background: rgb(var(--ink, 255 255 255) / 0.05); border-color: var(--line); box-shadow: none; }
 .theme-pack-lumi .sb-rename-input { background: var(--field); color: var(--t1); }
 .theme-pack-lumi .modal-overlay { background: rgba(15, 23, 42, 0.28); }
 .stage.theme-pack-lumi .modal,
@@ -559,8 +555,14 @@ body:has(.lumi-calm, .lumi-veil) .lumi-fly { visibility: hidden; }
 .sb-filters button[aria-pressed='true'] { background: var(--accent-solid, #D4470C); border-color: transparent; color: #fff; }
 .sb-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .sb-text .sb-title { flex: none; }
-.sb-kind { font-size: 10.5px; color: rgb(var(--ink, 255 255 255) / .68); }
-.sb-kind b { font-weight: 600; }
+.sb-when { display: flex; align-items: center; gap: 7px; flex: none; font-size: 12px; color: rgb(var(--ink, 255 255 255) / .62); }
+.theme-pack-lumi .sb-item { padding: 10px; font-size: 13.5px; border: 0; }
+.theme-pack-lumi .sb-item.active { background: rgb(var(--ink, 255 255 255) / .07); }
+.theme-pack-lumi .sb-item:is(:hover, :focus-within) .sb-when { display: none; }
+.theme-pack-lumi .sb-foot { display: flex; align-items: center; gap: 4px; }
+.theme-pack-lumi .sb-foot .sb-search-wrap { flex: 1; margin: 0; }
+.theme-pack-lumi .sb-foot .sb-search-input { border-color: transparent; background: none; font-size: 13.5px; }
+.theme-pack-lumi .sb-foot .sb-search-input:focus { background: rgb(var(--ink, 255 255 255) / .06); }
 .sb-run {
   display: flex;
   align-items: center;
@@ -572,12 +574,12 @@ body:has(.lumi-calm, .lumi-veil) .lumi-fly { visibility: hidden; }
 }
 .sb-run::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .sb-run.ask { color: #FDBA74; }
-.sb-run.live { color: #93C5FD; }
+.sb-run.live { color: #FB923C; }
 .sb-run.done { color: #86EFAC; }
 .sb-run.bad { color: #FCA5A5; }
 /* Nền sáng, chữ tối: màu trạng thái đậm hơn để đọc được */
 .lumi-ink-dark .sb-run.ask { color: #B45309; }
-.lumi-ink-dark .sb-run.live { color: #1D4ED8; }
+.lumi-ink-dark .sb-run.live { color: #F97316; }
 .lumi-ink-dark .sb-run.done { color: #15803D; }
 .lumi-ink-dark .sb-run.bad { color: #B91C1C; }
 .sb-run.pause { color: rgb(var(--ink, 255 255 255) / .72); }
@@ -736,8 +738,6 @@ body:has(.lumi-calm, .lumi-veil) .lumi-fly { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .lumi-mini-scan b { animation: none; top: 50%; } .lumi-meet { animation: none; } }
 
 /* ---------- báo lỗi và góp ý ---------- */
-.sb-bug { flex: none; display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; margin: 8px 10px 10px; border: 1px solid rgb(var(--ink) / .14); border-radius: 12px; background: transparent; color: rgb(var(--ink) / .8); font: inherit; font-size: 12.5px; cursor: pointer; }
-.sb-bug:hover { border-color: var(--accent); color: rgb(var(--ink)); }
 .bug-stack { display: flex; flex-direction: column; gap: 12px; }
 .bug-send { display: inline-flex; align-items: center; justify-content: center; gap: 7px; align-self: flex-start; min-width: 96px; }
 .bug-head { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13px; }
