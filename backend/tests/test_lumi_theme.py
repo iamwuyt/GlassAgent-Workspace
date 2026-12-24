@@ -36,7 +36,7 @@ def test_old_backup_cannot_bring_the_classic_look_back(config_path):
     }})
     public = store.get_public_config()
     assert (public["settings"]["theme_pack"], public["settings"]["lumi_look"]) == ("lumi", "liquid")
-    assert public["model_roles"]["chat"]["model"] == "openai/gpt-oss-120b"
+    assert public["model_roles"]["chat"]["model"] == "groq-auto"
 
 
 def test_settings_api_ignores_theme_pack():

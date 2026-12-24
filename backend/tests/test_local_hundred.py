@@ -240,13 +240,13 @@ def test_copy_path_of_the_chosen_file(desk):
 
 
 def test_biggest_files(desk, monkeypatch):
-    for name, count in (("to.bin", 5000), ("nhỏ.bin", 10)):
+    for name, count in (("to.bin", 50_000), ("nhỏ.bin", 10)):
         (desk.home / name).write_bytes(b"x" * count)
     monkeypatch.setattr(files.Path, "home", classmethod(lambda _c: desk.home))
     monkeypatch.setattr(files, "_drives", lambda: [])
-    monkeypatch.setattr(files, "BIG", 4000)
+    monkeypatch.setattr(files, "BIG", 40_000)  # lớn hơn tệp cài đặt của app nằm cùng thư mục
     answer = said(desk, "tìm tệp nặng nhất")
-    assert "1. 5 KB: " in answer and "to.bin" in answer and "nhỏ.bin" not in answer
+    assert "1. 49 KB: " in answer and "to.bin" in answer and "nhỏ.bin" not in answer
 
 
 # ---------- clipboard ----------

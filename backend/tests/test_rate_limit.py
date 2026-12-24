@@ -57,7 +57,7 @@ def sent(clock, monkeypatch):
 def make(clock, auto_rotate=True, **settings):
     llm = MultiProviderLLM(Store(auto_rotate=auto_rotate))
     llm.store.config["settings"].update(settings)
-    llm.limiter.clock = lambda: clock.now
+    llm.limiter.clock = llm.quota.now = lambda: clock.now
     return llm
 
 
