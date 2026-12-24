@@ -14,6 +14,7 @@ import run_log
 
 from . import registry, router
 from .clipboard import History
+from .habits_store import HabitStore
 
 log = logging.getLogger(__name__)
 LABEL = "Cục bộ · 0 token"
@@ -66,6 +67,7 @@ class LocalAsk:
 class LocalRunner:
     def __init__(self, store: Any, timers: Any, bridge: Callable[[], Any] = lambda: None) -> None:
         self.ctx = registry.Context(store, timers, History(), bridge)
+        self.habits = HabitStore(store.data_dir / "habits.json", registry.PLATFORM)
         self._tasks: Set[asyncio.Task] = set()
 
     @staticmethod
@@ -77,7 +79,13 @@ class LocalRunner:
         if sure:
             found = self.match(prompt)
             return router.Guess(found) if found else None
-        return router.guess(prompt, registry.PLATFORM, near=near and self.ctx.store.config["settings"].get("local_confirm", "auto") != "off")
+        return router.guess(prompt, registry.PLATFORM, near=near and self.ctx.store.config["settings"].get("local_confirm", "auto") != "off", habits=self.habits)
+
+    def _learn(self, guess: router.Guess, session_id: str, prompt: str, picked: Optional[router.Match]) -> None:
+        """Nhớ lựa chọn trên thẻ hỏi lại. Câu rõ ràng mà bấm "Chạy ngay" thì không có gì để học, phiên tạm thì không ghi lại gì."""
+        clear = picked == guess.best and not guess.learned and not guess.must_ask("auto")
+        if not clear and not (self.ctx.store.get_session(session_id) or {}).get("temp"):
+            self.habits.learn(prompt, picked)
 
     async def _attempt(self, work: Callable[..., Any], *args: Any) -> tuple[Any, bool]:
         try:
@@ -95,6 +103,8 @@ class LocalRunner:
         """Lumi hỏi lại rồi mới chạy. False: không cần hỏi. Phần còn lại chạy nền khi có câu trả lời."""
         settings = self.ctx.store.config["settings"]
         if not guess.must_ask(settings.get("local_confirm", "auto"), settings.get("orange_ask", True)):
+            if guess.learned:
+                self.habits.used(prompt)
             return False
         now = dt.datetime.now()
         ask = LocalAsk(session_id, guess.best.name, router.question(guess.best, now), [router.label(m, now) for m in guess.others])
@@ -116,6 +126,7 @@ class LocalRunner:
             await self._report(guess.best, ask.session_id, prompt, emit, registry.Reply("Mình dừng ở đây, chưa làm gì cả."), False, time.time())
             return
         found = guess.others[int(choice) - 1] if choice.isdigit() else guess.best
+        self._learn(guess, ask.session_id, prompt, None if choice == "ai" else found)
         if choice == "ai" or not await self.run(found, ask.session_id, prompt, emit, chat_mode, hold, told=True):
             self.ctx.store.take_back(ask.session_id, prompt)  # AI tự ghi lại câu này khi bắt đầu
             await to_ai()

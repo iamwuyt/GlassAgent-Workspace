@@ -18,7 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 import mimetypes
 import urllib.request
 from fastapi.responses import FileResponse, JSONResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from agent_engine import AgentEngine
 from run_pool import RunPool
@@ -890,6 +890,45 @@ async def discard_bug_report(key: str) -> Dict[str, Any]:
 async def list_local_actions() -> Dict[str, Any]:
     """Các tác vụ PC tự làm tại máy, không tốn token AI."""
     return {"actions": local_registry.catalog(), "chips": local_registry.RULES["chips"][local_registry.PLATFORM]}
+
+
+class HabitBody(BaseModel):
+    said: str = Field(min_length=1, max_length=2000)
+    to: str = ""
+    op: str = ""
+    say: str = ""
+    count: int = 1
+    last: float = 0.0
+
+
+def _habits() -> Dict[str, Any]:
+    return {"habits": local_runner.habits.rows()}
+
+
+@app.get("/api/habits")
+async def list_habits() -> Dict[str, Any]:
+    """Thói quen câu lệnh Lumi đã học, chỉ nằm trong máy này."""
+    return _habits()
+
+
+@app.delete("/api/habits")
+async def clear_habits() -> Dict[str, Any]:
+    local_runner.habits.clear()
+    return _habits()
+
+
+@app.post("/api/habits/forget")
+async def forget_habit(body: HabitBody) -> Dict[str, Any]:
+    local_runner.habits.forget(body.said)
+    return _habits()
+
+
+@app.post("/api/habits/restore")
+async def restore_habit(body: HabitBody) -> Dict[str, Any]:
+    """Hoàn tác một lần xóa: nhận lại nguyên dòng vừa xóa."""
+    if not local_runner.habits.restore(body.model_dump()):
+        raise HTTPException(status_code=400, detail="Không trả lại được thói quen này.")
+    return _habits()
 
 
 @app.post("/api/unlock")

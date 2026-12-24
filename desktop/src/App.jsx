@@ -42,6 +42,8 @@ import ProblemCard from './lumi/ProblemCard';
 import LogPanel from './lumi/LogPanel';
 import { IDLE, clockText, desktopRunId, finished, isLive, reduceRun, sessionMode, syncRuns } from './runs.mjs';
 import Tour from './lumi/Tour';
+import GuideCenter from './lumi/GuideCenter';
+import { linkTarget } from './lumi/guide.mjs';
 import { lumiSettings, useSlot } from './lumi/looks';
 import { setLumiEyes, setLumiGaze, setLumiSaver } from './lumi/Lumi';
 import { AppLock, Veil, isVeilKey } from './lumi/Veil';
@@ -148,6 +150,7 @@ export default function App() {
   const [lumiFlash, setLumiFlash] = useState(null);
   const [intro, setIntro] = useState(null);
   const [touring, setTouring] = useState(false);
+  const [guiding, setGuiding] = useState(false);
   const [themeMediaUrls, setThemeMediaUrls] = useState({});
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [galleryImages, setGalleryImages] = useState([]);
@@ -1632,6 +1635,13 @@ export default function App() {
     sound.sfx('glass_slide');
   }
 
+  function replayTour() {
+    setSettingsOpen(false);
+    setGuiding(false);
+    handleNewChat();
+    setTouring(true);
+  }
+
   /** Tiếng tạm biệt dài gần nửa giây nên cửa sổ đợi một nhịp rồi mới đóng. */
   function closeApp() {
     if (!glassSound) { window.glassElectron?.close?.(); return; }
@@ -2227,7 +2237,8 @@ export default function App() {
         onRunPlaybook={handleRunPlaybook}
         logSessions={settingsOpen ? sessions.filter((s) => sessionMode(s) === 'agent' || (s.messages || []).some((m) => m.local)).map((s) => ({ id: s.id, title: s.title, when: ago(s.updated_at) })) : []}
         onOpenLog={(id) => { setSettingsOpen(false); openSession(id); openLog(id); }}
-        onReplayTour={() => { setSettingsOpen(false); handleNewChat(); setTouring(true); }}
+        onReplayTour={replayTour}
+        onGuide={() => { setSettingsOpen(false); setGuiding(true); sound.sfx('glass_slide'); }}
       />
 
       {log && !pillMode && (
@@ -2245,6 +2256,14 @@ export default function App() {
         />
       )}
       {calm && !pillMode && <CalmScreen key={calm.key} view={calm} light={lumi.lightInk} onClose={() => setCalm(null)} />}
+      {guiding && (
+        <GuideCenter
+          light={lumi.lightInk}
+          onLink={(to) => { const { tab, sounds } = linkTarget(to); setGuiding(false); setBrowseSounds(sounds); openSettingsTab(tab); }}
+          onReplayTour={replayTour}
+          onClose={() => setGuiding(false)}
+        />
+      )}
       {touring && <Tour light={lumi.lightInk} onDone={closeTour} />}
       {intro && <Intro intro={intro} onDone={closeIntro} />}
       {veiled && <Veil light={lumi.lightInk} onClose={() => setVeiled(false)} />}

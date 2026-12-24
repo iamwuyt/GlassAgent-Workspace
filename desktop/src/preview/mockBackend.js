@@ -93,6 +93,11 @@ const db = {
       updated_at: nowSec() - 4000,
     },
   ],
+  habits: [
+    { said: 'tat wifi', to: '05', op: 'off', say: '', count: 6, last: 3, name: 'Tắt Wi-Fi' },
+    { said: 'hẹn giờ', to: '41', op: '', say: 'hẹn giờ 10 phút', count: 3, last: 2, name: 'Hẹn giờ 10 phút' },
+    { said: 'khóa máy tính', to: 'always_ai', op: '', say: '', count: 1, last: 1, name: 'Hỏi AI' },
+  ],
   memories: [
     { id: 'm1', category: 'preference', content: 'Quýt thích câu trả lời ngắn, có gạch đầu dòng.', created_at: nowSec() - 9000 },
   ],
@@ -250,6 +255,11 @@ const routes = [
     db.playbooks = db.playbooks.filter((p) => p.id !== m[1]);
     return { ok: true };
   }],
+  ['GET', /^\/api\/bug-report$/, () => ({ connected: true, repo: 'glassagent-gop-y', default_repo: 'glassagent-gop-y', waiting: [], sent: [] })],
+  ['GET', /^\/api\/habits$/, () => ({ habits: db.habits })],
+  ['DELETE', /^\/api\/habits$/, () => { db.habits = []; return { habits: [] }; }],
+  ['POST', /^\/api\/habits\/forget$/, (_m, body) => { db.habits = db.habits.filter((h) => h.said !== body.said); return { habits: db.habits }; }],
+  ['POST', /^\/api\/habits\/restore$/, (_m, body) => { db.habits = [...db.habits, body].sort((a, b) => b.last - a.last); return { habits: db.habits }; }],
   ['GET', /^\/api\/memories$/, () => ({ ok: true, memories: db.memories })],
   ['POST', /^\/api\/memories$/, (_m, body) => {
     const mem = { id: uid(), created_at: nowSec(), ...body };

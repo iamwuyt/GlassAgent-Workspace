@@ -36,6 +36,7 @@ import { LUMI_EYES, LUMI_LOOKS, LUMI_WALLPAPERS, WALLPAPER_AUTO, lumiSettings } 
 import { sound } from '../lumi/sound';
 import SoundCard from '../lumi/SoundCard';
 import { LogList, SettingsTabs } from '../lumi/settingsTabs';
+import HabitsCard from '../lumi/HabitsCard';
 
 const SKILL_CONVERTER_PROMPT = `Hãy đóng vai Kỹ sư chuyển đổi Skill cho GlassAgent (Windows 10/11 Desktop Agent).
 Dưới đây là Skill / Quy trình thao tác có sẵn từ AI khác (Claude in Chrome, Antigravity, hoặc hướng dẫn công việc của tôi).
@@ -119,6 +120,7 @@ export default function SettingsModal({
   onMinimizeToPill,
   onRunPlaybook,
   onReplayTour,
+  onGuide,
   browseSounds = false,
   logSessions = [],
   onOpenLog,
@@ -560,8 +562,8 @@ export default function SettingsModal({
                 {tab === 'mobile' && 'Kết nối điện thoại'}
                 {tab === 'keyroles' && 'Chế độ Key API'}
                 {tab === 'update' && 'Cập nhật'}
-                {tab === 'bugs' && <BugCard lastSession={logSessions[0]} />}
-          {tab === 'logs' && 'Việc đã chạy'}
+                {tab === 'bugs' && 'Báo lỗi'}
+                {tab === 'logs' && 'Việc đã chạy'}
               </div>
               <div className="settings-pane-sub">
                 {tab === 'keys' && 'Kết nối nhà cung cấp AI, kiểm tra key và xem danh sách model sẵn có.'}
@@ -927,6 +929,13 @@ export default function SettingsModal({
           {tab === 'safety' && (
             <>
               <div className="s-card">
+                <div style={{ fontWeight: 600, fontSize: 13.5 }}>Hướng dẫn</div>
+                <div className="lumi-replay">
+                  <button type="button" className="mini-btn peach" onClick={onGuide}><BookOpen size={13} /> Hướng dẫn sử dụng chi tiết</button>
+                  <button type="button" className="mini-btn" onClick={onReplayTour}>Chạy lại hướng dẫn tương tác từng bước</button>
+                </div>
+              </div>
+              <div className="s-card">
                 <div style={{ fontWeight: 600, fontSize: 13.5 }}>Chế độ ứng dụng</div>
                 <div className="mode-choice-grid">
                   <button
@@ -1219,6 +1228,7 @@ export default function SettingsModal({
 
           {tab === 'keyroles' && <KeyRolesCard config={config} onPatch={handleSettingPatch} />}
           {tab === 'update' && <UpdateCard />}
+          {tab === 'bugs' && <BugCard lastSession={logSessions[0]} />}
           {tab === 'logs' && <LogList sessions={logSessions} onOpen={onOpenLog} />}
 
           {tab === 'mcp' && (
@@ -1318,6 +1328,7 @@ export default function SettingsModal({
                 </button>
               </div>
             </div>
+            <HabitsCard />
             <div className="s-card">
               <div style={{ fontWeight: 600, fontSize: 13.5 }}>Bộ nhớ dài hạn và Ngữ cảnh cá nhân</div>
               <div style={{ fontSize: 12, color: 'rgb(var(--ink, 255 255 255) / .78)' }}>

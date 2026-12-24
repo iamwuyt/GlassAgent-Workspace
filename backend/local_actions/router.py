@@ -12,9 +12,12 @@ import unicodedata
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Pattern, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Pattern, Tuple
 
 from . import calc, clock
+
+if TYPE_CHECKING:
+    from .habits_store import HabitStore
 
 RULES: Dict[str, Any] = json.loads((Path(__file__).with_name("rules.json")).read_text(encoding="utf-8"))
 MAX_LENGTH = 120
@@ -59,9 +62,12 @@ class Guess:
     others: Tuple[Match, ...] = ()
     confidence: int = 100
     exact: bool = True  # False: không luật nào khớp trọn câu, `best` chỉ là lệnh có lời nói giống nhất
+    learned: bool = False  # `best` lấy từ thói quen của người dùng, xem habits_store.py
 
     def must_ask(self, mode: str, orange_asks: bool = True) -> bool:
         """Có hỏi lại trước khi chạy không. Việc Tầng Cam đã có câu hỏi riêng nên chỉ hỏi thêm khi câu dễ nhầm."""
+        if self.learned and self.best.tier == "green":
+            return mode == "always"
         unsure = self.confidence < SURE
         if not self.exact:
             return True
@@ -124,12 +130,23 @@ def _rules(platform: str, plain: bool) -> List[Tuple[Dict[str, Any], Dict[str, A
 
 def match(text: str, platform: str = "pc") -> Optional[Match]:
     """Tác vụ tại máy khớp với câu này, hoặc None để chuyển cho AI."""
-    return next(iter(_matches(text, platform)), None)
+    return next(iter(matches(text, platform)), None)
 
 
-def guess(text: str, platform: str = "pc", now: Optional[dt.datetime] = None, *, near: bool = True) -> Optional[Guess]:
-    """Như `match` nhưng kèm độ tin cậy và các lệnh gần nghĩa. `near`: đoán cả câu chưa luật nào khớp trọn."""
-    found = _matches(text, platform)
+def guess(text: str, platform: str = "pc", now: Optional[dt.datetime] = None, *, near: bool = True, habits: Optional[HabitStore] = None) -> Optional[Guess]:
+    """Như `match` nhưng kèm độ tin cậy và các lệnh gần nghĩa. `near`: đoán cả câu chưa luật nào khớp trọn.
+
+    `habits`: thói quen nói của người dùng, được xét trước mọi luật. Câu đã học là để AI thì trả về None.
+    """
+    habit = habits.find(text) if habits else None
+    if habits and habit:
+        if habit.ai:
+            return None
+        known = habits.match(habit, text)
+        if known:
+            usual = guess(text, platform, now, near=near)
+            return Guess(known, tuple(_apart([known, *((usual.best, *usual.others) if usual else ())])[1:3]), learned=True)
+    found = matches(text, platform)
     said = clean(text)
     if not found:
         tries = _missing(said, platform) if near else []
@@ -245,6 +262,11 @@ def label(m: Match, now: dt.datetime) -> str:
     return m.eg.replace("{time}", clock.spoken_time(_due(m, now), now)) if "time" in m.args else m.eg
 
 
+def name(action_id: str) -> str:
+    """Tên tác vụ, rỗng khi không có mã này."""
+    return next((a["name"] for a in RULES["actions"] if a["id"] == action_id), "")
+
+
 def question(m: Match, now: dt.datetime) -> str:
     return f"Ý bạn là {label(m, now)} phải không?"
 
@@ -265,7 +287,7 @@ def answer(text: str) -> str:
     return ""
 
 
-def _matches(text: str, platform: str) -> List[Match]:
+def matches(text: str, platform: str = "pc") -> List[Match]:
     """Mọi tác vụ có luật khớp trọn câu, theo thứ tự ưu tiên."""
     raw = unicodedata.normalize("NFC", text).strip()  # đường dẫn có dấu ? và dấu chấm nên xét trước khi bỏ dấu câu
     link = re.fullmatch(RULES["url"], raw, re.IGNORECASE)
