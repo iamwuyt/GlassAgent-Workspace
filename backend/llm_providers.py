@@ -1231,6 +1231,14 @@ class MultiProviderLLM:
         self._cooldown_until.clear()
         self.quota.forget_blocks()
 
+    def lead_provider(self, role: str) -> str:
+        """Hãng của key sẽ được hỏi đầu tiên cho vai này."""
+        routed = key_roles.route_keys(self.store.config, role, True)
+        if routed:
+            return routed[0][0]
+        chosen = str(self.store.config["model_roles"].get(role, {}).get("provider") or "")
+        return next((p for p in (chosen, *FALLBACK_PROVIDER_ORDER) if p and self.store.get_active_keys(p)), "")
+
     def rotation(
         self, provider: str, key_entry: Dict[str, Any], kind: str, tokens: int = 0, web: bool = False, media: bool = False, image: bool = False,
     ) -> List[Tuple[str, int]]:

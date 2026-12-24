@@ -389,6 +389,30 @@ def test_groq_question_too_long_is_not_repeated_on_every_model(clock, monkeypatc
     assert llm.quota.key_out_for("groq:x1") == 0
 
 
+def test_groq_agent_follows_its_own_order(clock, monkeypatch):
+    llm, _server = compat(clock, monkeypatch, "groq", lambda m, log: None)
+    llm.store.config["model_roles"]["coordinator"] = {"provider": "groq", "model": "openai/gpt-oss-120b", "user_overridden": True}
+    assert asyncio.run(ask(llm, 1, "coordinator", kind=mq.PLAN)) == ["openai/gpt-oss-120b"]
+    assert asyncio.run(ask(llm, 1, "vision", kind=mq.STEP, image_base64="AA")) == ["qwen/qwen3.8-27b"]
+    clock.now += 61
+    llm.quota.note("groq:x1", "openai/gpt-oss-20b", 4000)
+    assert asyncio.run(ask(llm, 1, "coordinator", kind=mq.TAP)) == ["openai/gpt-oss-20b"]
+    llm.quota.note("groq:x1", "openai/gpt-oss-20b", 4000)  # hết token phút này
+    assert asyncio.run(ask(llm, 1, "coordinator", kind=mq.TAP)) == ["openai/gpt-oss-120b"]
+    clock.now += 61
+    assert asyncio.run(ask(llm, 1, "coordinator", kind=mq.TAP)) == ["openai/gpt-oss-20b"]
+
+
+def test_lead_provider_follows_the_key_roles(clock, google):
+    llm = make(clock)
+    assert llm.lead_provider("coordinator") == "gemini"
+    llm.store.config["providers"]["groq"] = {"keys": [key_entry("x1")]}
+    llm.store.config["model_roles"]["coordinator"] = {"provider": "groq", "model": "groq-auto"}
+    assert llm.lead_provider("coordinator") == "groq" and llm.lead_provider("vision") == "gemini"
+    llm.store.config["providers"].pop("gemini")
+    assert llm.lead_provider("vision") == "groq"
+
+
 def test_groq_picture_goes_to_the_model_that_sees(clock, monkeypatch):
     llm, _server = compat(clock, monkeypatch, "groq", lambda m, log: None)
     assert asyncio.run(ask(llm, 1, "vision", image_base64="AA")) == ["qwen/qwen3.8-27b"]

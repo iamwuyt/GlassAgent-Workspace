@@ -7,7 +7,8 @@ OpenRouter tính chung mọi model miễn phí của tài khoản, nên đổi m
 - Gemini: việc khó dùng model mạnh trước. Bước của Agent chỉ đọc chữ (TAP) và việc vặt dùng hai model Gemma trước, bước
   cần nhìn ảnh (STEP) dùng Flash-Lite trước. Model mạnh chỉ có 20 lượt mỗi ngày nên để dành lúc khó:
   lập kế hoạch (PLAN) hoặc bước đang kẹt, theo thứ tự HARD_ORDER Quýt chọn.
-  Groq và OpenRouter có số lượt như nhau ở mọi model nên luôn dùng model tốt trước, trừ việc vặt.
+- Groq khi chạy Agent (Quýt chọn): lập kế hoạch 120B, nhìn ảnh Qwen, bấm nút 20B rồi 120B. Các việc khác của Groq và mọi
+  việc của OpenRouter dùng model tốt trước, trừ việc vặt, vì model nào cũng có số lượt như nhau.
 - Lượt đếm tại máy chỉ để chọn model còn chỗ. Hãng báo hết thì tin hãng: nghỉ đúng thời gian được báo, hoặc tới lúc sang
   ngày mới (Gemini: 0 giờ theo giờ Thái Bình Dương, OpenRouter: 0 giờ UTC).
 
@@ -47,6 +48,9 @@ DEEP, CHAT, PLAN, STEP, TAP, QUICK = "deep", "chat", "plan", "step", "tap", "qui
 AGENT = (PLAN, STEP, TAP)
 # Bước khó của Agent: Flash đời thấp trước, không được mới tới Helium và Hydrogen
 HARD_ORDER = ("gemini-3-flash-preview", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-helium", "gemini-4-hydrogen")
+
+GROQ_PLANNER = "openai/gpt-oss-120b"  # gỡ rối trên Groq luôn hỏi model này, sau khi model nhìn ảnh đã mô tả màn hình
+PLAN_RESERVE = 20  # bấm nút trên Groq chừa lại ngần này lượt mỗi ngày của model lập kế hoạch
 
 
 @dataclass(frozen=True)
@@ -97,9 +101,9 @@ def tier_of(provider: str, model: str) -> str:
 
 
 def saves_picked(provider: str, kind: str, model: str) -> bool:
-    """Model mạnh của Gemini miễn phí chỉ có vài chục lượt mỗi ngày, nên Agent không dồn mọi bước vào model người dùng
-    chọn mà theo thang của loại việc."""
-    return provider == "gemini" and kind in AGENT and model in HARD_ORDER
+    """Model miễn phí có ít lượt mỗi ngày, nên Agent không dồn mọi bước vào model mạnh của Gemini hay một model Groq người
+    dùng chọn mà theo thang của loại việc."""
+    return kind in AGENT and (model in HARD_ORDER if provider == "gemini" else provider == "groq" and (provider, model) in _BY_ID)
 
 
 def outgrown(used: Iterable[str]) -> Set[str]:
@@ -112,6 +116,8 @@ def outgrown(used: Iterable[str]) -> Set[str]:
 def _order(provider: str, kind: str) -> Tuple[str, ...]:
     if kind == QUICK or (kind == TAP and provider == "gemini"):
         return _SMALL_FIRST
+    if kind == TAP and provider == "groq":
+        return ("small", "strong", "lite")
     return ("lite", "small", "strong") if kind == STEP and provider == "gemini" else _GOOD_FIRST
 
 
@@ -137,7 +143,7 @@ def ladder(
             if web and m.id == "gemini-helium":  # gói miễn phí của Helium không có Google Search
                 continue
             used = spent(m.id)
-            if used >= m.rpd:
+            if used >= m.rpd - (PLAN_RESERVE if kind == TAP and m.id == GROQ_PLANNER else 0):
                 full.append((m.id, 2))
             elif tier == order[-1]:
                 tail.append((m.id, 1))
