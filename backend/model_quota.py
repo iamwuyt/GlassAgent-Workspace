@@ -4,7 +4,8 @@ Gemini và Groq tính hạn mức riêng cho từng model, nên một model hế
 OpenRouter tính chung mọi model miễn phí của tài khoản, nên đổi model chỉ giúp khi model đó đang nghẽn ở hãng gốc.
 - Bảng MODELS: lượt mỗi phút, token mỗi phút, lượt mỗi ngày. Gemini chép từ các ảnh Quýt gửi ngày 24/12/2026, Groq từ
   https://console.groq.com/docs/rate-limits, OpenRouter từ https://openrouter.ai/docs/api_reference/limits.
-- Gemini: việc khó dùng model mạnh trước, từng bước của Agent dùng Flash-Lite trước, việc vặt dùng Gemma trước.
+- Gemini: việc khó dùng model mạnh trước. Bước của Agent chỉ đọc chữ (TAP) và việc vặt dùng hai model Gemma trước, bước
+  cần nhìn ảnh (STEP) dùng Flash-Lite trước. Model mạnh chỉ có 20 lượt mỗi ngày nên để dành lúc khó.
   Groq và OpenRouter có số lượt như nhau ở mọi model nên luôn dùng model tốt trước, trừ việc vặt.
 - Lượt đếm tại máy chỉ để chọn model còn chỗ. Hãng báo hết thì tin hãng: nghỉ đúng thời gian được báo, hoặc tới lúc sang
   ngày mới (Gemini: 0 giờ theo giờ Thái Bình Dương, OpenRouter: 0 giờ UTC).
@@ -25,7 +26,7 @@ from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable, Deque, Dict, List, Optional, Tuple
+from typing import Callable, Deque, Dict, Iterable, List, Optional, Set, Tuple
 
 # Để Lumi tự chọn model theo việc
 AUTO = {"gemini": "gemini-auto", "groq": "groq-auto", "openrouter": "openrouter-auto"}
@@ -41,7 +42,7 @@ FREE_SEARCH = "gemini-2.5-flash-lite"
 OPENROUTER_ANY = "openrouter/free"  # OpenRouter tự chọn một model miễn phí đang chạy
 
 # Loại việc
-DEEP, CHAT, STEP, QUICK = "deep", "chat", "step", "quick"
+DEEP, CHAT, STEP, TAP, QUICK = "deep", "chat", "step", "tap", "quick"
 
 
 @dataclass(frozen=True)
@@ -91,8 +92,21 @@ def tier_of(provider: str, model: str) -> str:
     return found.tier if found else "strong"
 
 
+def saves_picked(provider: str, kind: str, model: str) -> bool:
+    """Model mạnh của Gemini miễn phí chỉ có vài chục lượt mỗi ngày, nên từng bước của Agent để dành model người dùng
+    chọn cho lúc khó và dùng model nhiều lượt trước."""
+    return provider == "gemini" and kind in (STEP, TAP) and (provider, model) in _BY_ID and tier_of(provider, model) == "strong"
+
+
+def outgrown(used: Iterable[str]) -> Set[str]:
+    """Các model không nên hỏi tiếp khi `used` chưa làm được việc: model nhẹ thì bỏ cả nhóm, để lên nhóm giỏi hơn ngay."""
+    done = set(used)
+    weak = {(m.provider, m.tier) for m in MODELS if m.id in done and m.tier != "strong"}
+    return done | {m.id for m in MODELS if (m.provider, m.tier) in weak}
+
+
 def _order(provider: str, kind: str) -> Tuple[str, ...]:
-    if kind == QUICK:
+    if kind == QUICK or (kind == TAP and provider == "gemini"):
         return _SMALL_FIRST
     return ("lite", "small", "strong") if kind == STEP and provider == "gemini" else _GOOD_FIRST
 
@@ -120,7 +134,7 @@ def ladder(
                 full.append((m.id, 2))
             elif tier == order[-1]:
                 tail.append((m.id, 1))
-            elif kind not in (DEEP, STEP, QUICK) and tier == "strong" and used >= m.rpd - CHAT_RESERVE:
+            elif kind not in (DEEP, STEP, TAP, QUICK) and tier == "strong" and used >= m.rpd - CHAT_RESERVE:
                 reserve.append((m.id, 0))
             else:
                 first.append((m.id, 0))

@@ -245,14 +245,45 @@ def test_picked_model_goes_first_then_falls_back(clock, google):
     assert asyncio.run(ask(llm)) == ["gemini-helium"]
 
 
+def test_long_task_uses_gemma_then_flash_lite_each_minute(clock, google):
+    """15 phút, 300 bước, một key: mỗi phút hết phần của hai Gemma thì Flash-Lite bấm tiếp, phút sau quay lại Gemma."""
+    llm = make(clock, auto_rotate_until_done=False)
+    llm.store.config["model_roles"]["coordinator"] = {"provider": "gemini", "model": "gemini-helium", "user_overridden": True}
+    screen, used = "Nút Mua ngay ở giữa màn hình. " * 300, []
+    for _ in range(300):
+        used.append(asyncio.run(llm.complete(role="coordinator", system_prompt="s", user_prompt=screen, json_example="{}", kind=mq.TAP))[1]["model"])
+        clock.now += 1.4
+    assert google.refused == [] and set(used) <= {m.id for m in GEMINI if m.tier != "strong"}
+    lite = [i for i, m in enumerate(used) if "lite" in m]
+    assert used[0] == "gemma-4-31b-it" and "gemma-4-26b-a4b-it" in used[:lite[0]] and "gemma-4-31b-it" in used[lite[0]:]
+
+
+def test_strong_model_is_saved_for_steps_only_on_free_keys(clock, google):
+    llm = make(clock)
+    entry = llm.store.config["providers"]["gemini"]["keys"][0]
+
+    def first(kind):
+        return llm._spread_models([("gemini", "gemini-helium", entry)], kind, lambda _p: 2000, False, False)[0][1]
+    assert [first(k) for k in (mq.TAP, mq.STEP, mq.DEEP, mq.CHAT)] == ["gemma-4-31b-it", "gemini-3.5-flash-lite", "gemini-helium", "gemini-helium"]
+    entry["billing_tier"] = "paid"
+    assert first(mq.TAP) == "gemini-helium"
+
+
+def test_a_stuck_step_climbs_to_better_models(clock, google):
+    llm, used = make(clock), []
+    for _ in range(4):
+        _text, meta = asyncio.run(llm.complete(role="coordinator", system_prompt="s", user_prompt="x", json_example="{}", kind=mq.TAP, avoid=mq.outgrown(used)))
+        used.append(meta["model"])
+    assert used == ["gemma-4-31b-it", "gemini-3.5-flash-lite", "gemini-helium", "gemini-4-hydrogen"]
+
+
 def test_rotation_off_keeps_the_key_but_still_changes_models(clock, google):
     llm = make(clock, keys=2, auto_rotate_until_done=False)
     llm.store.get_active_keys = lambda p: llm.store.config["providers"].get(p, {}).get("keys", [])[:1]
     google.day_out.update({"gemini-helium", "gemini-4-hydrogen"})
     assert asyncio.run(ask(llm)) == ["gemini-3.8-flash"]
     llm.store.config["model_roles"]["chat"] = {"provider": "gemini", "model": "gemini-helium", "user_overridden": True}
-    with pytest.raises(lp.QuotaLimitError):
-        asyncio.run(ask(llm))
+    assert asyncio.run(ask(llm)) == ["gemini-3.8-flash"]
 
 
 def test_paid_key_is_not_held_to_the_free_table(clock, google):

@@ -13,7 +13,7 @@ import urllib.parse
 import httpx
 import time
 import uuid
-from typing import Any, Awaitable, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Awaitable, Callable, Collection, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from chrome_cdp import ChromeCDPClient
 from computer_use import capture_screen_base64, describe_action, execute_action, forget_pointer, mark_pointer, pointer_moved
@@ -997,6 +997,7 @@ class AgentEngine:
         wide_prompt: Optional[str] = None,
         json_example: Optional[str] = None,
         kind: str = "",
+        avoid: Collection[str] = (),
     ) -> Optional[Dict[str, Any]]:
         network_tries = 0
         had_problem = False
@@ -1016,6 +1017,7 @@ class AgentEngine:
                     wide_prompt=wide_prompt,
                     json_example=json_example,
                     kind=kind,
+                    avoid=avoid,
                 )
                 if had_problem:
                     await emit({"type": "ai_recovered"})
@@ -1068,15 +1070,17 @@ class AgentEngine:
         image_base64: Optional[str] = None,
         example: str = "",
         kind: str = model_quota.DEEP,
+        avoid: Collection[str] = (),
     ) -> Optional[Dict[str, Any]]:
         """Hỏi AI một câu phải trả về JSON. Trả lời bị cắt hoặc sai định dạng thì hỏi lại, cho phép dài hơn.
 
-        kind: loại việc để chọn model Gemini; bị trả lời sai định dạng thì hỏi lại bằng model mạnh.
+        kind: loại việc để chọn model; bị trả lời sai định dạng thì hỏi lại bằng nhóm model giỏi hơn. avoid: model đang bí.
 
         Kết quả có "data" = JSON đã đọc, hoặc None nếu hỏi 3 lần vẫn sai. Trả về None nếu phiên đã dừng.
         """
         res: Optional[Dict[str, Any]] = None
         reminder = ""
+        tried = set(avoid)
         for max_tokens in (1400, 3000, 4500):
             packed = context_packer.pack(
                 system_prompt,
@@ -1093,7 +1097,8 @@ class AgentEngine:
                 image_base64=image_base64,
                 max_tokens=max_tokens,
                 json_example=example,
-                kind=model_quota.DEEP if reminder else kind,
+                kind=kind,
+                avoid=model_quota.outgrown(tried),
             )
             if not res or self._stop_event.is_set():
                 return None
@@ -1101,6 +1106,7 @@ class AgentEngine:
             res["data"] = _parse_json(res["text"])
             if res["data"] is not None:
                 return res
+            tried.add(res["meta"].get("model", ""))
             reminder = (
                 "Câu trả lời trước của bạn bị cắt giữa chừng hoặc không phải JSON nên không dùng được. "
                 "Hãy trả lời lại bằng đúng 1 đối tượng JSON hoàn chỉnh theo định dạng đã yêu cầu, viết ngắn gọn, "
@@ -1350,6 +1356,7 @@ class AgentEngine:
         consecutive_errors = 0
         same_action_sig = ""
         same_action_streak = 0
+        last_model = ""
 
         batch, step_idx = max_steps, 0
 
@@ -1390,11 +1397,13 @@ class AgentEngine:
                 ],
                 emit=emit,
                 example=MCP_EXAMPLE if tools_only else CDP_EXAMPLE,
-                kind=model_quota.DEEP if same_action_streak >= 2 else model_quota.STEP,
+                kind=model_quota.TAP,
+                avoid={last_model} if same_action_streak >= 2 else (),
             )
             if not res or self._stop_event.is_set():
                 return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx}."}
 
+            last_model = res["meta"]["model"]
             cdp_tag = f"{res['meta']['provider']}/{res['meta']['model']}"
             if res["meta"].get("key_role"):
                 cdp_tag += f" · key {res['meta'].get('key_label', '')}"
@@ -1570,6 +1579,7 @@ class AgentEngine:
         step_delay = float(self.store.config["settings"].get("step_delay_ms", 500)) / 1000.0
         same_action_sig = ""
         same_action_streak = 0
+        last_model = ""
         forget_pointer()
 
         batch, step_idx = max_steps, 0
@@ -1615,11 +1625,13 @@ class AgentEngine:
                 emit=emit,
                 image_base64=screenshot_b64,
                 example=VISION_EXAMPLE,
-                kind=model_quota.DEEP if same_action_streak >= 2 else model_quota.STEP,  # đang lặp lại thì nhờ model mạnh gỡ
+                kind=model_quota.STEP,
+                avoid={last_model} if same_action_streak >= 2 else (),  # đang lặp lại thì nhờ model giỏi hơn gỡ
             )
             if not vision_res or self._stop_event.is_set():
                 return {"status": "done", "summary": f"Đã dừng an toàn tại bước {step_idx}."}
 
+            last_model = vision_res["meta"]["model"]
             vis_tag = f"{vision_res['meta']['provider']}/{vision_res['meta']['model']}"
             decision = vision_res["data"]
             if decision is None:

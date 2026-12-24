@@ -1266,15 +1266,17 @@ class MultiProviderLLM:
             self.quota.block_until_tomorrow(key, model + model_quota.SEARCH)
 
     def _spread_models(
-        self, attempts: List[Tuple[str, str, Dict[str, Any]]], kind: str, sizes: Callable[[str], int], media: bool, image: bool, rotate: bool
+        self, attempts: List[Tuple[str, str, Dict[str, Any]]], kind: str, sizes: Callable[[str], int], media: bool, image: bool
     ) -> List[Tuple[str, str, Dict[str, Any]]]:
-        """Mỗi key Gemini, Groq, OpenRouter được thử lần lượt nhiều model. Model người dùng tự chọn luôn đứng trước thang."""
+        """Mỗi key Gemini, Groq, OpenRouter được thử lần lượt nhiều model, kể cả khi tắt đổi key. Model người dùng tự chọn
+        đứng trước thang, trừ khi model_quota.saves_picked."""
         out: List[Tuple[int, Tuple[str, str, Dict[str, Any]]]] = []
         for provider, model, entry in attempts:
             picked = model not in model_quota.AUTO_IDS
             if picked:
-                out.append((0, (provider, model, entry)))
-            if provider in model_quota.AUTO and (not picked or rotate):
+                saved = entry.get("billing_tier") != "paid" and model_quota.saves_picked(provider, kind, model)
+                out.append((1 if saved else 0, (provider, model, entry)))
+            if provider in model_quota.AUTO:
                 out.extend(
                     (stage, (provider, m, entry))
                     for m, stage in self.rotation(provider, entry, kind, sizes(provider), media=media, image=image) if m != model
@@ -1445,12 +1447,14 @@ class MultiProviderLLM:
         wide_prompt: Optional[str] = None,
         json_example: Optional[str] = None,
         kind: str = "",
+        avoid: Collection[str] = (),
     ) -> Tuple[str, Dict[str, Any]]:
         """Gọi model theo vai trò; áp dụng Chế độ AI (Nhanh/Xem kĩ/Cẩn trọng = low/medium/high) cho MỌI chế độ.
 
         wide_prompt: bản câu hỏi đủ chữ hơn user_prompt, chỉ gửi cho nguồn AI có cửa sổ lớn.
         json_example khác None: câu trả lời phải là JSON (xem context_packer.format_guard).
-        kind: loại việc để chọn model miễn phí (model_quota: deep, chat, step, quick); để trống thì tự suy ra từ vai trò.
+        kind: loại việc để chọn model miễn phí (model_quota: deep, chat, step, tap, quick); để trống thì tự suy ra từ vai trò.
+        avoid: model vừa thử mà chưa được việc, chỉ dùng lại khi không còn model nào khác.
         """
         effort = effort_from_profile(self.store.config.get("settings", {}).get("ai_profile"))
         token = _effort_var.set(effort)
@@ -1460,7 +1464,7 @@ class MultiProviderLLM:
                 sys_p = sys_p + ai_profile_instruction(effort)
             text, meta = await self._complete_impl(
                 role, sys_p, user_prompt, image_base64, max_tokens, media_base64, media_mime, on_delta, on_reset,
-                wide_prompt, json_example, kind,
+                wide_prompt, json_example, kind, avoid,
             )
             meta["effort"] = effort
             return text, meta
@@ -1481,6 +1485,7 @@ class MultiProviderLLM:
         wide_prompt: Optional[str] = None,
         json_example: Optional[str] = None,
         kind: str = "",
+        avoid: Collection[str] = (),
     ) -> Tuple[str, Dict[str, Any]]:
         effective_role = "vision" if (image_base64 or media_base64) else role
         role_cfg = self.store.config["model_roles"].get(effective_role) or self.store.config["model_roles"].get(role)
@@ -1548,7 +1553,8 @@ class MultiProviderLLM:
 
         self._revive_keys()
         picked_models = {(k.get("id"), m) for _p, m, k in attempts if m not in model_quota.AUTO_IDS}
-        attempts = self._spread_models(attempts, kind, sizes, bool(media_base64), bool(image_base64), auto_rotate)
+        attempts = self._spread_models(attempts, kind, sizes, bool(media_base64), bool(image_base64))
+        attempts.sort(key=lambda a: a[1] in avoid)
         coord_ref = key_roles.coordinator_key(self.store.config) if routed else None
         sub_slot = key_roles.current_subagent_slot()
 
@@ -1697,10 +1703,10 @@ class MultiProviderLLM:
                             pending.append((provider, model, key_entry))
                         pending = self._worth_calling(pending)  # OpenRouter hết lượt là hết cho mọi model miễn phí
                         out_for = self.quota.key_out_for(quota_key)
-                        if out_for > MAX_COOLDOWN_WAIT_SEC or (not auto_rotate and (key_id, model) in picked_models and rest > MAX_COOLDOWN_WAIT_SEC):
+                        if out_for > MAX_COOLDOWN_WAIT_SEC:
                             self.store.update_api_key(
                                 provider, key_id, status="quota_exceeded", last_error=str(qerr)[:200],
-                                quota_until=self.quota.now() + max(out_for, rest if not auto_rotate else 0.0),
+                                quota_until=self.quota.now() + out_for,
                             )
                         else:
                             self.store.update_api_key(provider, key_id, last_error=f"{model} đang hết lượt, đã chuyển model khác.")
@@ -1735,8 +1741,7 @@ class MultiProviderLLM:
                             self.quota.block_until_tomorrow(quota_key, model)  # key này không có model đó
                         else:
                             self.quota.block(quota_key, model, model_quota.BUSY_SEC)
-                        if auto_rotate or (key_id, model) not in picked_models:
-                            continue
+                        continue
                     # Model 503/high-demand: keep key healthy and slide to an alternate model on same provider immediately
                     for alt_model in self._same_provider_backup_models(provider, model, effective_role):
                         if others_left and not self.has_capacity(provider, key_id):
