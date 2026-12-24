@@ -41,24 +41,10 @@ if not exist "%RES_BACKEND%" mkdir "%RES_BACKEND%"
 cd /d "%BACKEND_DIR%"
 "%VENV_PY%" -c "import qrcode" >nul 2>nul || "%VENV_PY%" -m pip install "qrcode>=7.4"
 "%VENV_PY%" -c "import cryptography" >nul 2>nul || "%VENV_PY%" -m pip install "cryptography>=42.0"
-"%VENV_PY%" -m PyInstaller --noconfirm --onefile --noconsole ^
-    --name glass-backend ^
+"%VENV_PY%" -m PyInstaller --noconfirm ^
     --distpath "%RES_BACKEND%" ^
     --workpath "%BACKEND_DIR%\build_pyi" ^
-    --specpath "%BACKEND_DIR%\build_pyi" ^
-    --hidden-import uvicorn.logging ^
-    --hidden-import uvicorn.loops ^
-    --hidden-import uvicorn.loops.auto ^
-    --hidden-import uvicorn.protocols ^
-    --hidden-import uvicorn.protocols.http ^
-    --hidden-import uvicorn.protocols.http.auto ^
-    --hidden-import uvicorn.protocols.websockets ^
-    --hidden-import uvicorn.protocols.websockets.auto ^
-    --hidden-import uvicorn.lifespan ^
-    --hidden-import uvicorn.lifespan.on ^
-    --hidden-import websockets ^
-    --hidden-import qrcode.image.svg ^
-    main.py
+    glass-backend.spec
 
 if %errorlevel% neq 0 (
     echo [LOI] Dong goi backend glass-backend.exe that bai.

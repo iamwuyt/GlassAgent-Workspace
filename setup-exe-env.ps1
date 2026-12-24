@@ -108,7 +108,7 @@ try {
         python -m venv .venv
     }
     & $venvPython -m pip install --upgrade pip
-    & $venvPython -m pip install -r requirements.txt pyinstaller
+    & $venvPython -m pip install -r requirements.txt pyinstaller==6.22.3
     Write-Ok "Hoan tat moi truong Python + PyInstaller."
 } finally {
     Pop-Location

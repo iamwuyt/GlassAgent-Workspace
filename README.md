@@ -14,6 +14,8 @@
 
 - Mở **Cài đặt → Cập nhật** → **Kiểm tra bản mới** → **Cập nhật ngay**. Xong sẽ báo *Cập nhật xong*; tắt và mở lại app (hoặc bấm **Khởi động lại**) là chạy bản mới nhất của nhánh `main`.
 - **Bản cài .exe:** mỗi lần `main` đổi, GitHub Actions tự đóng gói bộ cài và đăng lên bản phát hành [`latest-pc`](https://github.com/iamwuyt/GlassAgent-Workspace/releases/tag/latest-pc) (kèm `version.json` có SHA-256). App tải bộ cài, kiểm tra SHA-256, khi tắt app sẽ cài im lặng rồi tự mở lại.
+- **Windows báo "This content is blocked":** máy đang bật quy tắc *Attack surface reduction* chặn tệp .exe còn mới, ít người dùng. Bấm **Unblock** (có tác dụng 24 giờ), hoặc cho riêng GlassAgent qua quy tắc này bằng PowerShell quyền quản trị:
+  `Add-MpPreference -AttackSurfaceReductionOnlyExclusions "$env:LOCALAPPDATA\Programs\GlassAgent","$env:TEMP\glassagent-update\GlassAgent-Setup.exe"`
 - **Chạy từ mã nguồn** (`start-dev.bat`): app tải mã nguồn mới nhất, chép đè (giữ `.venv`, `node_modules`), cài thêm thư viện nếu `requirements.txt`/`package.json` đổi, build lại giao diện.
 - Key API, lịch sử chat, cài đặt ở `%APPDATA%\GlassAgent\` luôn được giữ nguyên.
 

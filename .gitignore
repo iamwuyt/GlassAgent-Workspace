@@ -9,6 +9,7 @@ __pycache__/
 .venv/
 build/
 *.spec
+!backend/glass-backend.spec
 .env
 .pytest_cache/
 .glass-update.json
