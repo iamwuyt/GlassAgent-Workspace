@@ -5,6 +5,7 @@ chữ khác thường là cục pin ("Pin dự phòng") nên chỉ tính khi rõ
 """
 from __future__ import annotations
 
+import os
 import re
 import socket
 import sys
@@ -14,7 +15,7 @@ from urllib.parse import urlsplit
 
 RED_WORDS = (
     "otp", "mat khau", "password", "xac nhan thanh toan", "chuyen tien", "cvv",
-    "the tin dung", "so the", "thanh toan", "pay now",
+    "the tin dung", "so the", "thanh toan", "pay now", "chuyen khoan", "rut tien", "nap tien",
 )
 # Mục chỉ để xem, mở ra không mất tiền.
 _PAYMENT_INFO = re.compile(r"\b(?:lich su|trang thai|huong dan|chinh sach|bien lai) (?:giao dich )?thanh toan\b")
@@ -22,8 +23,23 @@ _PAYMENT_INFO = re.compile(r"\b(?:lich su|trang thai|huong dan|chinh sach|bien l
 ORANGE_WORDS = (
     "gửi", "đăng", "xóa", "xoá", "đăng bài", "chia sẻ", "gửi email", "đặt hàng", "đặt đơn", "đặt xe", "mua ngay",
     "place order", "post", "send", "delete", "publish", "share", "remove", "submit", "tweet",
+    "đặt mua", "xác nhận đơn", "xác nhận đặt", "hoàn tất đơn", "order now", "confirm order", "checkout", "check out",
 )
-ORANGE_ACTIONS = {"delete_file", "run_command"}
+# "Mua" chỉ tính khi đứng đầu một nút ngắn: "Mua", "Mua hàng", "Buy now", chứ không phải "Đơn mua" hay "Cách mua vé".
+_BUY = re.compile(r"^\W*(?:mua|buy)(?!\w)(?:\W+\w+){0,2}\W*$")
+ORANGE_ACTIONS = {"delete_file", "move_file", "run_command"}
+# Tệp Windows có thể tự chạy: tạo mới cũng phải hỏi.
+RUNNABLE = {".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta", ".exe", ".msi", ".scr", ".com", ".lnk", ".url", ".reg", ".dll", ".py", ".pyw"}
+
+# Gõ xong nhấn Enter ở ô nhắn tin hay bình luận là gửi đi luôn, không qua nút Gửi nào.
+_SEARCH_BOX = re.compile(r"(?<!\w)(?:tìm|tra cứu|search|find|từ khóa|từ khoá|địa chỉ|address|url|lọc|filter)(?!\w)")
+_TALK_BOX = re.compile(
+    r"(?<!\w)(?:nhắn|tin nhắn|bình luận|trả lời|phản hồi|soạn|đang nghĩ gì|viết gì|message|comment|reply|write|chat|caption|on your mind)(?!\w)|^\W*aa\W*$"
+)
+TALK_APPS = (
+    "zalo", "messenger", "telegram", "whatsapp", "viber", "discord", "slack", "microsoft teams", "skype", "outlook", "gmail",
+    "thunderbird", "facebook", "instagram", "tiktok", "wechat",
+)
 BANKS = (
     "vietcombank", "vcb", "techcombank", "mbbank", "vpbank", "bidv", "agribank", "momo", "zalopay", "viettelmoney",
     "shinhan", "vietinbank", "sacombank", "hdbank", "tpbank", "paypal", "acb", "vnpay", "napas",
@@ -59,7 +75,7 @@ def _has(text: str, word: str) -> bool:
     return re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text) is not None
 
 
-def _card_number(text: str) -> bool:
+def card_number(text: str) -> bool:
     """13 đến 19 chữ số qua được phép thử Luhn thì gần như chắc là số thẻ."""
     for run in re.findall(r"\d(?:[ -]?\d){12,18}", text):
         digits = [int(c) for c in run if c.isdigit()]
@@ -85,7 +101,7 @@ def red_reason(action: Dict[str, Any], *, label: str = "", field: str = "", url:
         return ""
     if field in RED_FIELDS:
         return RED_FIELDS[field]
-    if atype in TYPING and _card_number(str(action.get("text") or "")):
+    if atype in TYPING and card_number(str(action.get("text") or "")):
         return "số thẻ"
     bank = bank_of(urlsplit(url).hostname or "") or bank_of(window)
     if bank:
@@ -96,17 +112,53 @@ def red_reason(action: Dict[str, Any], *, label: str = "", field: str = "", url:
     return ""
 
 
-def needs_approval(action: Dict[str, Any], *, label: str = "") -> bool:
-    """Thao tác thuộc Tầng Cam: gửi, đăng, xóa, đặt mua hoặc chạy lệnh. `label` là chữ trên nút hoặc ô sắp chạm."""
+def _presses_enter(action: Dict[str, Any]) -> bool:
+    atype = action.get("type")
+    if atype in TYPING:
+        return bool(action.get("press_enter", atype == "cdp_type"))  # cdp_type mặc định có nhấn Enter
+    keys = [action.get("key")] if atype == "press_key" else action.get("keys") or [] if atype == "hotkey" else []
+    return any(str(k).lower() in ("enter", "return") for k in keys)
+
+
+def sends_by_enter(action: Dict[str, Any], *, label: str = "", element: Optional[Dict[str, Any]] = None, window: str = "") -> bool:
+    """Phím Enter ở bước này có gửi tin, bình luận hoặc bài viết đi không.
+
+    `element` là ô trên trang web (Chrome), `window` là tiêu đề cửa sổ đang mở (nhìn màn hình).
+    """
+    if not _presses_enter(action):
+        return False
+    box = element or {}
+    low = unicodedata.normalize("NFC", label.lower())
+    if box.get("inputType") in ("search", "url", "email", "tel", "number", "date", "time") or _SEARCH_BOX.search(low):
+        return False
+    title = unicodedata.normalize("NFC", window.lower())
+    return bool(_TALK_BOX.search(low)) or box.get("tag") == "textarea" or any(_has(title, app) for app in TALK_APPS) or title.strip() == "line"
+
+
+def _writes_over(action: Dict[str, Any]) -> bool:
+    """Ghi đè tệp đang có, hoặc tạo tệp mà Windows có thể tự chạy."""
+    path = os.path.expanduser(os.path.expandvars(str(action.get("path") or "")))
+    name = re.split(r"[\\/]", path)[-1].rstrip(". ").lower()  # Windows bỏ dấu chấm và khoảng trắng ở cuối tên tệp
+    return os.path.splitext(name)[1] in RUNNABLE or os.path.exists(path)
+
+
+def needs_approval(action: Dict[str, Any], *, label: str = "", element: Optional[Dict[str, Any]] = None, window: str = "") -> bool:
+    """Thao tác thuộc Tầng Cam: gửi, đăng, xóa, đặt mua, ghi đè, chuyển tệp hoặc chạy lệnh.
+
+    `label` là chữ trên nút hoặc ô sắp chạm; `element`, `window`: xem sends_by_enter.
+    """
     atype = action.get("type")
     if atype in ORANGE_ACTIONS:
         return True
-    if atype == "mcp_call":  # tên công cụ dạng delete_file, sendEmail
-        label = re.sub(r"(?<=[a-z])(?=[A-Z])|[_\W]+", " ", str(action.get("tool") or ""))
-    elif atype not in TOUCH:
+    if atype == "write_file":
+        return _writes_over(action)
+    if atype == "mcp_call":  # nơi gọi biết rõ công cụ thì dùng McpRegistry.tier, kỹ hơn
+        from mcp.safety_adapter import tier_of_call
+        return tier_of_call({"name": action.get("tool")}, action.get("arguments")) != "green"
+    if atype not in TOUCH:
         return False
     low = unicodedata.normalize("NFC", label.lower())
-    return any(_has(low, w) for w in ORANGE_WORDS)
+    return any(_has(low, w) for w in ORANGE_WORDS) or bool(_BUY.match(low)) or sends_by_enter(action, label=label, element=element, window=window)
 
 
 def is_captcha(text: str, title: str = "") -> bool:

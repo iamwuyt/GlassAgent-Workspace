@@ -91,3 +91,54 @@ def test_scheduled_run_waits_for_approval_then_gives_up(engine, tmp_path):
     events, log, *_ = play(engine, [OPEN, {"action": {"type": "delete_file", "path": str(victim)}}, DONE], pages=(SHOP,), unattended=True, time_limit_sec=2)
     assert victim.exists() and [e["action"] for e in log if e["kind"] == "step"] == ["cdp_goto"]
     assert [e["action_type"] for e in events if e["type"] == "approval_required"] == ["delete_file"]
+
+
+@pytest.mark.parametrize("label", ["Mua", "Mua hàng", "Buy now", "Đặt mua", "Xác nhận đơn", "Xác nhận đặt vé", "Order now", "Confirm order", "Checkout", "Hoàn tất đơn hàng"])
+def test_buying_is_orange(label):
+    assert safety.needs_approval({"type": "cdp_click"}, label=label)
+
+
+@pytest.mark.parametrize("label", ["Đơn mua", "Cách mua vé tàu Tết", "Mua sắm thông minh cùng chuyên gia hôm nay", "Đang giao", "Order history", "Buyer guide"])
+def test_browsing_a_shop_is_not_orange(label):
+    assert not safety.needs_approval({"type": "cdp_click"}, label=label)
+
+
+@pytest.mark.parametrize("label", ["Chuyển khoản", "Rút tiền", "Nạp tiền"])
+def test_moving_money_is_red(label):
+    assert click(label)
+
+
+@pytest.mark.parametrize("label,element,asks", [
+    ("Nhắn tin...", {"tag": "input", "inputType": "text"}, True), ("Viết bình luận", {"tag": "input"}, True), ("Aa", {"tag": "div"}, True),
+    ("", {"tag": "textarea"}, True), ("Tìm kiếm tin nhắn", {"tag": "input"}, False), ("Message", {"tag": "input", "inputType": "search"}, False),
+    ("Tìm trên Google", {"tag": "textarea"}, False), ("Họ tên", {"tag": "input", "inputType": "text"}, False)])
+def test_enter_in_a_message_box_is_sending(label, element, asks):
+    assert safety.needs_approval({"type": "cdp_type", "text": "chào"}, label=label, element=element) is asks
+    assert not safety.needs_approval({"type": "cdp_type", "text": "chào", "press_enter": False}, label=label, element=element)
+
+
+def test_enter_in_a_chat_app_is_sending():
+    enter = {"type": "press_key", "key": "Enter"}
+    assert safety.needs_approval(enter, window="Zalo - Lan") and safety.needs_approval({"type": "hotkey", "keys": ["ctrl", "enter"]}, window="Outlook")
+    assert safety.needs_approval(enter, window="LINE") and not safety.needs_approval(enter, window="Command line - Notepad")
+    assert not safety.needs_approval({"type": "press_key", "key": "tab"}, window="Zalo")
+    assert not safety.needs_approval({"type": "type_text", "text": "Lan"}, window="Zalo") and not safety.needs_approval(enter, label="Tìm kiếm", window="Zalo")
+
+
+def test_files(tmp_path):
+    old = tmp_path / "a.txt"
+    old.write_text("x")
+    assert safety.needs_approval({"type": "write_file", "path": str(old)}) and not safety.needs_approval({"type": "write_file", "path": str(tmp_path / "moi.txt")})
+    assert all(safety.needs_approval({"type": "write_file", "path": str(tmp_path / name)}) for name in ("a.bat", "b.PS1", "c.cmd. "))
+    assert safety.needs_approval({"type": "move_file", "src": "a", "dst": "b"})
+
+
+def test_card_says_enter_will_send(engine):
+    cards = decide(engine, "deny")
+    page = {**PAGE, "elements": [{"id": 1, "tag": "input", "text": "Nhắn tin"}]}
+
+    async def execute(act, **_kw):
+        return "ok", page
+    engine._execute_cdp_or_local_action = execute
+    play(engine, [OPEN, {"thought": "gửi", "action": {"type": "cdp_type", "element_id": 1, "text": "chào"}}, DONE])
+    assert len(cards) == 1 and cards[0]["description"].endswith("rồi nhấn Enter để gửi")

@@ -12,7 +12,7 @@ import llm_providers
 from agent_engine import AgentEngine, _parse_json
 from config_store import ConfigStore
 from llm_providers import MultiProviderLLM, QuotaLimitError, _extract_retry_after_sec
-from mcp_manager import MCPManager
+from mcp.registry import McpRegistry
 from test_rate_limit import calls, clock, make, sent  # noqa: F401
 
 META = {"provider": "groq", "model": "m"}
@@ -27,7 +27,7 @@ def engine(tmp_path, monkeypatch):
     monkeypatch.setenv("APPDATA", str(tmp_path))
     store = ConfigStore()
     store.config["settings"]["step_delay_ms"] = 0
-    return AgentEngine(store, MultiProviderLLM(store), MCPManager())
+    return AgentEngine(store, MultiProviderLLM(store), McpRegistry())
 
 
 def script(engine, replies):

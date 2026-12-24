@@ -227,6 +227,29 @@ def history_block(lines: Sequence[str], limit: int) -> str:
     return "\n".join([*kept, *recent])
 
 
+# ---------------- Công cụ MCP ----------------
+
+def tools_block(tools: Sequence[Dict[str, Any]], limit: int, goal: str = "") -> str:
+    """Mỗi công cụ một dòng, chưa kèm lược đồ. Không đủ chỗ thì giữ mô tả của công cụ gần với yêu cầu nhất, còn lại chỉ ghi tên."""
+    wanted = set(re.findall(r"\w{3,}", goal.lower()))
+
+    def score(tool: Dict[str, Any]) -> int:
+        return len(wanted & set(re.findall(r"[^\W_]{3,}", f"{tool['server']} {tool['name']} {tool['description']}".lower())))
+
+    order = sorted(range(len(tools)), key=lambda i: -score(tools[i]))
+    lines, left = [], limit
+    for rank, i in enumerate(order):
+        t = tools[i]
+        line = f"- {t['server']}/{t['name']}({', '.join(t['args'])}): {t['description']}"
+        cost = estimate_tokens(line) + 1
+        rest = "- Còn có: " + ", ".join(f"{tools[j]['server']}/{tools[j]['name']}" for j in order[rank:])
+        if cost + (min(200, estimate_tokens(rest)) if rank < len(order) - 1 else 0) > left:
+            return "\n".join([*lines, cut(rest, left)]).strip()
+        lines.append(line)
+        left -= cost
+    return "\n".join(lines)
+
+
 # ---------------- Hội thoại ----------------
 
 def conversation_block(messages: Sequence[Dict[str, Any]], limit: int) -> str:

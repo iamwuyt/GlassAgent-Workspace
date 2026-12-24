@@ -33,7 +33,8 @@ from config_store import ConfigStore
 import daily_playbooks
 import key_roles
 from llm_providers import MultiProviderLLM, NoApiKeyError, fetch_provider_models_detailed, test_api_connection
-from mcp_manager import MCPManager
+from mcp.client import McpError
+from mcp.registry import McpRegistry, parse_config
 import key_sync
 import lan_doctor
 import run_log
@@ -49,7 +50,7 @@ _NO_WINDOW: Dict[str, Any] = {"creationflags": 0x08000000} if os.name == "nt" el
 
 store = ConfigStore()
 llm = MultiProviderLLM(store)
-mcp_manager = MCPManager()
+mcp_servers = McpRegistry(store)
 active_sockets: Set[WebSocket] = set()
 scheduler: Optional[AgentScheduler] = None
 mobile_bridge: Optional[MobileBridge] = None
@@ -69,7 +70,7 @@ async def broadcast(payload: Dict[str, Any]) -> None:
 timers = TimerCenter(store.data_dir / "timers.json", broadcast)
 bug_reports = BugReports(store.data_dir / "bao-loi")
 local_runner = LocalRunner(store, timers, lambda: mobile_bridge)
-engine = RunPool(lambda: AgentEngine(store, llm, mcp_manager), local_runner)
+engine = RunPool(lambda: AgentEngine(store, llm, mcp_servers), local_runner)
 local_runner.ctx.runs, local_runner.ctx.emit = engine, broadcast
 timers.on_then = lambda phrase: run_later(phrase, local_runner.ctx)
 MAX_PICTURE = 8 * 1024 * 1024
@@ -170,6 +171,7 @@ async def lifespan(_app: FastAPI):
     scheduler.start()
     timers.start()
     bug_reports.start()
+    mcp_servers.warm()
     local_runner.ctx.clips.start(lambda chips: broadcast({"type": "copied", "chips": chips}))
     _media_cache_task = asyncio.create_task(_cache_theme_media_bg())
     global mobile_bridge
@@ -202,7 +204,7 @@ async def lifespan(_app: FastAPI):
     local_runner.ctx.clips.stop()
     await engine.stop("Backend đang tắt.")
     _drop_temp_sessions()
-    await mcp_manager.shutdown_all()
+    await mcp_servers.shutdown_all()
 
 
 app = FastAPI(title="GlassAgent Backend", version="1.3.7-beta", lifespan=lifespan)
@@ -353,12 +355,14 @@ class ApprovalBody(BaseModel):
     session_id: Optional[str] = None
 
 
-class MCPServersBody(BaseModel):
-    servers: List[Dict[str, Any]]
+class McpAddBody(BaseModel):
+    config: str  # JSON chép từ tài liệu MCP
 
 
-class MCPTestBody(BaseModel):
-    server: Dict[str, Any]
+class McpUpdateBody(BaseModel):
+    enabled: Optional[bool] = None
+    tool: str = ""
+    ask: Optional[bool] = None
 
 
 class MemoryBody(BaseModel):
@@ -680,15 +684,49 @@ async def revoke_always_allowed(action_type: str) -> Dict[str, Any]:
     return {"ok": True, "config": store.get_public_config()}
 
 
-@app.put("/api/mcp/servers")
-async def save_mcp_servers(body: MCPServersBody) -> Dict[str, Any]:
-    store.set_mcp_servers(body.servers)
-    return {"ok": True, "config": store.get_public_config()}
+def _mcp_state() -> Dict[str, Any]:
+    return {"ok": True, "servers": mcp_servers.public(), "problem": mcp_servers.problem}
 
 
-@app.post("/api/mcp/test")
-async def test_mcp_server(body: MCPTestBody) -> Dict[str, Any]:
-    return await mcp_manager.test_server(body.server)
+@app.get("/api/mcp")
+async def list_mcp() -> Dict[str, Any]:
+    return _mcp_state()
+
+
+@app.post("/api/mcp")
+async def add_mcp(body: McpAddBody) -> Dict[str, Any]:
+    try:
+        mcp_servers.add(parse_config(body.config))
+    except McpError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _mcp_state()
+
+
+@app.patch("/api/mcp/{name}")
+async def update_mcp(name: str, body: McpUpdateBody) -> Dict[str, Any]:
+    try:
+        await mcp_servers.update(name, enabled=body.enabled, tool=body.tool, ask=body.ask)
+    except McpError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return _mcp_state()
+
+
+@app.delete("/api/mcp/{name}")
+async def remove_mcp(name: str) -> Dict[str, Any]:
+    try:
+        await mcp_servers.remove(name)
+    except McpError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return _mcp_state()
+
+
+@app.post("/api/mcp/{name}/test")
+async def test_mcp(name: str) -> Dict[str, Any]:
+    try:
+        await mcp_servers.test(name)
+    except McpError as exc:
+        return {**_mcp_state(), "ok": False, "error": str(exc)}
+    return _mcp_state()
 
 
 class PlaybookBody(BaseModel):
@@ -1096,7 +1134,7 @@ async def update_session(session_id: str, body: UpdateSessionBody) -> Dict[str, 
 
 @app.post("/api/sessions/{session_id}/compact")
 async def compact_session(session_id: str) -> Dict[str, Any]:
-    result = await AgentEngine(store, llm, mcp_manager).compact_session(session_id, keep_recent=4)
+    result = await AgentEngine(store, llm, mcp_servers).compact_session(session_id, keep_recent=4)
     return {"ok": True, "result": result, "sessions": store.list_sessions()}
 
 
@@ -1179,13 +1217,17 @@ async def api_fs_quick_pick(
 
 @app.get("/api/backup/export")
 async def api_backup_export(include_keys: bool = False, include_sessions: bool = True) -> Dict[str, Any]:
-    return {"backup": store.export_backup(include_keys=include_keys, include_sessions=include_sessions)}
+    backup = store.export_backup(include_keys=include_keys, include_sessions=include_sessions)
+    backup["config"]["mcp_servers"] = mcp_servers.export(with_secrets=include_keys)
+    return {"backup": backup}
 
 
 @app.post("/api/backup/import")
 async def api_backup_import(body: BackupImportBody) -> Dict[str, Any]:
     try:
         summary = store.import_backup(body.data, merge=body.merge, include_dangerous=body.include_dangerous)
+        if body.include_dangerous:
+            mcp_servers.restore((body.data.get("config") or {}).get("mcp_servers") or [])
         return {"ok": True, "summary": summary, "config": store.get_public_config()}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Không thể nhập sao lưu: {exc}")
