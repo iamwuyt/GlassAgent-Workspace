@@ -11,7 +11,6 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Dict, List, Sequence, Tuple
 
-import context_packer
 import safety
 
 MAX_SECONDS = 2 * 3600  # một lần chạy lâu nhất ngần này
@@ -48,6 +47,11 @@ class StopRule:
 _AMOUNT = re.compile(r"\d|\b(nua|mot|hai|ba|bon|nam|lam|sau|bay|tam|chin|muoi|chuc|tram|vai|phut|tieng|gio)\b")
 
 
+def limits(said: str) -> bool:
+    """Câu có nhắc tới con số hay thời gian."""
+    return bool(_AMOUNT.search(safety.normalize(said)))
+
+
 def _number(value: Any) -> float:
     try:
         number = float(value)
@@ -62,7 +66,7 @@ def read(plan: Dict[str, Any], said: str) -> Tuple[str, StopRule]:
     if goal.lower() == said.strip().lower():
         goal = ""
     # Mức dừng chỉ lấy từ lời người dùng: tin nhắn không nhắc tới thì không nhận con số AI tự nghĩ ra.
-    if not goal and not _AMOUNT.search(safety.normalize(said)):
+    if not goal and not limits(said):
         return goal, StopRule()
     count = int(_number(plan.get("count")))
     return goal, StopRule(
@@ -72,28 +76,36 @@ def read(plan: Dict[str, Any], said: str) -> Tuple[str, StopRule]:
     )
 
 
-def prompt(said: str, goal: str) -> str:
-    """Luôn giữ nguyên văn lời người dùng, phần viết lại chỉ là chú thích."""
-    return f"{said}\nHiểu theo cuộc trò chuyện: {goal}" if goal else said
-
-
 def length(seconds: float) -> str:
     s = max(0, int(seconds))
     parts = [(s // 3600, "giờ"), (s // 60 % 60, "phút"), (s % 60, "giây")]
     return " ".join(f"{n} {name}" for n, name in parts if n) or "0 giây"
 
 
-def pace(rule: StopRule, left: float, tally: int) -> str:
-    """Đồng hồ và bộ đếm của việc đang chạy, viết cho AI đọc ở mỗi bước. Trống nếu việc không hẹn giờ, không đếm."""
+def _clock(seconds: float) -> str:
+    s = max(0, int(seconds))
+    return f"{s // 60}:{s % 60:02d}"
+
+
+def line(rule: StopRule, ran: float, left: float, tally: int, step: int, bad: int = 0) -> str:
+    """Số đo thay đổi theo từng bước, càng ngắn càng tốt. `bad`: số bước hỏng liền nhau."""
+    return (
+        f"Trạng thái: giờ {_clock(ran)}" + (f"/{_clock(ran + max(0.0, left) + 0.5)}" if rule.timed else "") + f"; bước {step}; lỗi liền {bad}"
+        + (f"; đếm {tally}/{rule.count} {rule.thing}" if rule.counted else "")
+    )
+
+
+def pace(rule: StopRule) -> str:
+    """Cách đọc các số đo, không đổi suốt việc. Trống nếu việc không hẹn giờ, không đếm."""
     lines = []
     if rule.timed:
         lines.append(
-            f"Đã chạy {length(rule.seconds - left)}, còn {length(left)}. Hệ thống tự dừng khi hết giờ, nên còn giờ thì cứ làm tiếp việc này, "
-            f'chưa đặt "done": true. Cần để yên cho phát hoặc chờ lâu thì dùng action "wait" với "seconds" tới {MAX_WAIT_SEC}.'
+            'Việc này có hẹn giờ. Hệ thống tự dừng khi hết giờ, nên còn giờ thì cứ làm tiếp, chưa đặt "done": true. '
+            f'Cần để yên cho phát hoặc chờ lâu thì dùng action "wait" với "seconds" tới {MAX_WAIT_SEC}.'
         )
     if rule.counted:
         lines.append(
-            f'Đã đếm được {tally}/{rule.count} {rule.thing}. Thao tác nào làm xong thêm một {rule.thing} thì ghi thêm "plus": 1 cạnh "action", '
+            f'Thao tác nào làm xong thêm một {rule.thing} thì ghi thêm "plus": 1 cạnh "action", '
             "các thao tác khác không ghi. Hệ thống tự dừng khi đếm đủ."
         )
     return "\n".join(lines)
@@ -122,9 +134,15 @@ def _steps(run: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [e for e in run if e.get("kind") == "step"]
 
 
+def tally(run: Sequence[Dict[str, Any]], top: int) -> List[Tuple[str, int]]:
+    """Các thao tác đã làm được, nhiều nhất trước."""
+    return Counter(
+        _NAMES.get(str(e.get("action")), str(e.get("title") or "")) for e in _steps(run) if e.get("status") == "ok" and e.get("action")
+    ).most_common(top)
+
+
 def _did(run: Sequence[Dict[str, Any]], top: int) -> str:
-    done = Counter(_NAMES.get(str(e.get("action")), str(e.get("title") or "")) for e in _steps(run) if e.get("status") == "ok" and e.get("action"))
-    return ", ".join(f"{name} {n} lần" for name, n in done.most_common(top))
+    return ", ".join(f"{name} {n} lần" for name, n in tally(run, top))
 
 
 def _line(e: Dict[str, Any]) -> str:
@@ -153,6 +171,11 @@ def report(run: Sequence[Dict[str, Any]]) -> str:
     ])
 
 
+def errors(run: Sequence[Dict[str, Any]]) -> str:
+    """Các bước hỏng gần đây nhất, mỗi bước một dòng."""
+    return "\n".join(_line(e) for e in [e for e in _steps(run) if e.get("status") != "ok"][-TOP:])
+
+
 def spoken(run: Sequence[Dict[str, Any]]) -> str:
     """Một hai câu nói với người dùng khi việc dừng lại."""
     steps = _steps(run)
@@ -160,15 +183,3 @@ def spoken(run: Sequence[Dict[str, Any]]) -> str:
         return ""
     did, bad = _did(run, 3), sum(e.get("status") == "error" for e in steps)
     return f"Lumi đã làm {len(steps)} bước" + (f", nhiều nhất là {did}" if did else "") + "." + (f" Có {bad} bước không thành công." if bad else "")
-
-
-def sections(before: Sequence[Dict[str, Any]], entries: Sequence[Dict[str, Any]]) -> List[context_packer.Section]:
-    """Phần trò chuyện trước đó và nhật ký việc gần nhất cho Điều phối; cuộc trò chuyện mới thì không tốn chữ nào."""
-    talk = [m for m in before if not m.get("indent")]  # tin thụt vào là từng bước lẻ, đã có trong nhật ký
-    return [
-        context_packer.Section(
-            "HỘI THOẠI TRƯỚC ĐÓ (tin mới nhất nằm ở đầu, không có ở đây):", limit=900, floor=300, rank=3,
-            render=lambda size: context_packer.conversation_block(talk, size),
-        ) if talk else context_packer.Section(""),
-        context_packer.Section("NHẬT KÝ VIỆC GẦN NHẤT (do máy ghi):", report(last_run(entries)), limit=800, floor=300, rank=3, keep="ends"),
-    ]

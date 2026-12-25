@@ -74,6 +74,11 @@ class LocalRunner:
     def match(prompt: str) -> Optional[router.Match]:
         return router.match(prompt, registry.PLATFORM)
 
+    def asked(self, session_id: str) -> bool:
+        """Lumi vừa hỏi lại trong phiên này, nên câu kế tiếp là lời đáp chứ không phải lệnh tại máy."""
+        messages = (self.ctx.store.get_session(session_id) or {}).get("messages") or []
+        return bool(messages) and bool(messages[-1].get("asks"))
+
     def guess(self, prompt: str, sure: bool = False, near: bool = True) -> Optional[router.Guess]:
         """Lệnh đã hiểu. `sure`: người dùng đã xác nhận ở máy kia, hoặc lệnh chạy theo lịch, nên không hỏi lại."""
         if sure:

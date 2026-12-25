@@ -252,10 +252,10 @@ def tools_block(tools: Sequence[Dict[str, Any]], limit: int, goal: str = "") -> 
 
 # ---------------- Hội thoại ----------------
 
-def conversation_block(messages: Sequence[Dict[str, Any]], limit: int) -> str:
-    """Giữ nguyên 3 lượt hỏi đáp gần nhất, các lượt cũ hơn nén thành gạch đầu dòng."""
+def conversation_block(messages: Sequence[Dict[str, Any]], limit: int, memo: str = "") -> str:
+    """Giữ nguyên 3 lượt hỏi đáp gần nhất, các lượt cũ hơn nén thành gạch đầu dòng. `memo`: tóm tắt phần cũ hơn nữa."""
     turns: List[List[Tuple[str, str]]] = []
-    summary = ""
+    summary = memo
     for m in messages:
         text = str(m.get("content") or "").strip()
         if not text:

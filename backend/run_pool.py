@@ -77,7 +77,7 @@ class RunPool:
         """`sure`, `near`: xem LocalRunner.guess."""
         # Việc tại máy không giữ chuột, bàn phím nên chạy được cả khi Agent đang bận ở phiên khác.
         sure = sure or bool(options.get("unattended"))  # chạy theo lịch, có thể không ai ngồi trước máy
-        free = self._local and session_id not in self._active() and self._quick(chat_mode, options)
+        free = self._local and session_id not in self._active() and self._quick(chat_mode, options) and not self._local.asked(session_id)
         if free and chat_mode == "agent" and not self._local.match(user_prompt) and self._skills.match(user_prompt):
             free = False  # Kĩ Năng người dùng tự lưu đứng sau lệnh khớp trọn, trước lệnh chỉ đoán gần giống
         guess = self._local.guess(user_prompt, sure, near) if self._local and free else None
