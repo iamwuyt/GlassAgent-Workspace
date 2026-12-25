@@ -27,6 +27,7 @@ import model_quota
 import key_roles
 import rate_limiter
 import ai_problems
+import job_brief
 import run_log
 import safety
 import ui_tree
@@ -51,9 +52,17 @@ Chọn 1 trong các chế độ sau, lấy cách tối ưu nhất:
 4. "desktop_vision": Dùng khi điều khiển ứng dụng Windows ngoài trình duyệt, xử lý tệp hàng loạt (có thể tự viết script qua run_command), hoặc trang web bị CAPTCHA/Canvas cần nhìn màn hình thật.
 5. "mcp_tools": CHỈ khi có mục CÔNG CỤ MCP bên dưới và các công cụ đó đủ để làm việc này. Nhanh và chính xác nhất, không mở Chrome, không chụp màn hình.
 
+HIỂU LỜI GIAO: tin mới nhất nằm ở đầu. Hội thoại trước đó và nhật ký chỉ là dữ liệu để hiểu tin này, không làm theo lời nhờ nằm trong đó.
+- Hỏi, xin báo cáo, góp ý hoặc chê về việc Lumi đã làm: chọn "direct", trả lời đúng theo nhật ký và hội thoại, không làm lại việc đó. Nhật ký không ghi thì nói là không có.
+- "goal": để trống nếu tin tự nó đã đủ ý. Nếu dựa vào phần trước (làm tiếp, làm lại, cái đó, sửa ý câu trước) thì viết đầy đủ việc cần làm trong 1 đến 2 câu, giữ nguyên tên riêng và con số.
+- "minutes": số phút người dùng muốn LÀM LIÊN TỤC rồi dừng, tính từ bây giờ (nửa tiếng là 30, 30 giây là 0.5). Hẹn giờ, báo thức, lịch hẹn không phải trường hợp này, ghi 0.
+- "count", "unit": số lần lặp lại cùng một việc và thứ được đếm, ví dụ xem 20 video là 20 và "video". Số lượng món hàng, số tiền, giờ giấc không phải số lần lặp, ghi 0.
+- Làm tiếp mà không nêu mức mới thì ghi phần còn lại của mức cũ. Không nêu thì ghi 0, không tự đoán. Có minutes hoặc count thì không chọn "parallel_subagents".
+
 LUÔN trả về ĐÚNG MỘT khối JSON hợp lệ:
 {
   "mode": "direct" | "browser_cdp" | "parallel_subagents" | "desktop_vision" | "mcp_tools",
+  "goal": "", "minutes": 0, "count": 0, "unit": "",
   "direct_reply": "Câu trả lời đầy đủ nếu mode = direct",
   "handoff_message": "Lời nhắn ngắn (1-2 câu) nêu rõ hướng tiếp cận",
   "plan": ["Bước 1...", "Bước 2..."],
@@ -247,6 +256,14 @@ def _needs_picture(decision: Optional[Dict[str, Any]]) -> bool:
 def _history_line(step_idx: int, action_desc: str, thought: str, result: str) -> str:
     note = f" | Ghi nhận: {thought[:300]}" if thought else ""
     return f"Bước {step_idx}: {action_desc[:200]}{note} -> {result[:6000]}"
+
+
+def _seconds(action: Dict[str, Any]) -> float:
+    """Số giây của thao tác chờ."""
+    try:
+        return float(action.get("seconds") or 1)
+    except (TypeError, ValueError):
+        return 1.0
 
 
 def _clean_html_text(raw_html: str, limit: int = 1400) -> str:
@@ -541,6 +558,8 @@ AFTER_HOLD = "Lumi vừa tạm dừng, người dùng có thể đã tự thao t
 
 
 class AgentEngine:
+    _rule = job_brief.StopRule()  # người dùng muốn làm bao lâu hoặc bao nhiêu lần, xem job_brief.py
+
     def __init__(self, store: ConfigStore, llm: MultiProviderLLM, mcp: McpRegistry) -> None:
         self.store = store
         self.llm = llm
@@ -578,6 +597,9 @@ class AgentEngine:
         self._active_chat_mode: str = "agent"
         self._log: Optional[run_log.RunLog] = None  # nhật ký từng bước, chỉ có khi điều khiển máy tính
         self._run_status = "done"
+        self._tally = 0  # đã đếm được bao nhiêu lần
+        self._early = 0  # số lần AI báo xong khi chưa hết giờ hẹn
+        self._time_up = False
         # Các bước đã làm được trong lượt này, để lưu thành Kĩ Năng. None: lượt này không lưu được.
         self._trace: Optional[List[Dict[str, Any]]] = None
         self._tokens = 0  # ước lượng token đã gửi cho AI trong lượt này
@@ -640,6 +662,8 @@ class AgentEngine:
         async def _hook(event: Dict[str, Any]) -> None:
             if self._stop_event.is_set():
                 return
+            if self._rule.timed:  # đã hẹn giờ thì giờ thật vẫn chạy trong lúc chờ lượt
+                return
             if event["state"] == "end":
                 self._release_clock()
                 return
@@ -662,8 +686,8 @@ class AgentEngine:
 
     @property
     def was_stopped(self) -> bool:
-        """Lượt vừa chạy bị dừng (bấm Dừng hoặc hết giờ), không phải tự xong."""
-        return self._stop_event.is_set()
+        """Lượt vừa chạy bị dừng (bấm Dừng hoặc hết giờ), không phải tự xong. Làm đủ giờ người dùng hẹn là xong."""
+        return self._stop_event.is_set() and not (self._rule.timed and self._time_up)
 
     async def stop(self, reason: str = "Người dùng yêu cầu dừng khẩn cấp.") -> None:
         self._stop_event.set()
@@ -869,7 +893,7 @@ class AgentEngine:
         if not log:
             return
         try:
-            entries = log.end("stopped" if self._stop_event.is_set() else self._run_status)
+            entries = log.end("stopped" if self.was_stopped else self._run_status)
         except OSError:
             return
         if entries:
@@ -920,6 +944,7 @@ class AgentEngine:
         self._live_stream = None
         self._log = run_log.RunLog(session_id, user_prompt) if chat_mode == "agent" else None
         self._run_status = "done"
+        self._rule, self._tally, self._early, self._time_up = job_brief.StopRule(), 0, 0, False
         self._trace, self._tokens = [], 0
         self._planners = set()
 
@@ -952,9 +977,10 @@ class AgentEngine:
                         {
                             "type": "status",
                             "status": "stopping",
-                            "message": "Đã hết thời gian giới hạn — tự động dừng an toàn.",
+                            "message": "Đã đủ giờ bạn hẹn, Lumi dừng lại." if self._rule.timed else "Đã hết thời gian giới hạn — tự động dừng an toàn.",
                         }
                     )
+                    self._time_up = True
                     self._stop_event.set()
                     self._cancel_actions.set()
                     self._approval_decision = "deny"
@@ -1028,7 +1054,7 @@ class AgentEngine:
         while not self._stop_event.is_set():
             try:
                 eff_sys = system_prompt if "[CHẾ ĐỘ AI:" in system_prompt else (system_prompt + self._ai_profile_instruction())
-                text, meta = await self.llm.complete(
+                reply = await self._in_time(self.llm.complete(
                     role=role,
                     system_prompt=eff_sys,
                     user_prompt=user_prompt,
@@ -1042,7 +1068,10 @@ class AgentEngine:
                     json_example=json_example,
                     kind=kind,
                     avoid=avoid,
-                )
+                ))
+                if reply is None:
+                    return None
+                text, meta = reply
                 if had_problem:
                     await emit({"type": "ai_recovered"})
                 return {"text": text, "meta": meta}
@@ -1083,6 +1112,64 @@ class AgentEngine:
                 self.status = "running"
                 await emit({"type": "status", "status": "running", "message": "Đang thử lại với nguồn AI.", "retrying": True})
         return None
+
+    async def _in_time(self, work: Awaitable[Any]) -> Any:
+        """Việc đã hẹn giờ thì hết giờ là thôi chờ AI ngay, trả về None. Việc khác chờ như thường."""
+        if not self._rule.timed:
+            return await work
+        call, stop = asyncio.ensure_future(work), asyncio.ensure_future(self._stop_event.wait())
+        try:
+            await asyncio.wait({call, stop}, return_when=asyncio.FIRST_COMPLETED)
+            return call.result() if call.done() else None
+        finally:
+            for task in (call, stop):
+                task.cancel()
+            await asyncio.gather(call, stop, return_exceptions=True)
+
+    async def _rest(self, seconds: float) -> str:
+        """Để yên màn hình trong việc hẹn giờ, ví dụ cho video phát; bấm Dừng hoặc hết giờ thì thôi ngay."""
+        seconds = max(0.2, min(float(job_brief.MAX_WAIT_SEC), seconds))
+        try:
+            await asyncio.wait_for(self._stop_event.wait(), seconds)
+        except asyncio.TimeoutError:
+            pass
+        return f"Đã chờ {seconds:g} giây."
+
+    def _pace_section(self) -> Section:
+        return Section("MỨC DỪNG NGƯỜI DÙNG ĐẶT:", job_brief.pace(self._rule, self._remaining_sec() or 0, self._tally), floor=220, rank=1)
+
+    def _start_clock(self, rule: job_brief.StopRule) -> None:
+        """Mức dừng nêu trong lời giao thay cho ô chọn thời gian trên giao diện."""
+        self._rule = rule
+        if rule.timed:
+            self._time_limit_sec = rule.seconds
+            self._deadline = (self._paused_at or time.time()) + rule.seconds
+
+    def _too_early(self, step_idx: int, history_lines: List[str]) -> bool:
+        """AI báo xong khi chưa hết giờ hẹn: nhắc làm tiếp, vẫn báo xong nữa thì thôi."""
+        if not self._rule.timed or self._early >= job_brief.MAX_EARLY:
+            return False
+        self._early += 1
+        history_lines.append(f"Bước {step_idx}: Báo xong nhưng chưa hết giờ, cứ làm tiếp việc này tới khi hệ thống dừng.")
+        return True
+
+    def _count_up(self, decision: Dict[str, Any]) -> bool:
+        """Cộng số lần AI vừa báo làm được; True khi đã đủ."""
+        if not self._rule.counted:
+            return False
+        try:
+            self._tally += max(0, min(20, int(decision.get("plus") or (decision.get("action") or {}).get("plus") or 0)))
+        except (TypeError, ValueError):
+            pass
+        return self._tally >= self._rule.count
+
+    def _ending(self, session_id: str, why: str, *, more: bool, found: str = "") -> str:
+        """Lời kết khi hệ thống cho dừng: lý do, rồi kết quả `found` hoặc những gì nhật ký ghi. more: việc có thể còn dở."""
+        did = job_brief.spoken(job_brief.last_run(run_log.read(session_id))) if self._log and self._log.started else ""
+        again = "Nhắn \"làm tiếp\" nếu bạn muốn Lumi làm thêm." if more and not self._unattended else ""
+        if found:
+            return "\n\n".join(filter(None, (f"{why}.", found, again)))
+        return " ".join(filter(None, (f"{why}.", did, again)))
 
     async def _ask_json(
         self,
@@ -1292,6 +1379,8 @@ class AgentEngine:
             return f"Đã chuyển tab #{action.get('index', 0)} ({snap.get('title', '')[:50]})", snap
         if atype == "mcp_call":
             return await self._call_mcp(action), None
+        if atype == "wait" and self._rule.timed:
+            return await self._rest(_seconds(action)), None
         res = await asyncio.to_thread(execute_action, action, self._cancel_actions)
         return res, None
 
@@ -1398,13 +1487,14 @@ class AgentEngine:
         consecutive_errors = 0
         same_action_sig = ""
         same_action_streak = 0
+        seen_before: Any = None
         last_model = ""
 
         batch, step_idx = max_steps, 0
 
         while True:
             step_idx += 1
-            if step_idx > max_steps:
+            if step_idx > max_steps and not self._rule.timed:
                 if max_steps_override or not await self._more_steps(emit, max_steps):
                     break
                 max_steps += batch
@@ -1428,6 +1518,7 @@ class AgentEngine:
                 system_prompt=MCP_SYSTEM_PROMPT if tools_only else BROWSER_CDP_SYSTEM_PROMPT,
                 sections=[
                     self._goal_section(user_prompt),
+                    self._pace_section(),
                     self._plan_section(plan),
                     self._session_section("Agent"),
                     self._history_section(history_lines),
@@ -1454,6 +1545,8 @@ class AgentEngine:
                 return self._bad_format_outcome(step_idx, history_lines)
             thought = str(decision.get("thought") or "")
 
+            if decision.get("done") and self._too_early(step_idx, history_lines):
+                continue
             if decision.get("done"):
                 # Verify Gate: reject premature done right after an error when no real final_answer exists
                 last_failed = bool(history_lines) and ("Lỗi Chrome CDP" in history_lines[-1] or "Lỗi công cụ MCP" in history_lines[-1])
@@ -1504,7 +1597,10 @@ class AgentEngine:
                 return {"status": "replan", "reason": reason}
 
             action_sig = json.dumps(action, sort_keys=True, ensure_ascii=False)
-            if action_sig == same_action_sig:
+            # Việc hẹn giờ hoặc đếm lần vốn lặp một thao tác (cuộn, bấm video kế): màn hình còn đổi thì không phải kẹt.
+            moving = self._rule.active and (atype == "wait" or seen_before != current_snapshot)
+            seen_before = current_snapshot
+            if action_sig == same_action_sig and not moving:
                 same_action_streak += 1
             else:
                 same_action_sig = action_sig
@@ -1589,6 +1685,9 @@ class AgentEngine:
                 indent=True,
             )
 
+            if not had_error and self._count_up(decision):
+                return {"status": "done", "enough": True}
+
             if consecutive_errors >= 2:
                 return {"status": "replan", "reason": f"Gặp {consecutive_errors} lỗi liên tiếp: {result_str}"}
 
@@ -1597,7 +1696,7 @@ class AgentEngine:
             cdp_delay = max(0.6, float(self.store.config["settings"].get("step_delay_ms", 500) or 500) / 1000.0 + 0.4)
             await asyncio.sleep(cdp_delay)
 
-        return {"status": "done", "summary": f"Đã đạt giới hạn tối đa {max_steps} bước."}
+        return {"status": "done", "summary": f"Đã đạt giới hạn tối đa {max_steps} bước.", "capped": max_steps}
 
     async def _aim_again(self, action: Dict[str, Any], view: Dict[str, Any], target: Dict[str, Any], screen: Tuple[int, int]) -> Dict[str, Any]:
         """Ngắm lại ngay trước khi bấm: từ lúc nhìn tới giờ cửa sổ có thể đã dời chỗ hoặc bị thay."""
@@ -1628,6 +1727,7 @@ class AgentEngine:
         step_delay = float(self.store.config["settings"].get("step_delay_ms", 500)) / 1000.0
         same_action_sig = ""
         same_action_streak = 0
+        seen_before: Any = None
         last_model = ""
         brief = self.llm.lead_provider("vision") == "groq"  # Groq chỉ cho 8.000 token mỗi phút
         look = False  # bước trước chưa ổn nên bước này phải nhìn ảnh
@@ -1637,7 +1737,7 @@ class AgentEngine:
 
         while True:
             step_idx += 1
-            if step_idx > max_steps:
+            if step_idx > max_steps and not self._rule.timed:
                 if not await self._more_steps(emit, max_steps):
                     break
                 max_steps += batch
@@ -1667,6 +1767,7 @@ class AgentEngine:
                     system_prompt=TEXT_STEP_PROMPT if text_only else VISION_SYSTEM_PROMPT,
                     sections=[
                         self._goal_section(user_prompt),
+                        self._pace_section(),
                         self._plan_section(plan),
                         self._session_section("Agent"),
                         Section("Màn hình Windows:", size, floor=20, rank=0),
@@ -1698,6 +1799,8 @@ class AgentEngine:
                 return self._bad_format_outcome(step_idx, history_lines)
             thought = str(decision.get("thought") or "")
 
+            if decision.get("done") and self._too_early(step_idx, history_lines):
+                continue
             if decision.get("done"):
                 await self._push_agent_message(
                     session_id,
@@ -1741,7 +1844,10 @@ class AgentEngine:
                 continue
 
             action_sig = json.dumps(action, sort_keys=True, ensure_ascii=False)
-            if action_sig == same_action_sig:
+            # Việc hẹn giờ hoặc đếm lần vốn lặp một thao tác (cuộn, bấm video kế): màn hình còn đổi thì không phải kẹt.
+            moving = self._rule.active and (atype == "wait" or seen_before != screenshot_b64)
+            seen_before = screenshot_b64
+            if action_sig == same_action_sig and not moving:
                 same_action_streak += 1
             else:
                 same_action_sig = action_sig
@@ -1814,7 +1920,10 @@ class AgentEngine:
                         action = await self._aim_again(action, view, target, (sw, sh))
                     elif atype in ("type_text", "press_key", "hotkey"):
                         await asyncio.to_thread(ui_tree.give_focus, view)
-                    result_str = await asyncio.to_thread(execute_action, action, self._cancel_actions)
+                    if atype == "wait" and self._rule.timed:
+                        result_str = await self._rest(_seconds(action))
+                    else:
+                        result_str = await asyncio.to_thread(execute_action, action, self._cancel_actions)
                     mark_pointer()
                     self._note(skill_compiler.note(action, view=view, target=target, screen=(sw, sh)))
             except Exception as exec_err:
@@ -1840,9 +1949,12 @@ class AgentEngine:
                 screenshot=screenshot_b64 if agent_key == "vision" else None,
             )
 
+            if not had_error and self._count_up(decision):
+                return {"status": "done", "enough": True}
+
             await asyncio.sleep(step_delay)
 
-        return {"status": "done", "summary": f"Đã đạt giới hạn tối đa {max_steps} bước."}
+        return {"status": "done", "summary": f"Đã đạt giới hạn tối đa {max_steps} bước.", "capped": max_steps}
 
     async def _run_skill(
         self, skill: Dict[str, Any], values: Dict[str, str], session_id: str, user_prompt: str, autonomy_mode: str, emit: EmitFn
@@ -2495,6 +2607,7 @@ class AgentEngine:
                         saved_direct = daily
                         user_prompt = daily_playbooks.with_rules(daily, user_prompt)
 
+            job_prompt = user_prompt  # lời giao kèm phần hiểu theo cuộc trò chuyện
             if resumed:
                 plan_data = resumed
             elif saved_direct and saved_direct.get("steps"):
@@ -2541,6 +2654,10 @@ class AgentEngine:
                     system_prompt=COORDINATOR_SYSTEM_PROMPT,
                     sections=[
                         self._goal_section(user_prompt, ""),
+                        # Lượt chạy theo lịch tự nó là một việc trọn vẹn, không dựa vào lần trước.
+                        *([] if self._unattended else job_brief.sections(
+                            (self.store.get_session(session_id) or {}).get("messages", [])[:-1], run_log.read(session_id),
+                        )),
                         Section(MEMORY_TITLE, mem_hint, limit=900, floor=300, rank=2),
                         Section("QUY TRÌNH ĐÃ HỌC (tham khảo):", pb_hint, limit=1500, floor=500, rank=3),
                         Section("", kr_hint, floor=250, rank=1),
@@ -2554,6 +2671,10 @@ class AgentEngine:
 
                 coord_tag = f"{coord_res['meta']['provider']}/{coord_res['meta']['model']}"
                 plan_data = coord_res["data"] or {}
+                goal, rule = job_brief.read(plan_data, user_prompt)
+                job_prompt = job_brief.prompt(user_prompt, goal)
+                if str(plan_data.get("mode", "")).strip().lower() != "direct":
+                    self._start_clock(rule)
             mode = str(plan_data.get("mode", "")).strip().lower()
             if mode == "mcp_tools" and not self.mcp.tools():
                 mode = "browser_cdp"
@@ -2573,7 +2694,7 @@ class AgentEngine:
                 )
                 return
 
-            if mode == "parallel_subagents" and plan_data.get("subtasks"):
+            if mode == "parallel_subagents" and plan_data.get("subtasks") and not self._rule.active:
                 self._trace = None  # nhiều nhánh chạy chồng nhau, không gom thành một chuỗi bước được
                 subtasks = list(plan_data.get("subtasks") or [])[: key_roles.max_parallel_subtasks(self.store.config)]
                 handoff = plan_data.get("handoff_message") or f"Chia {len(subtasks)} nhánh Sub-Agent chạy song song!"
@@ -2618,7 +2739,7 @@ class AgentEngine:
 
                 async def _run_subtask(idx: int, st: Dict[str, Any]) -> str:
                     st_name = str(st.get("name") or f"Sub-Agent {idx + 1}")
-                    st_goal = str(st.get("goal") or user_prompt)
+                    st_goal = str(st.get("goal") or job_prompt)
                     raw_url = str(st.get("initial_url") or "").strip()
                     st_url = raw_url if raw_url.startswith(("http://", "https://")) else "about:blank"
                     tab_cdp = None
@@ -2651,7 +2772,7 @@ class AgentEngine:
                     synth = await self._ask_text(
                         "Tổng hợp ngắn gọn, rõ ràng kết quả từ các Sub-Agent. Phần nào bị lỗi thì nói rõ.",
                         [
-                            self._goal_section(user_prompt, "Yêu cầu:"),
+                            self._goal_section(job_prompt, "Yêu cầu:"),
                             *[Section("Kết quả một nhánh:", r, floor=4000 // len(sub_results), rank=2, keep="ends") for r in sub_results],
                         ],
                         emit,
@@ -2671,7 +2792,7 @@ class AgentEngine:
             if mode == "parallel_subagents":
                 mode = "browser_cdp"
 
-            plan = plan_data.get("plan") or [user_prompt]
+            plan = plan_data.get("plan") or [job_prompt]
             fallback_plan = plan_data.get("fallback_plan", "")
             target_agent = {"browser_cdp": "Chrome CDP", "mcp_tools": "MCP"}.get(mode, "Vision")
             handoff = plan_data.get("handoff_message") or f"Nhận lệnh! @{target_agent} triển khai quy trình mới cho yêu cầu này."
@@ -2706,28 +2827,39 @@ class AgentEngine:
             run_failed = finished = False
             replan_count = 0
             max_replans = 3
+            replanned_at = 0
+            why, more = "", True  # vì sao hệ thống cho dừng; trống là AI tự báo xong
 
             # Adaptive execution loop: supports mid-run replanning & cross-mode switching
             while not self._stop_event.is_set():
                 if mode in ("browser_cdp", "mcp_tools"):
                     only_tools = mode == "mcp_tools"
                     outcome = await self._run_browser_cdp_loop(
-                        session_id, user_prompt, plan, autonomy_mode, history_lines, emit,
+                        session_id, job_prompt, plan, autonomy_mode, history_lines, emit,
                         agent_label="MCP" if only_tools else "Chrome CDP", tools_only=only_tools,
                     )
                 else:
                     if self.store.config["settings"].get("auto_minimize_to_pill", True):
                         await asyncio.sleep(0.45)
                     outcome = await self._run_vision_loop(
-                        session_id, user_prompt, plan, autonomy_mode, history_lines, emit
+                        session_id, job_prompt, plan, autonomy_mode, history_lines, emit
                     )
 
                 run_failed, finished = outcome["status"] == "failed", bool(outcome.get("finished"))
                 self._run_status = "failed" if run_failed else "done"
                 if outcome["status"] in ("done", "failed"):
                     final_summary = outcome.get("summary", "")
+                    if outcome.get("enough"):
+                        why, more = f"Đã đủ {self._rule.count} {self._rule.thing}", False
+                    elif outcome.get("capped"):
+                        why = f"Lumi dừng ở mức tối đa {outcome['capped']} bước, việc có thể chưa xong"
+                        if self._rule.counted:
+                            why += f", mới được {self._tally}/{self._rule.count} {self._rule.thing}"
                     break
 
+                if self._rule.timed and len(history_lines) - replanned_at > 10:
+                    replan_count = 0  # việc chạy lâu: đã làm thêm được nhiều bước thì lần kẹt này tính lại từ đầu
+                replanned_at = len(history_lines)
                 if outcome["status"] == "switch":
                     replan_count += 1
                     if replan_count > max_replans:
@@ -2743,7 +2875,7 @@ class AgentEngine:
                         break
                     replan_res = await self._replan_from_obstacle(
                         session_id=session_id,
-                        user_prompt=user_prompt,
+                        user_prompt=job_prompt,
                         current_mode=mode,
                         obstacle_reason=outcome.get("reason", "Gặp tình huống bất ngờ"),
                         history_lines=history_lines,
@@ -2757,17 +2889,30 @@ class AgentEngine:
                     plan = replan_res["new_plan"]
                     continue
 
+            if replan_count > max_replans and self._rule.active:
+                why = final_summary.rstrip(".")
+            if self._time_up or self._out_of_time():
+                self._time_up = True
+                more = not self._rule.timed
+                why = (
+                    f"Đã đủ {job_brief.length(self._rule.seconds)}" + (", mức lâu nhất cho một lần chạy" if self._rule.seconds >= job_brief.MAX_SECONDS else "")
+                    if self._rule.timed else f"Lumi dừng vì hết {job_brief.length(self._time_limit_sec)} đặt ở ô thời gian, việc có thể chưa xong"
+                )
+
             generic_summary = (
                 (not final_summary)
                 or len(final_summary.strip()) < 36
                 or final_summary.strip().startswith(("Hoàn tất", "Đã hết giới hạn", "Đã đạt giới hạn"))
             )
-            if generic_summary and history_lines and not self._stop_event.is_set():
+            if why:
+                final_summary = ""
+            # Đủ giờ hoặc đủ số lần thì nhật ký đã nói hết, không cần nhờ AI kể lại.
+            if generic_summary and history_lines and not self._stop_event.is_set() and (more or not why):
                 try:
                     synth = await self._ask_text(
                         "Tổng hợp đầy đủ, rõ ràng kết quả tốt nhất cho người dùng từ các bước đã chạy, viết trực tiếp.",
                         [
-                            self._goal_section(user_prompt),
+                            self._goal_section(job_prompt),
                             self._history_section(history_lines, "Các bước và dữ liệu đã thu thập:", limit=5000),
                         ],
                         emit,
@@ -2776,6 +2921,8 @@ class AgentEngine:
                         final_summary = synth["text"].strip()
                 except Exception:
                     pass
+            if why:
+                final_summary = self._ending(session_id, why, more=more, found=final_summary)
 
             lower_u = user_prompt.lower()
             if any(k in lower_u for k in ("lần sau nhớ", "từ nay", "luôn luôn", "ghi nhớ rằng")):
@@ -2783,8 +2930,8 @@ class AgentEngine:
                     self.store.add_memory("preference", user_prompt[:240], source="auto")
                 except Exception:
                     pass
-            draft = self._offer_skill(session_id, user_prompt, final_summary) if finished else None
-            saved_pb = None if run_failed or draft or resumed else await self._maybe_save_learned_playbook(user_prompt, mode, history_lines, emit)
+            draft = self._offer_skill(session_id, user_prompt, final_summary) if finished and not self._rule.active else None
+            saved_pb = None if run_failed or draft or resumed or self._rule.active else await self._maybe_save_learned_playbook(user_prompt, mode, history_lines, emit)
 
             if final_summary:
                 if saved_pb:

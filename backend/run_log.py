@@ -91,6 +91,11 @@ class RunLog:
         self._head: Optional[Dict[str, Any]] = {"kind": "run", "ts": int(time.time() * 1000), "title": prompt.strip()[:160]}
         self._count = 0
 
+    @property
+    def started(self) -> bool:
+        """Lượt này đã ghi được ít nhất một bước."""
+        return self._head is None
+
     def _write(self, entry: Dict[str, Any]) -> None:
         with self.path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
