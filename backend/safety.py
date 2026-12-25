@@ -135,6 +135,30 @@ def sends_by_enter(action: Dict[str, Any], *, label: str = "", element: Optional
     return bool(_TALK_BOX.search(low)) or box.get("tag") == "textarea" or any(_has(title, app) for app in TALK_APPS) or title.strip() == "line"
 
 
+_SEND_BUTTON = re.compile(r"^\W*(?:gửi|đăng(?!\W+(?:nhập|ký|kí|xuất))|post|send|publish|submit|tweet)(?:\W+\w+){0,2}\W*$")
+_SEND_TOOL = re.compile(r"(?:^|_)(?:send|post|publish|reply|tweet|submit)(?:_|$)")
+
+
+def sends(label: str) -> bool:
+    """Nút đưa nội dung vừa soạn đi: Gửi hoặc Đăng, chứ không phải dòng "Bạn: đã gửi ảnh". Xóa, mua, chia sẻ không tính ở đây."""
+    return bool(_SEND_BUTTON.match(unicodedata.normalize("NFC", label.lower()).strip()))
+
+
+def tool_sends(name: str) -> bool:
+    """Công cụ MCP gửi hoặc đăng nội dung đi, đọc theo tên."""
+    return bool(_SEND_TOOL.search(re.sub(r"(?<=[a-z0-9])(?=[A-Z])|[^A-Za-z0-9]+", "_", name).lower()))
+
+
+def composes(action: Dict[str, Any], *, label: str = "", element: Optional[Dict[str, Any]] = None) -> bool:
+    """Chữ sắp nhập là nội dung soạn ra, không phải từ khóa tìm kiếm, địa chỉ web hay mật khẩu."""
+    if action.get("type") not in TYPING:
+        return False
+    box, text = element or {}, str(action.get("text") or "").strip()
+    if box.get("inputType") in ("search", "url", "password") or box.get("field") == "password" or _SEARCH_BOX.search(unicodedata.normalize("NFC", label.lower())):
+        return False
+    return bool(text) and not re.fullmatch(r"(?:https?://)?[\w-]+(?:\.[\w-]+)+(?:/\S*)?", text)
+
+
 def _writes_over(action: Dict[str, Any]) -> bool:
     """Ghi đè tệp đang có, hoặc tạo tệp mà Windows có thể tự chạy."""
     path = os.path.expanduser(os.path.expandvars(str(action.get("path") or "")))

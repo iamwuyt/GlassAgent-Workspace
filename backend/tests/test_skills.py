@@ -310,6 +310,10 @@ def test_exact_local_commands_win_over_skills_and_skills_over_guesses(fresh, eng
 
     class Local:
         @staticmethod
+        def asked(_sid):
+            return False
+
+        @staticmethod
         def match(prompt):
             return "x" if prompt == "chụp màn hình" else None
 

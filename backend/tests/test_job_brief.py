@@ -87,7 +87,7 @@ def test_a_counted_job_stops_at_the_count(engine):
     like = {"thought": "đã thích", "plus": 1, "action": {"type": "cdp_click", "element_id": 9}}
     asked, said, log = chat(engine, [("thích 4 video", {"mode": "browser_cdp", "count": 4, "unit": "video"}, like)])
     assert said[-1].startswith("Đã đủ 4 video.") and log[-1]["steps"] == 4 and log[-1]["status"] == "done"
-    assert "Đã đếm được 3/4 video" in asked[-1]["user_prompt"]
+    assert "đếm 3/4 video" in asked[-1]["user_prompt"]
 
 
 def test_a_counted_job_that_is_really_stuck_still_changes_plan(engine):
@@ -111,7 +111,7 @@ def test_a_question_about_the_last_job_is_answered_from_the_log(engine):
     first = ("thích 2 video", {"mode": "browser_cdp", "count": 2, "unit": "video"}, {"thought": "đã thích video mèo", "plus": 1, "action": {"type": "cdp_click", "element_id": 9}})
     asked, said, log = chat(engine, [first, ("nãy bạn làm được gì rồi?", {"mode": "direct", "direct_reply": "Lumi đã thích 2 video."})])
     seen = asked[-1]["user_prompt"]
-    assert "NHẬT KÝ VIỆC GẦN NHẤT" in seen and "đã thích video mèo" in seen and "Người dùng: thích 2 video" in seen
+    assert "THẺ VIỆC GẦN NHẤT" in seen and '"end": "count_done"' in seen and "Người dùng: thích 2 video" in seen
     assert said[-1] == "Lumi đã thích 2 video." and len([e for e in log if e["kind"] == "run"]) == 1
 
 
@@ -124,7 +124,7 @@ def test_go_on_carries_the_whole_job(engine):
 def test_scheduled_runs_do_not_look_back(engine):
     first = ("tìm giá loa", {"mode": "browser_cdp"}, SCROLL, DONE)
     asked, *_ = chat(engine, [first, first], unattended=True)
-    assert not any("HỘI THOẠI TRƯỚC ĐÓ (" in a["user_prompt"] or "NHẬT KÝ VIỆC GẦN NHẤT (" in a["user_prompt"] for a in asked)
+    assert not any("HỘI THOẠI TRƯỚC ĐÓ (" in a["user_prompt"] or "VIỆC GẦN NHẤT (" in a["user_prompt"] for a in asked)
 
 
 @pytest.mark.parametrize("plan,said,rule", [

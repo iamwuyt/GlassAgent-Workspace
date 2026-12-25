@@ -677,6 +677,12 @@ class ConfigStore:
         if session:
             session["mode"] = mode
 
+    def set_session_memo(self, session_id: str, memo: str, until: float) -> None:
+        """Tóm tắt phần trò chuyện cũ, tới hết tin gửi lúc `until`. Lưu xuống đĩa cùng tin nhắn kế tiếp."""
+        session = self.get_session(session_id)
+        if session:
+            session.update(memo=memo, memo_until=until)
+
     def update_session(
         self,
         session_id: str,
