@@ -1,9 +1,9 @@
 name: CI
 
+# Tren main, release-pc.yml goi lai toan bo viec o day roi moi phat hanh.
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -113,3 +113,72 @@ jobs:
           name: e2e-anh-chup
           path: e2e-shots
           if-no-files-found: ignore
+
+  # Hai viec duoi day chay bai kiem cua app dien thoai voi ma PC nay, de sua PC khong lam dut ket noi.
+  phone-android:
+    name: Android noi voi PC nay
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: iamwuyt/glassagent-android
+          path: phone
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - run: python phone/.github/real-pc.py .
+
+  # May macOS cham va hay het cho, nen chi chay khi sua phan ket noi.
+  bridge:
+    name: Co sua phan ket noi khong
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.look.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: look
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          files=$(git diff --name-only "$BASE" HEAD) || files=backend/mobile_bridge.py # khong biet doi gi thi cu kiem
+          echo "$files"
+          if echo "$files" | grep -qE '^(backend/(mobile_[a-z]+|file_transfer|lan_doctor|bug_report|key_sync|skill_sync)\.py|backend/(mcp/|requirements)|docs/giao-thuc-mobile-bridge\.md|\.github/workflows/)'; then changed=true; else changed=false; fi
+          echo "changed=$changed" | tee -a "$GITHUB_OUTPUT"
+
+  phone-ios:
+    name: iPhone noi voi PC nay
+    needs: bridge
+    if: needs.bridge.outputs.changed == 'true'
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: iamwuyt/glassagent-android
+          path: phone
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r backend/requirements.txt
+      - name: Kiem thu cheo voi cau noi PC
+        working-directory: phone/ios/GlassCore
+        run: |
+          swift build --build-tests
+          python ../scripts/test_bridge.py "$GITHUB_WORKSPACE/backend" swift test --skip-build --filter IntegrationTests

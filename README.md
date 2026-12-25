@@ -79,3 +79,7 @@ Chạy `preview-web.bat` (hoặc `cd desktop && npm run preview:web`), trình du
 - Thêm `#quota` hoặc `#lỗi` vào câu lệnh để thử luồng hết quota / báo lỗi.
 - Muốn thử với **backend Python thật**: chạy backend (như `start-dev.bat`) rồi mở `http://127.0.0.1:5173/preview.html?backend=real&token=<mã trong %APPDATA%\GlassAgent\.auth_token>`.
 - App Electron thật (`index.html` → `src/main.jsx`) không bị ảnh hưởng; preview có entry riêng `preview.html` và cấu hình riêng `vite.preview.config.js`.
+
+## Kiểm tra và phát hành
+- Bản mới chỉ lên `latest-pc` khi mọi bài kiểm đạt, gồm cả bài nối Android và iPhone với PC (xem `.github/workflows/ci.yml`). Mười bản gần nhất được giữ riêng ở mục Releases với thẻ `pc-<số>`.
+- Quay về bản cũ: tab Actions, chọn `Dong goi ban cai PC (tu cap nhat)`, bấm Run workflow, ghi thẻ của bản cũ vào ô `ref`. Mã cũ được đóng gói lại với số bản mới, nên app tự thấy như một bản cập nhật.
