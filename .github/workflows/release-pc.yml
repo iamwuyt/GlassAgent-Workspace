@@ -1,6 +1,6 @@
 name: Dong goi ban cai PC (tu cap nhat)
 
-# Moi lan nhanh main doi: dong goi bo cai Windows .exe va dang len ban phat hanh "latest-pc"
+# Moi lan nhanh main doi: dong goi bo cai Windows .exe, chay moi bai kiem (ci.yml), dat het moi dang len "latest-pc"
 # kem version.json. Tab Cai dat > Cap nhat trong app tai bo cai nay de tu cap nhat.
 # Tren PR chi dong goi thu (khong dang) de chac chan van build duoc.
 
@@ -8,16 +8,29 @@ on:
   push:
     branches: [main]
   pull_request:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Quay ve ban cu, ghi ten the cua ban do (vi du pc-120). De trong la phat hanh ma moi nhat.
+        default: ""
 
 permissions:
   contents: write
 
 concurrency:
   group: release-pc-${{ github.ref }}
-  cancel-in-progress: true
+  # Tren main moi luc mot lan chay, ban truoc len xong moi toi ban sau.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # PR da tu chay ci.yml. Quay ve ban cu thi bo qua, vi ban do da qua kiem tra khi phat hanh.
+  checks:
+    name: Kiem tra
+    if: ${{ github.event_name != 'pull_request' && !inputs.ref }}
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   build-windows:
     runs-on: windows-latest
     defaults:
@@ -30,6 +43,13 @@ jobs:
       SOURCE_DATE_EPOCH: "1766534400"
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: ${{ inputs.ref && '0' || '1' }}
+
+      - name: Ban cu phai la mot ban da tung o main
+        if: inputs.ref
+        run: git merge-base --is-ancestor HEAD origin/main
 
       - uses: actions/setup-python@v5
         with:
@@ -67,12 +87,12 @@ jobs:
 
       - name: Ghi thong tin ban build (app doc de biet dang chay ban nao)
         env:
-          COMMIT_MSG: ${{ github.event.head_commit.message || github.event.pull_request.title || 'manual' }}
+          COMMIT_MSG: ${{ inputs.ref && format('Quay ve ban {0}', inputs.ref) || github.event.head_commit.message || github.event.pull_request.title || 'manual' }}
         run: |
-          node -e '
+          BUILT_SHA=$(git rev-parse HEAD) node -e '
             const fs = require("fs");
             const msg = String(process.env.COMMIT_MSG || "").split("\n")[0].slice(0, 200);
-            const info = { sha: process.env.GITHUB_SHA, run: Number(process.env.GITHUB_RUN_NUMBER), builtAt: new Date().toISOString(), message: msg };
+            const info = { sha: process.env.BUILT_SHA, run: Number(process.env.GITHUB_RUN_NUMBER), builtAt: new Date().toISOString(), message: msg };
             fs.writeFileSync("desktop/electron/build-info.json", JSON.stringify(info, null, 2));
             console.log(info);
           '
@@ -109,8 +129,33 @@ jobs:
           path: release/
           if-no-files-found: error
 
+  # Chi phat hanh khi dong goi va moi bai kiem deu dat. Khong phat hanh tu PR.
+  release:
+    name: Phat hanh
+    needs: [checks, build-windows]
+    if: >-
+      ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.build-windows.result == 'success'
+      && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: GlassAgent-PC-Setup
+      - id: ban
+        run: echo "sha=$(jq -r .sha version.json)" >> "$GITHUB_OUTPUT"
+      # Giu rieng tung ban de quay lai duoc khi ban moi loi.
+      - if: ${{ !inputs.ref }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: pc-${{ github.run_number }}
+          target_commitish: ${{ steps.ban.outputs.sha }}
+          name: GlassAgent PC ban ${{ github.run_number }}
+          prerelease: true
+          make_latest: false
+          files: |
+            GlassAgent-Setup.exe
+            version.json
       - name: Dang ban phat hanh latest-pc
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-pc
@@ -118,8 +163,16 @@ jobs:
           prerelease: true
           make_latest: false
           body: |
-            Ban cai Windows moi nhat, tu dong goi tu nhanh main (commit ${{ github.sha }}).
+            Ban cai Windows moi nhat, tu dong goi tu nhanh main (commit ${{ steps.ban.outputs.sha }}).
             Trong app: Cai dat > Cap nhat > Cap nhat ngay. Hoac tai GlassAgent-Setup.exe ben duoi de cai tay.
           files: |
-            release/GlassAgent-Setup.exe
-            release/version.json
+            GlassAgent-Setup.exe
+            version.json
+      - name: Chi giu 10 ban gan nhat
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREFIX: pc
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' | grep -E "^$PREFIX-[0-9]+$" | sort -t- -k2 -rn | tail -n +11 | while read -r tag; do
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          done
